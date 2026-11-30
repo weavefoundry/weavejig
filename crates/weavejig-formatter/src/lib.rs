@@ -18,9 +18,10 @@
 //! whitespace, the order of imports and of modifier keywords, which imports
 //! there are (only unused ones may go), how string literals joined by `+`
 //! are split, the indentation of text blocks ([`textblock`]), which is not
-//! part of their value, and whether the tokens that do nothing are there. If any other token or comment would be added, dropped or
-//! changed, [`format`] returns an error instead of the text, so a formatter
-//! bug cannot silently damage code.
+//! part of their value, and whether the tokens that do nothing are there. If
+//! any other token or comment would be added, dropped or changed, [`format`]
+//! returns an error instead of the text, so a formatter bug cannot silently
+//! damage code.
 
 mod comments;
 mod doc;
@@ -113,7 +114,7 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
     };
     if !parse.is_ok() {
         return Err(FormatError::Internal(
-            "reordering modifiers or imports broke the syntax".to_string(),
+            "fixing modifiers, imports or redundant tokens broke the syntax".to_string(),
         ));
     }
     let root = parse.syntax();
@@ -136,10 +137,7 @@ pub(crate) struct Edit {
 fn fix(text: &str, root: &SyntaxNode) -> Option<String> {
     let mut edits = modifiers::reorder(root);
     edits.extend(imports::fix(text, root));
-    edits.extend(redundant::tokens(root).into_iter().map(|range| Edit {
-        range: whole_line(text, range),
-        text: String::new(),
-    }));
+    edits.extend(removals(text, redundant::tokens(root)));
     if edits.is_empty() {
         return None;
     }
@@ -156,11 +154,55 @@ fn fix(text: &str, root: &SyntaxNode) -> Option<String> {
     Some(out)
 }
 
+/// The edits that remove the tokens at `ranges`, which are in source order.
+fn removals(text: &str, ranges: Vec<TextRange>) -> Vec<Edit> {
+    // Tokens with nothing but blanks between them go as one, blanks
+    // included: a line that holds only `;;` is then a line that holds
+    // nothing else, and `@A()class` loses one piece of text, not two.
+    let mut runs: Vec<TextRange> = Vec::new();
+    for range in ranges {
+        match runs.last_mut() {
+            Some(run) if is_blank(&text[usize::from(run.end())..usize::from(range.start())]) => {
+                *run = TextRange::new(run.start(), range.end());
+            }
+            _ => runs.push(range),
+        }
+    }
+    runs.into_iter()
+        .map(|run| {
+            let range = whole_line(text, run);
+            // What stood on either side of the tokens must not become one
+            // word: `@Override()public`, `return(x) -> x`.
+            let space = range == run && joins_words(text, run);
+            Edit {
+                range,
+                text: if space { " " } else { "" }.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Whether removing `range` would put two characters next to each other
+/// that can be part of one name, keyword or number.
+fn joins_words(text: &str, range: TextRange) -> bool {
+    // Anything that is not ASCII punctuation counts: a space too many is
+    // formatted away, a space too few changes the code.
+    let word = |c: char| c == '_' || c == '$' || !(c.is_ascii_punctuation() || c.is_whitespace());
+    let before = text[..usize::from(range.start())].chars().next_back();
+    let after = text[usize::from(range.end())..].chars().next();
+    before.is_some_and(word) && after.is_some_and(word)
+}
+
+/// Whether `part` is nothing but spaces and tabs.
+fn is_blank(part: &str) -> bool {
+    part.chars().all(|c| c == ' ' || c == '\t')
+}
+
 /// `range`, widened to its whole line with the line break if nothing else is
 /// on the line: removing a token must not leave an empty line behind.
 fn whole_line(text: &str, range: TextRange) -> TextRange {
     let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-    let blank = |part: &str| part.chars().all(|c| c == ' ' || c == '\t');
+    let blank = is_blank;
     let line_start = text[..start].rfind('\n').map_or(0, |newline| newline + 1);
     let Some(line_end) = text[end..].find('\n').map(|newline| end + newline + 1) else {
         return range;
@@ -207,6 +249,52 @@ fn with_line_separator(text: &str, separator: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removed_tokens_do_not_join_their_neighbours() {
+        let options = FormatOptions::default();
+        assert_eq!(
+            format("@A()class B {}\n", &options).unwrap(),
+            "@A\nclass B {}\n"
+        );
+        assert_eq!(
+            format(
+                "class A{@Override()public String toString(){return \"\";}}\n",
+                &options
+            )
+            .unwrap(),
+            "class A {\n  @Override\n  public String toString() {\n    return \"\";\n  }\n}\n"
+        );
+        assert_eq!(
+            format("class A{F f(){return(x)->x;}int @B( )[]c;}\n", &options).unwrap(),
+            "class A {\n  F f() {\n    return x -> x;\n  }\n\n  int @B [] c;\n}\n"
+        );
+    }
+
+    /// google-java-format moves this block to the margin, which adds six
+    /// spaces to both lines of the string. Here it stays as it is.
+    #[test]
+    fn text_block_with_escaped_indentation_keeps_its_value() {
+        let block = "\"\"\"\n      a\n\\u0020\\u0020\\u0020\\u0020\\u0020\\u0020b\n      \"\"\"";
+        let formatted = format(
+            &format!("class A {{\n  String s = {block};\n}}\n"),
+            &FormatOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            formatted,
+            format!("class A {{\n  String s =\n      {block};\n}}\n")
+        );
+    }
+
+    #[test]
+    fn a_line_of_removed_tokens_leaves_no_blank_line() {
+        let options = FormatOptions::default();
+        assert_eq!(
+            format("class A {\n  int x;\n  ;;\n  ; ;\n  int y;\n}\n", &options).unwrap(),
+            "class A {\n  int x;\n  int y;\n}\n"
+        );
+    }
 
     #[test]
     fn line_endings_follow_the_input() {

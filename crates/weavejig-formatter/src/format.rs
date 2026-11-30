@@ -2284,12 +2284,12 @@ impl<'a> Formatter<'a> {
     /// writes as a table, or `None` if it is not written as one.
     ///
     /// As google-java-format sees it, a table has at least two rows. Each
-    /// row starts in the column of the first item, on a line after the
-    /// opening bracket, and nothing starts to the left of that column. All
-    /// rows are as long as the first, except that the last of three or more
-    /// may be shorter. And the columns hold like things: the first items of
-    /// all rows are one kind of expression, and in every other column more
-    /// than half of the rows agree on one.
+    /// row starts in the column of the first item, which may itself be on
+    /// the line of the opening bracket, and nothing starts to the left of
+    /// that column. All rows are as long as the first, except that the last
+    /// of three or more may be shorter. And the columns hold like things:
+    /// the first items of all rows are one kind of expression, and in every
+    /// other column more than half of the rows agree on one.
     fn table_width(&self, items: &[&[SyntaxElement]]) -> Option<usize> {
         let mut rows: Vec<Vec<&SyntaxElement>> = Vec::new();
         let mut margin = 0;

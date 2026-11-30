@@ -18,19 +18,74 @@ pub(crate) struct TextBlock {
     pub(crate) at_margin: bool,
 }
 
-/// Whether Java counts `c` as white space when it strips indentation.
+/// Whether Java counts `c` as white space when it strips indentation. That
+/// is `Character.isWhitespace`, which is far more than a space or a tab:
+/// the control characters U+0009 to U+000D and U+001C to U+001F, and every
+/// Unicode space or line separator but the three no-break spaces (U+00A0,
+/// U+2007 and U+202F).
 fn is_white(c: char) -> bool {
+    matches!(
+        c,
+        '\t'..='\r'
+            | '\x1C'..=' '
+            | '\u{1680}'
+            | '\u{2000}'..='\u{2006}'
+            | '\u{2008}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{205F}'
+            | '\u{3000}'
+    )
+}
+
+/// Whether `c` may stand between the opening delimiter and the end of its
+/// line (JLS §3.10.6), which is a shorter list than [`is_white`].
+fn is_delimiter_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\x0C')
 }
 
+/// Whether the token writes white space or a line terminator as a Unicode
+/// escape, such as ` `. The compiler translates those before it looks
+/// at the lines (JLS §3.3), so the indentation it sees is not the one
+/// written here.
+fn escapes_white(token: &str) -> bool {
+    let mut backslashes = 0;
+    for (at, c) in token.char_indices() {
+        if c != '\\' {
+            backslashes = 0;
+            continue;
+        }
+        backslashes += 1;
+        // Only a `\` after an even number of others starts an escape.
+        if backslashes % 2 == 0 {
+            continue;
+        }
+        let after = &token[at + 1..];
+        let digits = after.trim_start_matches('u');
+        let escaped = digits
+            .get(..4)
+            .filter(|hex| digits.len() < after.len() && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32);
+        if escaped.is_some_and(is_white) {
+            return true;
+        }
+    }
+    false
+}
+
 impl TextBlock {
-    /// Reads a text block token. `None` if it is not laid out as one, which
-    /// leaves it as it is.
+    /// Reads a text block token. `None` if it is not laid out as one, or if
+    /// its indentation cannot be told from the text, which leaves it as it
+    /// is.
     pub(crate) fn parse(token: &str) -> Option<TextBlock> {
+        if escapes_white(token) {
+            return None;
+        }
         let body = token.strip_prefix("\"\"\"")?.strip_suffix("\"\"\"")?;
         let body = body.replace("\r\n", "\n").replace('\r', "\n");
         let (first, content) = body.split_once('\n')?;
-        if !first.chars().all(is_white) {
+        if !first.chars().all(is_delimiter_space) {
             return None;
         }
         let mut lines: Vec<&str> = content.split('\n').collect();
@@ -164,6 +219,36 @@ mod tests {
         assert!(TextBlock::parse("\"\"\"\na\n  \"\"\"").unwrap().at_margin);
         assert!(TextBlock::parse("\"\"\"\n  a\n\"\"\"").unwrap().at_margin);
         assert!(!TextBlock::parse("\"\"\"\n  a\n  \"\"\"").unwrap().at_margin);
+    }
+
+    /// The expected strings here are written out by hand, from what the
+    /// compiler reads on JDK 21, not derived from this module.
+    #[test]
+    fn indentation_is_any_java_white_space() {
+        // Four em spaces are indentation just as four spaces are.
+        let em = "\"\"\"\n        a\n\u{2003}\u{2003}\u{2003}\u{2003}b\n    \"\"\"";
+        assert_eq!(reprint(em, 2), "\"\"\"\n      a\n  b\n  \"\"\"");
+        assert_eq!(fingerprint(em), "\"\"\"    a\nb\n\"\"\"");
+        // So are vertical tabs, and an em space that ends a line goes.
+        let tabs = "\"\"\"\n\x0B\x0Ba\u{2003}\n\x0B\x0B\x1Fb\n\x0B\x0B\"\"\"";
+        assert_eq!(reprint(tabs, 1), "\"\"\"\n a\n \x1Fb\n \"\"\"");
+        assert!(!TextBlock::parse(tabs).unwrap().at_margin);
+        // A no-break space is content.
+        let hard = "\"\"\"\n  \u{A0}a\n  \u{2007}\n  \"\"\"";
+        assert_eq!(reprint(hard, 0), "\"\"\"\n\u{A0}a\n\u{2007}\n\"\"\"");
+    }
+
+    #[test]
+    fn escaped_white_space_leaves_the_block_alone() {
+        // To the compiler the second line is indented by six spaces.
+        let block = "\"\"\"\n      a\n\\u0020\\u0020\\u0020\\u0020\\u0020\\u0020b\n      \"\"\"";
+        assert!(TextBlock::parse(block).is_none());
+        assert!(TextBlock::parse("\"\"\"\n  a\\uu000ab\n  \"\"\"").is_none());
+        // Other escapes do not matter, nor does an escaped backslash
+        // before a `u`.
+        assert!(TextBlock::parse("\"\"\"\n  \\u00e9\\t\\s\n  \"\"\"").is_some());
+        assert!(TextBlock::parse("\"\"\"\n  \\\\u0020\n  \"\"\"").is_some());
+        assert!(TextBlock::parse("\"\"\"\n  \\\\\\u0020\n  \"\"\"").is_none());
     }
 
     #[test]
