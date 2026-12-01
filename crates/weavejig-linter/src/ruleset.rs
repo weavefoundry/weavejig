@@ -172,6 +172,34 @@ impl RuleSet {
         Ok(())
     }
 
+    /// Runs an enabled rule once more, with options of its own: the
+    /// defaults, then `options`. So one rule can check for several things,
+    /// as `regexp-singleline` does with a pattern for each. A rule that is
+    /// not enabled is left out, after its options are checked.
+    pub fn add_instance(
+        &mut self,
+        rule: &str,
+        options: Vec<(String, RawValue)>,
+    ) -> Result<(), SelectionError> {
+        let Some(known) = find(rule) else {
+            return Err(SelectionError::UnknownRule(rule.to_string()));
+        };
+        let meta = known.meta();
+        let mut values = Options::defaults(meta.id, meta.options);
+        for (option, value) in options {
+            values.set(meta.id, meta.options, &option, value)?;
+        }
+        // After the rule's other instances, so that the rules stay in order.
+        if let Some(last) = self
+            .rules
+            .iter()
+            .rposition(|(rule, _)| rule.meta().id == meta.id)
+        {
+            self.rules.insert(last + 1, (known, Arc::new(values)));
+        }
+        Ok(())
+    }
+
     /// This set without the rules in `ids`.
     pub fn without(&self, ids: &[String]) -> RuleSet {
         RuleSet {

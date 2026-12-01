@@ -301,3 +301,133 @@ pub(crate) fn package_name(root: &SyntaxNode) -> String {
         .map(|name| compact(&name))
         .unwrap_or_default()
 }
+
+/// How widely a declaration can be seen, widest first. This is Checkstyle's
+/// notion of scope, which its Javadoc checks are configured with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Scope {
+    /// Matches no declaration: a way to switch a scope option off.
+    Nothing,
+    Public,
+    Protected,
+    Package,
+    Private,
+    /// Inside an anonymous class.
+    AnonInner,
+}
+
+impl Scope {
+    /// A scope by the name configuration gives it.
+    pub(crate) fn named(name: &str) -> Option<Scope> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "nothing" => Scope::Nothing,
+            "public" => Scope::Public,
+            "protected" => Scope::Protected,
+            "package" => Scope::Package,
+            "private" => Scope::Private,
+            "anoninner" => Scope::AnonInner,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Scope::Nothing => "nothing",
+            Scope::Public => "public",
+            Scope::Protected => "protected",
+            Scope::Package => "package",
+            Scope::Private => "private",
+            Scope::AnonInner => "anoninner",
+        }
+    }
+
+    /// Whether a declaration of this scope is one of those `limit` asks
+    /// for: `public` is in `protected`, which is in `package`, and so on.
+    pub(crate) fn is_in(self, limit: Scope) -> bool {
+        self <= limit
+    }
+}
+
+/// The scope a declaration is written with: its access modifier, or what
+/// the language gives it without one. Members of interfaces and annotation
+/// types are public, an enum's constructors are private, and an enum
+/// constant is as visible as its enum.
+pub(crate) fn declared_scope(node: &SyntaxNode) -> Scope {
+    if has_modifier(node, PUBLIC_KW) {
+        return Scope::Public;
+    }
+    if has_modifier(node, PROTECTED_KW) {
+        return Scope::Protected;
+    }
+    if has_modifier(node, PRIVATE_KW) {
+        return Scope::Private;
+    }
+    let owner = owner(node);
+    match (node.kind(), owner) {
+        (ENUM_CONSTANT, Some(owner)) => declared_scope(&owner),
+        (CONSTRUCTOR_DECL, Some(owner)) if owner.kind() == ENUM_DECL => Scope::Private,
+        (_, Some(owner)) if is_interface(&owner) => Scope::Public,
+        _ => Scope::Package,
+    }
+}
+
+/// The narrowest scope among the types around a declaration: `None` for a
+/// top-level type. The body of an anonymous class is narrower than anything
+/// that can be written.
+pub(crate) fn surrounding_scope(node: &SyntaxNode) -> Option<Scope> {
+    node.ancestors()
+        .skip(1)
+        .filter_map(|ancestor| {
+            if ancestor.kind().is_type_decl() {
+                Some(declared_scope(&ancestor))
+            } else if ancestor.kind() == NEW_EXPR && child_node(&ancestor, CLASS_BODY).is_some() {
+                Some(Scope::AnonInner)
+            } else {
+                None
+            }
+        })
+        .max()
+}
+
+/// How an `exclude-scope` option takes a scope out of what `scope` asks
+/// for. Checkstyle's checks do not agree on this, and each rule follows the
+/// check it mirrors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Exclude {
+    /// The declaration, or the types around it, are exactly that scope.
+    Exactly(Scope),
+    /// The declaration and the types around it are all within that scope.
+    Within(Scope),
+}
+
+/// Whether a declaration is one a scope option asks for: both it and the
+/// types around it are within `scope`, and `exclude` does not take it out.
+pub(crate) fn in_scope(node: &SyntaxNode, scope: Scope, exclude: Option<Exclude>) -> bool {
+    let own = declared_scope(node);
+    let around = surrounding_scope(node);
+    let excluded = match exclude {
+        None => false,
+        Some(Exclude::Exactly(exclude)) => own == exclude || around == Some(exclude),
+        Some(Exclude::Within(exclude)) => {
+            own.is_in(exclude) && around.is_none_or(|around| around.is_in(exclude))
+        }
+    };
+    own.is_in(scope) && around.is_none_or(|around| around.is_in(scope)) && !excluded
+}
+
+/// Whether a declaration is inside a block of code: the body of a method,
+/// an initializer or a lambda. The body of an anonymous class that
+/// initializes a field is not one.
+pub(crate) fn is_local(node: &SyntaxNode) -> bool {
+    node.ancestors()
+        .skip(1)
+        .any(|ancestor| ancestor.kind() == BLOCK)
+}
+
+/// Whether a declaration has an annotation written exactly as one of
+/// `names`: `Override` does not match `@java.lang.Override`.
+pub(crate) fn has_annotation_written(node: &SyntaxNode, names: &[String]) -> bool {
+    annotations(node)
+        .iter()
+        .any(|annotation| names.contains(&annotation_name(annotation)))
+}

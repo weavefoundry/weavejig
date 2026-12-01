@@ -7,6 +7,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+weavejig.workspace = true
 weavejig-formatter.workspace = true
 weavejig-linter.workspace = true
 weavejig-syntax.workspace = true

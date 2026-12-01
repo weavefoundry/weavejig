@@ -21,7 +21,14 @@ impl Rule for NameRule {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        for name in (self.names)(node) {
+        let names = (self.names)(node);
+        // Rules about fields, methods and types can leave out those of one
+        // visibility or another.
+        let scoped = self.meta.options.len() > 1;
+        if names.is_empty() || (scoped && !applies_to(ctx, node)) {
+            return;
+        }
+        for name in names {
             if !ctx.options.matches("format", name.text()) {
                 out.push(Diagnostic::new(
                     self.meta,
@@ -46,6 +53,58 @@ const fn format(default: &'static str) -> [OptionSpec; 1] {
         default: OptionDefault::Regex(default),
         help: "what the name must match",
     }]
+}
+
+/// The options of a rule about names that are declared with a visibility:
+/// `format`, and which visibilities the rule is about.
+const fn format_by_scope(default: &'static str) -> [OptionSpec; 5] {
+    const fn apply(name: &'static str, help: &'static str) -> OptionSpec {
+        OptionSpec {
+            name,
+            default: OptionDefault::Bool(true),
+            help,
+        }
+    }
+    [
+        OptionSpec {
+            name: "format",
+            default: OptionDefault::Regex(default),
+            help: "what the name must match",
+        },
+        apply("apply-to-public", "whether public ones are checked"),
+        apply("apply-to-protected", "whether protected ones are checked"),
+        apply(
+            "apply-to-package",
+            "whether ones without an access modifier are checked",
+        ),
+        apply("apply-to-private", "whether private ones are checked"),
+    ]
+}
+
+/// Whether the `apply-to-...` options include a declaration, by how it is
+/// declared. The fields and methods of an interface are public; a type
+/// nested in one counts by the modifier it is written with, as Checkstyle
+/// has it.
+fn applies_to(ctx: &Context<'_>, node: &SyntaxNode) -> bool {
+    let has = |kind| ast::has_modifier(node, kind);
+    let scope = if !node.kind().is_type_decl() {
+        ast::declared_scope(node)
+    } else if has(PUBLIC_KW) {
+        ast::Scope::Public
+    } else if has(PROTECTED_KW) {
+        ast::Scope::Protected
+    } else if has(PRIVATE_KW) {
+        ast::Scope::Private
+    } else {
+        ast::Scope::Package
+    };
+    let option = match scope {
+        ast::Scope::Public => "apply-to-public",
+        ast::Scope::Protected => "apply-to-protected",
+        ast::Scope::Private => "apply-to-private",
+        _ => "apply-to-package",
+    };
+    ctx.options.bool(option)
 }
 
 const CAMEL: &str = "^[a-z][a-zA-Z0-9]*$";
@@ -80,7 +139,7 @@ fn fields(node: &SyntaxNode, is_static: bool, constant: bool) -> Vec<SyntaxToken
 
 // --- Variables ----------------------------------------------------------------
 
-static CONSTANT_NAME_OPTIONS: [OptionSpec; 1] = format("^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$");
+static CONSTANT_NAME_OPTIONS: [OptionSpec; 5] = format_by_scope("^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*$");
 static CONSTANT_NAME_META: RuleMeta = RuleMeta::new(
     "constant-name",
     "constants (`static final` fields) should be named in upper case with underscores",
@@ -111,7 +170,7 @@ pub(crate) static CONSTANT_NAME: NameRule = NameRule {
     },
 };
 
-static STATIC_VARIABLE_NAME_OPTIONS: [OptionSpec; 1] = format(CAMEL);
+static STATIC_VARIABLE_NAME_OPTIONS: [OptionSpec; 5] = format_by_scope(CAMEL);
 static STATIC_VARIABLE_NAME_META: RuleMeta = RuleMeta::new(
     "static-variable-name",
     "static fields that are not constants should be named in camel case",
@@ -125,7 +184,7 @@ pub(crate) static STATIC_VARIABLE_NAME: NameRule = NameRule {
     names: |node| fields(node, true, false),
 };
 
-static MEMBER_NAME_OPTIONS: [OptionSpec; 1] = format(CAMEL);
+static MEMBER_NAME_OPTIONS: [OptionSpec; 5] = format_by_scope(CAMEL);
 static MEMBER_NAME_META: RuleMeta = RuleMeta::new(
     "member-name",
     "instance fields should be named in camel case",
@@ -289,7 +348,7 @@ pub(crate) static PATTERN_VARIABLE_NAME: NameRule = NameRule {
 
 // --- Types and packages -------------------------------------------------------
 
-static TYPE_NAME_OPTIONS: [OptionSpec; 1] = format("^[A-Z][a-zA-Z0-9]*$");
+static TYPE_NAME_OPTIONS: [OptionSpec; 5] = format_by_scope("^[A-Z][a-zA-Z0-9]*$");
 static TYPE_NAME_META: RuleMeta = RuleMeta::new(
     "type-name",
     "classes, interfaces, enums, records and annotation types should be named in upper camel case",
@@ -420,7 +479,7 @@ impl Rule for PackageName {
 /// make the method look like a constructor.
 pub(crate) struct MethodName;
 
-static METHOD_NAME_OPTIONS: [OptionSpec; 2] = [
+static METHOD_NAME_OPTIONS: [OptionSpec; 6] = [
     OptionSpec {
         name: "format",
         default: OptionDefault::Regex(CAMEL),
@@ -430,6 +489,26 @@ static METHOD_NAME_OPTIONS: [OptionSpec; 2] = [
         name: "allow-class-name",
         default: OptionDefault::Bool(false),
         help: "allow a method to have the name of its class",
+    },
+    OptionSpec {
+        name: "apply-to-public",
+        default: OptionDefault::Bool(true),
+        help: "whether public ones are checked",
+    },
+    OptionSpec {
+        name: "apply-to-protected",
+        default: OptionDefault::Bool(true),
+        help: "whether protected ones are checked",
+    },
+    OptionSpec {
+        name: "apply-to-package",
+        default: OptionDefault::Bool(true),
+        help: "whether ones without an access modifier are checked",
+    },
+    OptionSpec {
+        name: "apply-to-private",
+        default: OptionDefault::Bool(true),
+        help: "whether private ones are checked",
     },
 ];
 static METHOD_NAME_META: RuleMeta = RuleMeta::new(
@@ -448,7 +527,12 @@ impl Rule for MethodName {
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // An overriding method's name is not its author's to choose.
-        if node.kind() != METHOD_DECL || ast::has_annotation(node, "Override") {
+        // Nor is the name of an annotation's element a method name.
+        if node.kind() != METHOD_DECL
+            || ast::has_annotation(node, "Override")
+            || ast::owner(node).is_some_and(|owner| owner.kind() == ANNOTATION_TYPE_DECL)
+            || !applies_to(ctx, node)
+        {
             return;
         }
         let Some(name) = ast::name(node) else {

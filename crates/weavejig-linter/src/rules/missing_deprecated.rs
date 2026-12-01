@@ -33,6 +33,10 @@ impl Rule for MissingDeprecated {
         let Some(comment) = ast::javadoc(node) else {
             return;
         };
+        // A comment whose parts cannot be told apart has no tags to speak of.
+        if javadoc::Javadoc::of(&comment).malformed {
+            return;
+        }
         let annotated = ast::has_annotation(node, "Deprecated");
         let tagged = javadoc::has_block_tag(comment.text(), "@deprecated");
         if annotated == tagged {

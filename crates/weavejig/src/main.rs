@@ -1,9 +1,5 @@
 //! The `weavejig` command-line interface.
 
-mod config;
-mod files;
-mod output;
-
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,11 +8,11 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use rayon::prelude::*;
+use weavejig::config::StyleName;
+use weavejig::output::{Report, Summary, count};
+use weavejig::{config, files, migrate, output};
 use weavejig_formatter::{FormatError, FormatOptions, format};
 use weavejig_linter::{OptionDefault, RuleSet, Source, all_rules, fix_all, lint};
-
-use crate::config::StyleName;
-use crate::output::{Report, Summary, count};
 
 /// Parsing and formatting recurse through nested code, so worker threads get
 /// more stack than the default.
@@ -52,6 +48,8 @@ enum Command {
     Format(FormatArgs),
     /// List the lint rules
     Rules(RulesArgs),
+    /// Convert a Checkstyle configuration or a PMD ruleset to `weavejig.toml`
+    Migrate(MigrateArgs),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -103,6 +101,21 @@ struct FormatArgs {
 }
 
 #[derive(Args)]
+struct MigrateArgs {
+    /// Checkstyle configurations (`checkstyle.xml`) and PMD rulesets to convert into one file
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+
+    /// Write the configuration to this file instead of standard output
+    #[arg(short, long, value_name = "FILE")]
+    output: Option<PathBuf>,
+
+    /// Replace the output file if it exists
+    #[arg(long, requires = "output")]
+    force: bool,
+}
+
+#[derive(Args)]
 struct RulesArgs {
     #[arg(long, value_enum, default_value = "text", value_name = "FORMAT")]
     output_format: OutputFormat,
@@ -135,12 +148,18 @@ fn run(cli: Cli) -> Result<u8> {
         .stack_size(STACK_SIZE)
         .build_global()
         .ok();
+    // Migrating writes a configuration; it does not need one.
+    let command = match cli.command {
+        Command::Migrate(args) => return migrate_command(args),
+        command => command,
+    };
     let cwd = std::env::current_dir().context("cannot determine the current directory")?;
     let loaded = config::load(cli.config.as_deref(), &cwd)?;
-    match cli.command {
+    match command {
         Command::Check(args) => check(args, &loaded),
         Command::Format(args) => format_command(args, &loaded),
         Command::Rules(args) => rules(args),
+        Command::Migrate(args) => migrate_command(args),
     }
 }
 
@@ -415,6 +434,33 @@ fn format_command(args: FormatArgs, loaded: &config::Loaded) -> Result<u8> {
     } else {
         EXIT_OK
     })
+}
+
+// --- migrate ----------------------------------------------------------------
+
+fn migrate_command(args: MigrateArgs) -> Result<u8> {
+    let mut inputs = Vec::with_capacity(args.files.len());
+    for path in &args.files {
+        inputs.push((path.clone(), read_source(path)?));
+    }
+    let migration = migrate::migrate(&inputs, &|path| fs::read_to_string(path).ok())?;
+    match &args.output {
+        Some(output) => {
+            if output.exists() && !args.force {
+                anyhow::bail!("{} exists; pass `--force` to replace it", output.display());
+            }
+            fs::write(output, &migration.toml)
+                .with_context(|| format!("cannot write {}", output.display()))?;
+            eprintln!("Wrote {}.", output.display());
+        }
+        None => print!("{}", migration.toml),
+    }
+    // What did not carry over goes to standard error, so that the
+    // configuration on standard output can be redirected to a file.
+    for note in &migration.notes {
+        eprintln!("note: {note}");
+    }
+    Ok(EXIT_OK)
 }
 
 // --- rules ------------------------------------------------------------------

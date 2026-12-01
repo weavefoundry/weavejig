@@ -1,10 +1,13 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token};
 
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
 /// A block that does nothing: the body of an `if`, `else`, loop, `try`,
 /// `finally`, `synchronized` or initializer with no statement in it, or a
-/// `switch` with no cases. A comment does not make a block less empty.
+/// `switch` with no cases. A comment does not make a block less empty,
+/// unless the `option` option is `text`: then a block with a comment that
+/// says why it is empty is let be.
 ///
 /// `catch` blocks have a rule of their own, `empty-catch-block`, and an
 /// empty method body is often right.
@@ -15,14 +18,19 @@ static META: RuleMeta = RuleMeta::new(
     "blocks of control statements and initializers should not be empty",
 )
 .checkstyle("EmptyBlock")
-.pmd("codestyle", "EmptyControlStatement");
+.pmd("codestyle", "EmptyControlStatement")
+.options(&[OptionSpec {
+    name: "option",
+    default: OptionDefault::Str("statement"),
+    help: "what a block must have: `statement`, or `text` to accept a comment as well",
+}]);
 
 impl Rule for EmptyBlock {
     fn meta(&self) -> &'static RuleMeta {
         &META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let what = match node.kind() {
             SWITCH_BLOCK => match node.parent().map(|parent| parent.kind()) {
                 Some(SWITCH_STMT) => "switch",
@@ -42,6 +50,12 @@ impl Rule for EmptyBlock {
             _ => return,
         };
         if node.children().next().is_some() {
+            return;
+        }
+        let commented = node
+            .children_with_tokens()
+            .any(|element| element.kind().is_comment());
+        if commented && ctx.options.str("option").eq_ignore_ascii_case("text") {
             return;
         }
         let Some(open) = child_token(node, L_BRACE) else {

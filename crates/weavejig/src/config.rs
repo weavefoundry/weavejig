@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use globset::{GlobBuilder, GlobMatcher};
+use regex::Regex;
 use serde::Deserialize;
 use weavejig_formatter::{FormatOptions, Style};
 use weavejig_linter::{ALL_RULES, RawValue, RuleSet, Selection, all_rules};
@@ -47,8 +48,41 @@ pub struct LintConfig {
     pub ignore: Vec<String>,
     /// Rules to skip in the files a glob matches, relative to this file.
     pub per_file_ignores: BTreeMap<String, Vec<String>>,
+    /// Rules to skip in the files whose path a regular expression matches.
+    pub suppressions: Vec<Suppression>,
     /// Options of rules, by rule id and option name.
-    pub rules: BTreeMap<String, BTreeMap<String, toml::Value>>,
+    pub rules: BTreeMap<String, RuleOptions>,
+}
+
+/// The options of a rule: one table, or several to run the rule once with
+/// each (`[[lint.rules.regexp-singleline]]`).
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum RuleOptions {
+    Once(BTreeMap<String, toml::Value>),
+    Each(Vec<BTreeMap<String, toml::Value>>),
+}
+
+impl RuleOptions {
+    fn tables(&self) -> &[BTreeMap<String, toml::Value>] {
+        match self {
+            RuleOptions::Once(table) => std::slice::from_ref(table),
+            RuleOptions::Each(tables) => tables,
+        }
+    }
+}
+
+/// Rules that are not reported in some files, as Checkstyle's suppression
+/// files have it: by a regular expression that is looked for in the file's
+/// path.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Suppression {
+    /// Looked for anywhere in the absolute path, which is written with the
+    /// platform's separators: `[/\\]` matches either.
+    pub files: String,
+    /// The rules to skip; `"all"` for every rule.
+    pub rules: Vec<String>,
 }
 
 /// What the command line says about rule selection. Each part replaces the
@@ -61,9 +95,10 @@ pub struct SelectionOverrides<'a> {
     pub ignore: &'a [String],
 }
 
-/// The rules to skip in files matching a glob.
+/// The rules to skip in files matching a glob or a regular expression.
 pub struct PerFileIgnores {
     entries: Vec<(GlobMatcher, Vec<String>)>,
+    suppressions: Vec<(Regex, Vec<String>)>,
     root: PathBuf,
 }
 
@@ -71,15 +106,23 @@ impl PerFileIgnores {
     /// The rules to skip for `path`, which is relative to the current
     /// directory or absolute.
     pub fn for_path(&self, path: &Path) -> Vec<String> {
-        if self.entries.is_empty() {
+        if self.entries.is_empty() && self.suppressions.is_empty() {
             return Vec::new();
         }
         let absolute = crate::files::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let relative = absolute.strip_prefix(&self.root).unwrap_or(&absolute);
+        let whole = absolute.to_string_lossy();
         self.entries
             .iter()
             .filter(|(glob, _)| glob.is_match(relative))
-            .flat_map(|(_, rules)| rules.iter().cloned())
+            .map(|(_, rules)| rules)
+            .chain(
+                self.suppressions
+                    .iter()
+                    .filter(|(files, _)| files.is_match(&whole))
+                    .map(|(_, rules)| rules),
+            )
+            .flat_map(|rules| rules.iter().cloned())
             .collect()
     }
 }
@@ -153,28 +196,56 @@ impl Config {
         };
         let mut rules = RuleSet::new(&selection)?;
         for (rule, options) in &self.lint.rules {
-            for (option, value) in options {
-                let Some(value) = raw_value(value) else {
-                    bail!(
-                        "option `{option}` of rule `{rule}` must be a boolean, an integer, a string or a list of strings"
-                    );
-                };
-                rules.set_option(rule, option, value)?;
+            for (index, table) in options.tables().iter().enumerate() {
+                let mut values = Vec::new();
+                for (option, value) in table {
+                    let Some(value) = raw_value(value) else {
+                        bail!(
+                            "option `{option}` of rule `{rule}` must be a boolean, an integer, a string or a list of strings"
+                        );
+                    };
+                    values.push((option.clone(), value));
+                }
+                // The first table is the rule's own options; each further
+                // one runs the rule again.
+                if index == 0 {
+                    for (option, value) in values {
+                        rules.set_option(rule, &option, value)?;
+                    }
+                } else {
+                    rules.add_instance(rule, values)?;
+                }
             }
         }
         Ok(rules)
     }
 
-    /// The per-file ignores, with globs relative to `root`.
+    /// The per-file ignores, with globs relative to `root`, and the
+    /// suppressions.
     pub fn per_file_ignores(&self, root: &Path) -> Result<PerFileIgnores> {
-        let mut entries = Vec::new();
-        for (pattern, rules) in &self.lint.per_file_ignores {
+        let known = |rules: &[String], place: &str| -> Result<()> {
             if let Some(unknown) = rules.iter().find(|rule| {
                 rule.as_str() != ALL_RULES
                     && !all_rules().iter().any(|known| known.meta().id == *rule)
             }) {
-                bail!("unknown lint rule `{unknown}` in `per-file-ignores`");
+                bail!("unknown lint rule `{unknown}` in `{place}`");
             }
+            Ok(())
+        };
+        let mut suppressions = Vec::new();
+        for suppression in &self.lint.suppressions {
+            known(&suppression.rules, "suppressions")?;
+            let files = Regex::new(&suppression.files).with_context(|| {
+                format!(
+                    "invalid `files` pattern `{}` in `suppressions`",
+                    suppression.files
+                )
+            })?;
+            suppressions.push((files, suppression.rules.clone()));
+        }
+        let mut entries = Vec::new();
+        for (pattern, rules) in &self.lint.per_file_ignores {
+            known(rules, "per-file-ignores")?;
             // As in `.gitignore`: `*` stays within a directory, `**` does not.
             let glob = GlobBuilder::new(pattern)
                 .literal_separator(true)
@@ -185,7 +256,11 @@ impl Config {
         // With `..` resolved, as the files' paths are, so that the two can
         // be compared.
         let root = crate::files::absolute(root).unwrap_or_else(|_| root.to_path_buf());
-        Ok(PerFileIgnores { entries, root })
+        Ok(PerFileIgnores {
+            entries,
+            suppressions,
+            root,
+        })
     }
 }
 
@@ -376,6 +451,90 @@ mod tests {
 
         let config = Config::parse("[lint.per-file-ignores]\n\"**\" = [\"nope\"]").unwrap();
         assert!(config.per_file_ignores(Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn a_rule_can_run_several_times() {
+        let config = Config::parse(
+            r#"
+            [lint]
+            select = ["regexp-singleline"]
+
+            [[lint.rules.regexp-singleline]]
+            format = "foo"
+            message = "no foo"
+
+            [[lint.rules.regexp-singleline]]
+            format = "bar"
+            "#,
+        )
+        .unwrap();
+        let rules = config.rules(&SelectionOverrides::default()).unwrap();
+        assert_eq!(rules.len(), 2);
+        let source = "class A {} // foo\n// bar\n// baz\n";
+        let found: Vec<_> = weavejig_linter::lint(source, &rules)
+            .iter()
+            .map(|d| (d.rule, d.message.clone()))
+            .collect();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0], ("regexp-singleline", "no foo".to_string()));
+        assert!(found[1].1.contains("`bar`"));
+
+        // Further tables of a rule that is not selected are checked, and
+        // then left out.
+        let config = Config::parse(
+            "[lint]\nselect = [\"upper-ell\"]\n[[lint.rules.todo-comment]]\n[[lint.rules.todo-comment]]\nformat = \"FIXME\"",
+        )
+        .unwrap();
+        assert_eq!(
+            config.rules(&SelectionOverrides::default()).unwrap().len(),
+            1
+        );
+        let config =
+            Config::parse("[[lint.rules.todo-comment]]\n[[lint.rules.todo-comment]]\nnope = 1")
+                .unwrap();
+        assert!(config.rules(&SelectionOverrides::default()).is_err());
+    }
+
+    #[test]
+    fn suppressions() {
+        let config = Config::parse(
+            r#"
+            [[lint.suppressions]]
+            files = '[/\\]test[/\\]'
+            rules = ["magic-number"]
+
+            [[lint.suppressions]]
+            files = 'Generated\w*\.java$'
+            rules = ["all"]
+            "#,
+        )
+        .unwrap();
+        let ignores = config.per_file_ignores(Path::new("/repo")).unwrap();
+        assert_eq!(
+            ignores.for_path(Path::new("/repo/src/test/java/FooTest.java")),
+            ["magic-number"]
+        );
+        assert_eq!(
+            ignores.for_path(Path::new("/repo/src/main/GeneratedFoo.java")),
+            ["all"]
+        );
+        assert!(
+            ignores
+                .for_path(Path::new("/repo/src/main/Foo.java"))
+                .is_empty()
+        );
+
+        let bad = |text: &str| {
+            Config::parse(text)
+                .unwrap()
+                .per_file_ignores(Path::new("."))
+                .is_err()
+        };
+        assert!(bad("[[lint.suppressions]]\nfiles = '('\nrules = []"));
+        assert!(bad(
+            "[[lint.suppressions]]\nfiles = 'x'\nrules = [\"nope\"]"
+        ));
     }
 
     #[test]

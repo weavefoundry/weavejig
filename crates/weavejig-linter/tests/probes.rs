@@ -16,16 +16,32 @@ fn probes_dir() -> PathBuf {
 /// Rules the probes cannot trip with default options: a file would have to
 /// be thousands of lines long, or the rule does nothing until configured.
 /// They are tested in `rules.rs`.
-const NOT_PROBED: [&str; 3] = ["file-length", "method-length", "regexp-singleline"];
+const NOT_PROBED: [&str; 6] = [
+    "file-length",
+    "illegal-instantiation",
+    "illegal-token-text",
+    "method-length",
+    "regexp-singleline",
+    "regexp-singleline-java",
+];
+
+/// The Java files in `dir` and the directories under it.
+fn java_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            java_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "java") {
+            found.push(path);
+        }
+    }
+}
 
 #[test]
 fn probes_report_what_is_recorded() {
     let dir = probes_dir();
-    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "java"))
-        .collect();
+    let mut files = Vec::new();
+    java_files(&dir, &mut files);
     files.sort();
     assert!(!files.is_empty());
 
@@ -35,7 +51,11 @@ fn probes_report_what_is_recorded() {
     for path in &files {
         let text = fs::read_to_string(path).unwrap();
         let index = LineIndex::new(&text);
-        let name = path.file_name().unwrap().to_string_lossy();
+        let name = path
+            .strip_prefix(&dir)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         for diagnostic in lint(Source::new(&text, Some(path)), &rules) {
             let at = index.line_col(&text, diagnostic.range.start());
             actual.push_str(&format!(
