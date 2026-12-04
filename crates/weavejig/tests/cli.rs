@@ -449,6 +449,102 @@ fn rules_list_says_what_can_be_configured() {
 }
 
 #[test]
+fn migrate_converts_a_checkstyle_configuration() {
+    let checkstyle = r#"<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+  "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<module name="Checker">
+  <module name="RegexpSingleline">
+    <property name="format" value="\s+$"/>
+    <property name="message" value="Line has trailing spaces."/>
+  </module>
+  <module name="SuppressionFilter">
+    <property name="file" value="${config_loc}/suppressions.xml"/>
+  </module>
+  <module name="TreeWalker">
+    <module name="UpperEll"/>
+    <module name="MissingJavadocMethod">
+      <property name="scope" value="private"/>
+    </module>
+    <module name="Indentation"/>
+    <module name="FinalLocalVariable"/>
+  </module>
+</module>
+"#;
+    let suppressions = r#"<?xml version="1.0"?>
+<suppressions>
+  <suppress checks="MissingJavadoc.*" files="[/\\]test[/\\]"/>
+</suppressions>
+"#;
+    let source = "class A {\n  long x = 1l; \n\n  void m() {}\n}\n";
+    let dir = project(
+        "migrate",
+        &[
+            ("config/checkstyle.xml", checkstyle),
+            ("config/suppressions.xml", suppressions),
+            ("src/main/A.java", source),
+            ("src/test/A.java", source),
+        ],
+    );
+
+    // To standard output, with what did not carry over on standard error.
+    let output = weavejig(&dir, &["migrate", "config/checkstyle.xml"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let toml = stdout(&output);
+    assert!(toml.contains("  'missing-javadoc-method',\n  'regexp-singleline',\n  'upper-ell',\n"));
+    assert!(toml.contains("[lint.rules.missing-javadoc-method]\nscope = 'private'\n"));
+    assert!(toml.contains("[[lint.suppressions]]\nfiles = '[/\\\\]test[/\\\\]'\n"));
+    let notes = stderr(&output);
+    assert!(notes.contains("note: left to the formatter, which settles layout: Indentation"));
+    assert!(notes.contains("note: no rule yet for: FinalLocalVariable"));
+
+    // To a file, which is not replaced unless asked.
+    let to_file = [
+        "migrate",
+        "config/checkstyle.xml",
+        "--output",
+        "weavejig.toml",
+    ];
+    assert_eq!(weavejig(&dir, &to_file).status.code(), Some(0));
+    assert_eq!(fs::read_to_string(dir.join("weavejig.toml")).unwrap(), toml);
+    let again = weavejig(&dir, &to_file);
+    assert_eq!(again.status.code(), Some(2));
+    assert!(stderr(&again).contains("pass `--force`"));
+    let forced = [&to_file[..], &["--force"]].concat();
+    assert_eq!(weavejig(&dir, &forced).status.code(), Some(0));
+
+    // The result is what `check` then goes by: the same three rules, and
+    // the test directory without the Javadoc one.
+    let output = weavejig(&dir, &["check", "src"]);
+    assert_eq!(output.status.code(), Some(1));
+    let text = stdout(&output);
+    let found = |file: &str, what: &str| {
+        text.lines()
+            .any(|line| line.starts_with(file) && line.contains(what))
+    };
+    assert!(found("src/main/A.java:2", "upper-ell"), "{text}");
+    assert!(
+        found("src/main/A.java:2", "Line has trailing spaces."),
+        "{text}"
+    );
+    assert!(
+        found("src/main/A.java:4", "missing-javadoc-method"),
+        "{text}"
+    );
+    assert!(found("src/test/A.java:2", "upper-ell"), "{text}");
+    assert!(
+        !found("src/test/A.java:4", "missing-javadoc-method"),
+        "{text}"
+    );
+
+    // Anything else is refused with a reason.
+    let dir = project("migrate_other", &[("pom.xml", "<project/>")]);
+    let output = weavejig(&dir, &["migrate", "pom.xml"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("neither a Checkstyle configuration nor a PMD ruleset"));
+}
+
+#[test]
 fn readme_lists_every_rule() {
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md")).unwrap();

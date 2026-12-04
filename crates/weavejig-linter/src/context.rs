@@ -1,5 +1,6 @@
 //! What a rule knows about the file it is checking.
 
+use std::cell::OnceCell;
 use std::path::Path;
 
 use weavejig_syntax::{LineIndex, SyntaxNode, SyntaxToken, TextRange, TextSize};
@@ -33,6 +34,13 @@ impl<'a> From<&'a String> for Source<'a> {
     }
 }
 
+/// What several rules want to know about a file, worked out once, when the
+/// first of them asks.
+#[derive(Default)]
+pub(crate) struct Facts {
+    javadocs: OnceCell<Vec<(SyntaxToken, Option<SyntaxNode>)>>,
+}
+
 /// The file being checked, and the options of the rule checking it.
 pub struct Context<'a> {
     pub text: &'a str,
@@ -40,6 +48,7 @@ pub struct Context<'a> {
     pub root: &'a SyntaxNode,
     pub options: &'a Options,
     lines: &'a LineIndex,
+    facts: &'a Facts,
 }
 
 impl<'a> Context<'a> {
@@ -48,6 +57,7 @@ impl<'a> Context<'a> {
         root: &'a SyntaxNode,
         lines: &'a LineIndex,
         options: &'a Options,
+        facts: &'a Facts,
     ) -> Context<'a> {
         Context {
             text: source.text,
@@ -55,7 +65,28 @@ impl<'a> Context<'a> {
             root,
             options,
             lines,
+            facts,
         }
+    }
+
+    /// The file's Javadoc comments, each with the declaration it documents;
+    /// `None` for a comment that is not where Javadoc would read it.
+    pub(crate) fn javadocs(&self) -> &'a [(SyntaxToken, Option<SyntaxNode>)] {
+        self.facts.javadocs.get_or_init(|| {
+            // Most files without `/**` are test fixtures; skip the walk.
+            if self.text.contains("/**") {
+                crate::javadoc::comments(self.root)
+            } else {
+                Vec::new()
+            }
+        })
+    }
+
+    /// The Javadoc comments that document a declaration.
+    pub(crate) fn documenting(&self) -> impl Iterator<Item = (&'a SyntaxToken, &'a SyntaxNode)> {
+        self.javadocs()
+            .iter()
+            .filter_map(|(comment, target)| Some((comment, target.as_ref()?)))
     }
 
     /// The 1-based line `offset` is on.

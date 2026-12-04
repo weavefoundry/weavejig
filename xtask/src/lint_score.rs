@@ -13,11 +13,12 @@ use anyhow::{Context, Result};
 use rayon::prelude::*;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use weavejig::config::{Config, PerFileIgnores, SelectionOverrides};
 use weavejig_linter::{PmdRule, RuleMeta, RuleSet, SuppressionNames, all_rules, lint_tree};
 use weavejig_syntax::{LineIndex, parse};
 
 use crate::java::{self, Jdk};
-use crate::manifest::{Manifest, cache_dir};
+use crate::manifest::{Codebase, Manifest, cache_dir};
 use crate::score::{CHUNK, Score, Source, display, scratch_dir};
 
 /// How one rule compares with the check it mirrors.
@@ -83,6 +84,28 @@ fn cache_key(tool: &str, config: &str, sources: &[Source]) -> String {
         hasher.update(source.path.as_os_str().as_encoded_bytes());
         hasher.update([0]);
         hasher.update(Sha256::digest(source.text.as_bytes()));
+    }
+    hex(&hasher.finalize()[..16])
+}
+
+/// Identifies `sources`: their paths and texts.
+fn sources_digest(sources: &[Source]) -> String {
+    let mut hasher = Sha256::new();
+    for source in sources {
+        hasher.update(source.path.as_os_str().as_encoded_bytes());
+        hasher.update([0]);
+        hasher.update(Sha256::digest(source.text.as_bytes()));
+    }
+    hex(&hasher.finalize()[..16])
+}
+
+/// Identifies a run of `tool` with `config` over the sources `digest` is of.
+/// For keys that are made many times over the same sources.
+fn cache_key_for(tool: &str, config: &str, digest: &str) -> String {
+    let mut hasher = Sha256::new();
+    for part in [CACHE_VERSION, "one check", tool, config, digest] {
+        hasher.update(part.as_bytes());
+        hasher.update([0]);
     }
     hex(&hasher.finalize()[..16])
 }
@@ -176,6 +199,35 @@ fn compare(
     line_match: LineMatch,
     settings: &Settings<'_>,
 ) -> Score {
+    compare_with(
+        "Linter", sources, reference, report, rule_for, rules, None, line_match, settings,
+    )
+    .score
+}
+
+/// A comparison, and over how many files it was made.
+struct Comparison {
+    score: Score,
+    /// Files both tools could process.
+    files: usize,
+    /// Those on which the two do not report the same.
+    differing: usize,
+}
+
+/// As [`compare`], for a part of the scores named `part`, and leaving out
+/// of each file the rules that `ignores` has for it.
+#[allow(clippy::too_many_arguments)]
+fn compare_with(
+    part: &'static str,
+    sources: &[Source],
+    reference: String,
+    report: &Report,
+    rule_for: &HashMap<&'static str, &'static RuleMeta>,
+    rules: &RuleSet,
+    ignores: Option<&PerFileIgnores>,
+    line_match: LineMatch,
+    settings: &Settings<'_>,
+) -> Comparison {
     // Only files both tools could process are compared.
     let ours_per_file: Vec<Option<Vec<(&'static str, Ours)>>> = sources
         .par_iter()
@@ -188,6 +240,14 @@ fn compare(
             let lines = LineIndex::new(&source.text);
             let line = |offset| lines.line_col(&source.text, offset).line;
             let source_file = weavejig_linter::Source::new(&source.text, Some(&source.path));
+            let ignored = ignores.map_or_else(Vec::new, |ignores| ignores.for_path(&source.path));
+            let narrowed;
+            let rules = if ignored.is_empty() {
+                rules
+            } else {
+                narrowed = rules.without(&ignored);
+                &narrowed
+            };
             let diagnostics = lint_tree(&parse.syntax(), source_file, rules);
             Some(
                 diagnostics
@@ -235,6 +295,7 @@ fn compare(
         })
         .collect();
     let mut mismatches = Vec::new();
+    let mut differing: BTreeSet<usize> = BTreeSet::new();
     let listed = |rule: &str| settings.only_rule.is_none_or(|only| only == rule);
     let keys: BTreeSet<(usize, &'static str)> = ours.keys().chain(theirs.keys()).copied().collect();
     for key @ (i, rule) in keys {
@@ -271,6 +332,9 @@ fn compare(
         }
         score.missed += missed.len();
         score.extra += unmatched.len();
+        if !missed.is_empty() || !unmatched.is_empty() {
+            differing.insert(i);
+        }
         if listed(rule) {
             let path = display(&sources[i].path);
             for line in missed {
@@ -294,9 +358,13 @@ fn compare(
         "{matched}/{total} diagnostics match over {} rules ({missed} missed, {extra} extra)",
         rules.len()
     );
-    let mut score = Score::measured("Linter", reference, matched, total, detail, mismatches);
+    let mut score = Score::measured(part, reference, matched, total, detail, mismatches);
     score.rules = rules;
-    score
+    Comparison {
+        score,
+        files: ours_per_file.iter().flatten().count(),
+        differing: differing.len(),
+    }
 }
 
 /// The rules that mirror a check of one tool, by the tool's name for it.
@@ -392,9 +460,10 @@ fn parse_checkstyle_xml(xml: &str, report: &mut CheckstyleReport) {
 
 /// Checks that are children of `Checker` rather than of `TreeWalker`: they
 /// work on the file's text, not its syntax tree.
-const FILE_CHECKS: [&str; 6] = [
+const FILE_CHECKS: [&str; 7] = [
     "FileLength",
     "FileTabCharacter",
+    "JavadocPackage",
     "LineLength",
     "NewlineAtEndOfFile",
     "RegexpMultiline",
@@ -460,6 +529,13 @@ enum CheckstyleConfig<'a> {
     Xml(&'a str),
     /// By its resource path, such as `/sun_checks.xml`.
     Bundled(&'a str),
+    /// A project's own configuration: run from the project's directory,
+    /// which the paths in it are relative to, with the properties it uses.
+    Project {
+        xml: &'a str,
+        root: &'a Path,
+        properties: &'a str,
+    },
 }
 
 fn run_checkstyle(
@@ -469,6 +545,7 @@ fn run_checkstyle(
     config: CheckstyleConfig<'_>,
 ) -> Result<Result<Report, String>> {
     let dir = scratch_dir("checkstyle")?;
+    let mut project = None;
     let config = match config {
         CheckstyleConfig::Xml(xml) => {
             let file = dir.join("config.xml");
@@ -476,6 +553,18 @@ fn run_checkstyle(
             file
         }
         CheckstyleConfig::Bundled(resource) => PathBuf::from(resource),
+        CheckstyleConfig::Project {
+            xml,
+            root,
+            properties,
+        } => {
+            let file = dir.join("config.xml");
+            fs::write(&file, xml)?;
+            let properties_file = dir.join("config.properties");
+            fs::write(&properties_file, properties)?;
+            project = Some((root, properties_file));
+            file
+        }
     };
     let chunks: Vec<(usize, &[Source])> = sources.chunks(CHUNK).enumerate().collect();
     let reports: Vec<Result<Result<CheckstyleReport, String>>> = chunks
@@ -484,11 +573,12 @@ fn run_checkstyle(
             let out = dir.join(format!("report-{i}.xml"));
             // Checkstyle exits non-zero when it finds violations, so the exit
             // status says nothing; the report file is what matters.
-            let output = Command::new(&jdk.java)
-                .arg("-jar")
-                .arg(jar)
-                .arg("-c")
-                .arg(&config)
+            let mut command = Command::new(&jdk.java);
+            command.arg("-jar").arg(jar).arg("-c").arg(&config);
+            if let Some((root, properties)) = &project {
+                command.current_dir(root).arg("-p").arg(properties);
+            }
+            let output = command
                 .args(["-f", "xml", "-o"])
                 .arg(&out)
                 .args(chunk.iter().map(|source| &source.path))
@@ -536,6 +626,69 @@ fn run_checkstyle(
             .extend(report.failed.iter().filter_map(|file| index_of.get(file)));
     }
     merged.violations.sort();
+    // A package without documentation is reported at the first file of its
+    // directory in a run. The corpus is run in chunks, so a directory that
+    // spans two of them is reported in both; only the first is real.
+    let mut reported = HashSet::new();
+    merged.violations.retain(|(file, check, _)| {
+        check != "JavadocPackage" || reported.insert(sources[*file].path.parent())
+    });
+    Ok(Ok(merged))
+}
+
+/// What Checkstyle reports for `checks` with the options WeaveJig's rules
+/// have by default.
+///
+/// Each check's findings are cached on their own, and Checkstyle is run
+/// with only the checks that have none yet: a new rule costs one check over
+/// the corpus, not all of them.
+fn checkstyle_report(
+    sources: &[Source],
+    jar: &Path,
+    jdk: &Jdk,
+    tool: &str,
+    checks: &[&str],
+    settings: &Settings<'_>,
+) -> Result<Result<Report, String>> {
+    let digest = sources_digest(sources);
+    let key = |check: &str| cache_key_for(tool, &checkstyle_config(&[check]), &digest);
+    let mut merged = Report::default();
+    let mut absent = Vec::new();
+    for check in checks {
+        match settings
+            .use_cache
+            .then(|| read_cache(&cache_path(&key(check))))
+            .flatten()
+        {
+            Some(report) => {
+                merged.violations.extend(report.violations);
+                merged.failed.extend(report.failed);
+            }
+            None => absent.push(*check),
+        }
+    }
+    if !absent.is_empty() {
+        let config = checkstyle_config(&absent);
+        let report = match run_checkstyle(sources, jar, jdk, CheckstyleConfig::Xml(&config))? {
+            Ok(report) => report,
+            Err(why) => return Ok(Err(why)),
+        };
+        for check in &absent {
+            let part = Report {
+                violations: report
+                    .violations
+                    .iter()
+                    .filter(|(_, name, _)| name == check)
+                    .cloned()
+                    .collect(),
+                failed: report.failed.clone(),
+            };
+            write_cache(&cache_path(&key(check)), &part)?;
+        }
+        merged.violations.extend(report.violations);
+        merged.failed.extend(report.failed);
+    }
+    merged.violations.sort();
     Ok(Ok(merged))
 }
 
@@ -565,11 +718,7 @@ pub fn checkstyle(
     let rule_for = mirrored(|meta| meta.checkstyle);
     let mut checks: Vec<&str> = rule_for.keys().copied().collect();
     checks.sort_unstable();
-    let config = checkstyle_config(&checks);
-    let key = cache_key(&name, &config, sources);
-    let report = match cached(&key, settings, || {
-        run_checkstyle(sources, &jar, &jdk, CheckstyleConfig::Xml(&config))
-    })? {
+    let report = match checkstyle_report(sources, &jar, &jdk, &name, &checks, settings)? {
         Ok(report) => report,
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
@@ -585,37 +734,7 @@ pub fn checkstyle(
     ))
 }
 
-/// Checks about layout: indentation, whitespace, and where braces and line
-/// breaks go. The formatter settles all of that, so the linter has no rules
-/// for them, and they are left out of the coverage it is measured on.
-const LAYOUT_CHECKS: [&str; 26] = [
-    "AnnotationLocation",
-    "ArrayBracketNoWhitespace",
-    "CommentsIndentation",
-    "CustomImportOrder",
-    "EmptyForIteratorPad",
-    "EmptyLineSeparator",
-    "GenericWhitespace",
-    "GoogleRightCurly",
-    "ImportOrder",
-    "Indentation",
-    "LeftCurly",
-    "MethodParamPad",
-    "NoLineWrap",
-    "NoWhitespaceAfter",
-    "NoWhitespaceBefore",
-    "NoWhitespaceBeforeCaseDefaultColon",
-    "OperatorWrap",
-    "ParenPad",
-    "RightCurly",
-    "SeparatorWrap",
-    "SingleSpaceSeparator",
-    "TextBlockGoogleStyleFormatting",
-    "TypecastParenPad",
-    "WhitespaceAfter",
-    "WhitespaceAround",
-    "WhitespaceBeforeEmptyBody",
-];
+use weavejig_linter::CHECKSTYLE_LAYOUT_CHECKS as LAYOUT_CHECKS;
 
 /// How much of what one of Checkstyle's own configurations reports comes
 /// from checks WeaveJig has a rule for.
@@ -684,6 +803,308 @@ pub fn coverage(
     Ok(Score::measured(
         PART, name, mirrored, considered, detail, mismatches,
     ))
+}
+
+// --- Taking over a project's configuration --------------------------------------
+
+/// What is between `start` and the next `end` in `text`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let from = text.find(start)? + start.len();
+    let len = text[from..].find(end)?;
+    Some(&text[from..from + len])
+}
+
+/// `xml` without the modules named `name`. They are checks, which have no
+/// modules inside them.
+fn without_module(xml: &str, name: &str) -> String {
+    let open = format!("<module name=\"{name}\"");
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(&open) {
+        out.push_str(&rest[..at]);
+        let tag_end = rest[at..].find('>').map_or(rest.len(), |end| at + end + 1);
+        rest = if rest[..tag_end].ends_with("/>") {
+            &rest[tag_end..]
+        } else {
+            let close = "</module>";
+            let end = rest[tag_end..]
+                .find(close)
+                .map_or(rest.len(), |end| tag_end + end + close.len());
+            &rest[end..]
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `xml` without the property `property` of the modules named `name`.
+fn without_property(xml: &str, name: &str, property: &str) -> String {
+    let open = format!("<module name=\"{name}\"");
+    let tag = format!("<property name=\"{property}\"");
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(at) = rest.find(&open) {
+        let end = rest[at..]
+            .find("</module>")
+            .map_or(rest.len(), |end| at + end);
+        out.push_str(&rest[..at]);
+        let mut module = &rest[at..end];
+        while let Some(found) = module.find(&tag) {
+            out.push_str(&module[..found]);
+            let close = module[found..]
+                .find('>')
+                .map_or(module.len(), |c| found + c + 1);
+            module = &module[close..];
+        }
+        out.push_str(module);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A project's configuration may be for another version of Checkstyle than
+/// the reference: it may name checks that are gone, or properties that
+/// are. This runs the reference with it on an empty class and takes out
+/// what the reference refuses, until it starts. Returns the configuration
+/// it accepts and what was taken out.
+fn accepted_config(
+    xml: &str,
+    root: &Path,
+    properties: &str,
+    jar: &Path,
+    jdk: &Jdk,
+) -> Result<Result<(String, Vec<String>), String>> {
+    let dir = scratch_dir("checkstyle-config")?;
+    let probe = dir.join("Probe.java");
+    fs::write(&probe, "class Probe {}\n")?;
+    let config = dir.join("config.xml");
+    let properties_file = dir.join("config.properties");
+    fs::write(&properties_file, properties)?;
+    let mut xml = xml.to_string();
+    let mut removed = Vec::new();
+    let mut outcome = Err("it could not be made to load".to_string());
+    for _ in 0..40 {
+        fs::write(&config, &xml)?;
+        let output = Command::new(&jdk.java)
+            .current_dir(root)
+            .arg("-jar")
+            .arg(jar)
+            .arg("-c")
+            .arg(&config)
+            .arg("-p")
+            .arg(&properties_file)
+            .arg(&probe)
+            .output()
+            .context("cannot run Checkstyle")?;
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if let Some(module) = between(&said, "Unable to instantiate '", "'") {
+            removed.push(module.to_string());
+            xml = without_module(&xml, module);
+        } else if let Some(property) = between(&said, " - Property '", "' does not exist") {
+            let before = &said[..said.find(" - Property '").unwrap_or(0)];
+            let module = before
+                .rsplit("cannot initialize module ")
+                .next()
+                .unwrap_or("");
+            removed.push(format!("{module}.{property}"));
+            xml = without_property(&xml, module, property);
+        } else if said.contains("CheckstyleException") {
+            let why = said
+                .lines()
+                .find(|line| line.contains("CheckstyleException"))
+                .unwrap_or("?");
+            outcome = Err(why.to_string());
+            break;
+        } else {
+            outcome = Ok((xml, removed));
+            break;
+        }
+    }
+    fs::remove_dir_all(&dir).ok();
+    Ok(outcome)
+}
+
+/// How well WeaveJig takes over a codebase's own Checkstyle configuration:
+/// `weavejig migrate` converts it, and what WeaveJig then reports for the
+/// codebase is compared with what Checkstyle reports with the original, by
+/// rule and line.
+///
+/// The score is over the checks that have a rule. The detail says how much
+/// of what Checkstyle reports comes from checks that have none.
+pub fn takeover(
+    codebase: &Codebase,
+    config: &str,
+    sources: &[Source],
+    manifest: &Manifest,
+    settings: &Settings<'_>,
+) -> Result<Score> {
+    const PART: &str = "Takeover";
+    let name = format!("Checkstyle as {} configures it", codebase.name);
+    let reference = manifest.reference("checkstyle")?;
+    let jar = reference.jar_path();
+    if !jar.is_file() {
+        return Ok(Score::unavailable(
+            PART,
+            name,
+            "not downloaded; run `cargo xtask fetch references`",
+        ));
+    }
+    let jdk = match java::locate(reference.min_jdk) {
+        Ok(jdk) => jdk,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+    // Sources are read by their canonical paths.
+    let root = fs::canonicalize(codebase.checkout_dir())?;
+    let config_path = root.join(config);
+    let Ok(xml) = fs::read_to_string(&config_path) else {
+        return Ok(Score::unavailable(
+            PART,
+            name,
+            format!("{config} is not in the checkout"),
+        ));
+    };
+    let sources: Vec<Source> = sources
+        .iter()
+        .filter(|source| source.path.starts_with(&root))
+        .map(|source| Source {
+            path: source.path.clone(),
+            text: source.text.clone(),
+        })
+        .collect();
+
+    // WeaveJig's side: the configuration, converted.
+    let migration = weavejig::migrate::migrate(&[(config_path.clone(), xml.clone())], &|path| {
+        fs::read_to_string(root.join(path)).ok()
+    })?;
+    let converted = Config::parse(&migration.toml)
+        .with_context(|| format!("the configuration migrated from {config} is not valid"))?;
+    // The filters that make Checkstyle honour suppressions in the source
+    // are part of a configuration; WeaveJig honours them only if it has them.
+    let names =
+        if xml.contains("SuppressWarningsFilter") || xml.contains("SuppressionCommentFilter") {
+            SuppressionNames::CHECKSTYLE
+        } else {
+            SuppressionNames::NONE
+        };
+    let rules = converted
+        .rules(&SelectionOverrides::default())?
+        .with_suppression_names(names);
+    let ignores = converted.per_file_ignores(&root)?;
+
+    // Checkstyle's side: the configuration as the project has it, less what
+    // the reference version no longer knows.
+    let config_dir = config_path.parent().unwrap_or(&root);
+    let properties = format!(
+        "config_loc={}\nbasedir={}\n",
+        config_dir.display(),
+        root.display()
+    );
+    let (accepted, removed) = match accepted_config(&xml, &root, &properties, &jar, &jdk)? {
+        Ok(accepted) => accepted,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+    let tool = format!("Checkstyle {} in {}", reference.version, root.display());
+    let key = cache_key(&tool, &accepted, &sources);
+    let report = match cached(&key, settings, || {
+        run_checkstyle(
+            &sources,
+            &jar,
+            &jdk,
+            CheckstyleConfig::Project {
+                xml: &accepted,
+                root: &root,
+                properties: &properties,
+            },
+        )
+    })? {
+        Ok(report) => report,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+
+    let rule_for: HashMap<&'static str, &'static RuleMeta> = mirrored(|meta| meta.checkstyle)
+        .into_iter()
+        .filter(|(_, meta)| rules.meta(meta.id).is_some())
+        .collect();
+    let (mut layout, mut uncovered) = (0, 0);
+    let mut without_rule: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, check, _) in &report.violations {
+        if rule_for.contains_key(check.as_str()) {
+            continue;
+        }
+        if LAYOUT_CHECKS.contains(&check.as_str()) {
+            layout += 1;
+        } else {
+            uncovered += 1;
+            *without_rule.entry(check).or_default() += 1;
+        }
+    }
+    let compared = compare_with(
+        PART,
+        &sources,
+        name.clone(),
+        &report,
+        &rule_for,
+        &rules,
+        Some(&ignores),
+        LineMatch::Start,
+        settings,
+    );
+    // A project passes its own checks, more or less, so there are few
+    // diagnostics to agree on. What counts is the files: on how many of
+    // them WeaveJig says what Checkstyle says, which is mostly nothing.
+    let (matched, missed, extra) = compared
+        .score
+        .rules
+        .iter()
+        .fold((0, 0, 0), |(a, b, c), rule| {
+            (a + rule.matched, b + rule.missed, c + rule.extra)
+        });
+    // The checks of the configuration that have no rule, with how often
+    // Checkstyle reports them here.
+    let checks: Vec<String> = migration
+        .without_rule
+        .iter()
+        .filter(|check| !removed.contains(check))
+        .map(|check| match without_rule.get(check.as_str()) {
+            Some(count) => format!("{check} ({count})"),
+            None => check.clone(),
+        })
+        .collect();
+    let mut detail = format!(
+        "{}/{} files get the same diagnostics from {} rules ({matched} match, {missed} missed, {extra} extra); \
+         {}; {layout} diagnostics are about layout",
+        compared.files - compared.differing,
+        compared.files,
+        rule_for.len(),
+        if checks.is_empty() {
+            "every check of the configuration has a rule".to_string()
+        } else {
+            format!("no rule for {}", checks.join(", "))
+        },
+    );
+    debug_assert!(uncovered >= without_rule.values().sum::<usize>());
+    if !removed.is_empty() {
+        detail.push_str(&format!(
+            "; not in Checkstyle {}: {}",
+            reference.version,
+            removed.join(", ")
+        ));
+    }
+    let mut score = Score::measured(
+        PART,
+        name,
+        compared.files - compared.differing,
+        compared.files,
+        detail,
+        compared.score.mismatches,
+    );
+    score.rules = compared.score.rules;
+    Ok(score)
 }
 
 // --- PMD ----------------------------------------------------------------------
@@ -955,6 +1376,41 @@ mod tests {
             assert!(!mirrored.contains_key(check), "{check}");
         }
         assert!(LAYOUT_CHECKS.is_sorted());
+    }
+
+    #[test]
+    fn configurations_are_trimmed_to_what_the_reference_knows() {
+        let xml = r#"<module name="Checker">
+  <module name="TreeWalker">
+    <module name="JavadocStyle">
+      <property name="checkFirstSentence" value="false"/>
+    </module>
+    <module name="JavadocMethod">
+      <property name="scope" value="protected"/>
+      <property name="validateThrows" value="true"/>
+    </module>
+    <module name="JavadocStyle"/>
+    <module name="UpperEll"/>
+  </module>
+</module>
+"#;
+        let trimmed = without_module(xml, "JavadocStyle");
+        assert!(!trimmed.contains("JavadocStyle") && !trimmed.contains("checkFirstSentence"));
+        assert!(trimmed.contains("<module name=\"UpperEll\"/>"));
+        assert!(trimmed.contains("<module name=\"JavadocMethod\">"));
+        assert_eq!(trimmed.matches("</module>").count(), 3);
+
+        let trimmed = without_property(xml, "JavadocMethod", "scope");
+        assert!(!trimmed.contains("\"scope\""));
+        assert!(trimmed.contains("validateThrows") && trimmed.contains("checkFirstSentence"));
+
+        let said = "cannot initialize module TreeWalker - cannot initialize module JavadocMethod - \
+                    Property 'scope' does not exist, please check the documentation";
+        assert_eq!(
+            between(said, " - Property '", "' does not exist"),
+            Some("scope")
+        );
+        assert_eq!(between(said, "Unable to instantiate '", "'"), None);
     }
 
     #[test]

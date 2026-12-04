@@ -31,6 +31,10 @@ pub struct Codebase {
     pub url: String,
     pub rev: String,
     pub set: String,
+    /// The Checkstyle configuration the codebase is itself checked with, as
+    /// a path in its checkout.
+    #[serde(default, rename = "checkstyle-config")]
+    pub checkstyle_config: Option<String>,
 }
 
 /// The repository root: the directory that holds `scoring.toml`.

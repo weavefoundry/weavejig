@@ -1,0 +1,95 @@
+package com.example.smoke.lint.checks;
+
+import org.junit.jupiter.api.Test;
+
+public class TestNames {
+  @Test void foo() {}
+  @Test void fooBar() {}
+  @Test void f() {}
+  @Test void fA() {}
+  @Test void fa() {}
+  @Test void mValue() {}
+  @Test void Foo() {}
+  @Test void FOO() {}
+  @Test void fooBAR() {}
+  @Test void fooBAr() {}
+  @Test void fooB() {}
+  @Test void fooBa() {}
+  @Test void foo1() {}
+  @Test void foo12Bar() {}
+  @Test void foo_bar() {}
+  @Test void foo_Bar() {}
+  @Test void foo_1() {}
+  @Test void foo1_2() {}
+  @Test void foo1_2_3() {}
+  @Test void foo1_b() {}
+  @Test void foo_() {}
+  @Test void _foo() {}
+  @Test void foo__bar() {}
+  @Test void guava33_4_5() {}
+  @Test void gradle_9_5_1() {}
+  @Test void parseXml() {}
+  @Test void parseXML() {}
+  @Test void parseXMLDoc() {}
+  @Test void aB() {}
+  @Test void ab() {}
+  @Test void a1() {}
+  @Test void a_1() {}
+  @Test void x1y() {}
+  @Test void xY() {}
+  @Test void test() {}
+  @Test void testFoo() {}
+  @Test void test_foo() {}
+  @Test void testFoo_barBaz() {}
+  @Test void testFoo_BarBaz() {}
+  @Test void testFoo_b() {}
+  @Test void testFoo_bar_baz() {}
+  @Test void test_1() {}
+  @Test void test1_2() {}
+  @Test void testA_b() {}
+  @Test void foo$bar() {}
+  @Test void $foo() {}
+  @Test void fooÄ() {}
+  @Test void äfoo() {}
+  @Test void fooBar2Baz() {}
+  @Test void foo2B() {}
+  @Test void foo2bar() {}
+  @Test void getURL() {}
+  @Test void getUrl() {}
+  @Test void isX() {}
+  @Test void iPhone() {}
+  @Test void eBay() {}
+  @Test void toString_() {}
+  @Test void a_b() {}
+  @Test void ab_cd() {}
+  @Test void ab_c() {}
+  @Test void ab_1c() {}
+  @Test void ab1_2c() {}
+  @Test void ab1_c2() {}
+  @Test void jdk17_0_1() {}
+  @Test void testLogin_failsGracefully12() {}
+  @Test void login_fails() {}
+  @Test void fooB1() {}
+  @Test void fB1() {}
+  @Test void f1() {}
+  @Test void f1a() {}
+  @Test void f_1() {}
+  @Test void fooBar_() {}
+  @Test void foo_2Bar() {}
+  @org.junit.Test void anno_org_junit_test_x() {}
+  @ParameterizedTest void anno_parameterizedtest_x() {}
+  @RepeatedTest void anno_repeatedtest_x() {}
+  @TestFactory void anno_testfactory_x() {}
+  @TestTemplate void anno_testtemplate_x() {}
+  @Before void anno_before_x() {}
+  @BeforeEach void anno_beforeeach_x() {}
+  @Benchmark void anno_benchmark_x() {}
+  @Deprecated void anno_deprecated_x() {}
+  @Test(expected = Exception.class) void anno_test_expectedexcepti_x() {}
+  @org.junit.jupiter.api.Test void anno_org_junit_jupiter_ap_x() {}
+  @Property void anno_property_x() {}
+  @Theory void anno_theory_x() {}
+  @CsvSource void anno_csvsource_x() {}
+  @Disabled @Test void anno_disabled_test_x() {}
+  @Test @Disabled void anno_test_disabled_x() {}
+}

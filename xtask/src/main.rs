@@ -234,6 +234,15 @@ fn score(
                 scores.push(lint_score::coverage(&sources, manifest, &settings, config)?);
             }
         }
+        // The codebases that are checked with Checkstyle themselves: how
+        // well their own configuration is taken over.
+        for codebase in manifest.codebases(&label) {
+            if let Some(config) = &codebase.checkstyle_config {
+                scores.push(lint_score::takeover(
+                    codebase, config, &sources, manifest, &settings,
+                )?);
+            }
+        }
     }
 
     if json {

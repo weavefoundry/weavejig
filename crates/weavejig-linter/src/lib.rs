@@ -16,6 +16,7 @@ mod javadoc;
 mod options;
 mod rules;
 mod ruleset;
+mod scope;
 mod suppress;
 
 use weavejig_syntax::{LineIndex, NodeOrToken, SyntaxNode, SyntaxToken, TextRange, WalkEvent};
@@ -25,6 +26,38 @@ pub use crate::fix::{FixOutcome, apply_fixes, fix_all};
 pub use crate::options::{OptionDefault, OptionError, OptionSpec, Options, RawValue};
 pub use crate::ruleset::{ALL_RULES, RuleSet, Selection, SelectionError};
 pub use crate::suppress::SuppressionNames;
+
+/// Checkstyle's checks about layout: indentation, whitespace, and where
+/// braces and line breaks go. The formatter settles all of that, so the
+/// linter has no rules for them. Sorted.
+pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 26] = [
+    "AnnotationLocation",
+    "ArrayBracketNoWhitespace",
+    "CommentsIndentation",
+    "CustomImportOrder",
+    "EmptyForIteratorPad",
+    "EmptyLineSeparator",
+    "GenericWhitespace",
+    "GoogleRightCurly",
+    "ImportOrder",
+    "Indentation",
+    "LeftCurly",
+    "MethodParamPad",
+    "NoLineWrap",
+    "NoWhitespaceAfter",
+    "NoWhitespaceBefore",
+    "NoWhitespaceBeforeCaseDefaultColon",
+    "OperatorWrap",
+    "ParenPad",
+    "RightCurly",
+    "SeparatorWrap",
+    "SingleSpaceSeparator",
+    "TextBlockGoogleStyleFormatting",
+    "TypecastParenPad",
+    "WhitespaceAfter",
+    "WhitespaceAround",
+    "WhitespaceBeforeEmptyBody",
+];
 
 /// The rule id used for lexical and syntax errors.
 pub const SYNTAX_ERROR: &str = "syntax-error";
@@ -223,9 +256,10 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
         return diagnostics;
     }
     let lines = LineIndex::new(source.text);
+    let facts = context::Facts::default();
     let contexts: Vec<(&'static dyn Rule, Context<'_>)> = rules
         .entries()
-        .map(|(rule, options)| (rule, Context::new(source, root, &lines, options)))
+        .map(|(rule, options)| (rule, Context::new(source, root, &lines, options, &facts)))
         .collect();
     for (rule, ctx) in &contexts {
         rule.check_file(ctx, &mut diagnostics);
