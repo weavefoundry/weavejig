@@ -48,7 +48,11 @@ struct Plan {
     /// By rule id: the options of each time the rule runs.
     rules: BTreeMap<&'static str, Vec<Instance>>,
     /// The `id` a configuration gave a module, and the rule that module is.
+    /// Only modules that were converted are here.
     ids: Vec<(String, &'static str)>,
+    /// The `tabWidth` of the `Checker` being converted, which its file
+    /// checks such as `LineLength` measure with.
+    tab_width: Option<i64>,
     suppressions: Vec<(String, Vec<String>)>,
     /// Suppressions files to read once every module has been seen, since
     /// they may name modules by `id`.
@@ -168,16 +172,32 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, plan: &mut Plan) {
     };
     match name.as_str() {
         "Checker" | "TreeWalker" => {
+            // The properties are read before the modules inside, which
+            // some of them apply to.
+            let outer_tab_width = plan.tab_width;
             for (property, value) in properties(module, path, plan) {
-                if property == "severity" && value.eq_ignore_ascii_case("ignore") {
-                    plan.note(format!(
+                match property.as_str() {
+                    "severity" if value.eq_ignore_ascii_case("ignore") => plan.note(format!(
                         "`{name}` has severity `ignore`, which switches its checks off unless they say otherwise; they were converted all the same"
-                    ));
+                    )),
+                    "severity" => {}
+                    // `LineLength` is a file check under `Checker`, and
+                    // measures with its tab width.
+                    "tabWidth" if name == "Checker" => match value.trim().parse() {
+                        Ok(width) => plan.tab_width = Some(width),
+                        Err(_) => plan.note(format!(
+                            "the value `{value}` of `Checker.tabWidth` is not a number; it was left out"
+                        )),
+                    },
+                    _ => plan.note(format!(
+                        "the property `{property}` of `{name}` (`{value}`) has no counterpart; it was left out"
+                    )),
                 }
             }
             for child in children() {
                 checkstyle_module(child, path, plan);
             }
+            plan.tab_width = outer_tab_width;
         }
         // What WeaveJig does without being told: `@SuppressWarnings` and
         // `CHECKSTYLE:OFF` comments.
@@ -324,6 +344,9 @@ fn list(value: &str) -> Vec<String> {
 fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut Plan) {
     let check = check_name(module);
     let mut instance: Instance = Vec::new();
+    // Recorded only once the module is converted, so that a suppression
+    // by `id` of a module that was left out does not suppress the rule.
+    let mut id = None;
     if module.children().any(|child| child.has_tag_name("message")) {
         plan.messages = true;
     }
@@ -340,7 +363,7 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
                 continue;
             }
             "id" => {
-                plan.ids.push((value, meta.id));
+                id = Some(value);
                 continue;
             }
             // A file check's extensions; WeaveJig checks Java files only.
@@ -427,10 +450,19 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
             instance.push((option, Value::Int(value)));
         }
     }
+    if let Some(width) = plan.tab_width
+        && meta.options.iter().any(|spec| spec.name == "tab-width")
+        && !instance.iter().any(|(name, _)| *name == "tab-width")
+    {
+        instance.push(("tab-width", Value::Int(width)));
+    }
     // A check that is configured twice the same way is one rule.
     let instances = plan.rules.entry(meta.id).or_default();
     if !instances.contains(&instance) {
         instances.push(instance);
+    }
+    if let Some(id) = id {
+        plan.ids.push((id, meta.id));
     }
 }
 
@@ -491,55 +523,223 @@ fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Pla
         if !usable_regex(files, "a suppression's `files`", plan) {
             continue;
         }
-        let mut rules: Vec<String> = Vec::new();
-        if let Some(checks) = suppress.attribute("checks") {
-            let Ok(checks) = Regex::new(checks) else {
-                usable_regex(checks, "a suppression's `checks`", plan);
-                continue;
-            };
-            // The pattern is looked for in the check's class name, so
-            // `JavadocMethod` is found in `MissingJavadocMethodCheck` too,
-            // as it is by Checkstyle.
-            let mirrored: Vec<&RuleMeta> = all_rules()
-                .iter()
-                .map(|rule| rule.meta())
-                .filter(|meta| meta.checkstyle.is_some())
-                .collect();
-            let matching: Vec<&&RuleMeta> = mirrored
-                .iter()
-                .filter(|meta| {
-                    meta.checkstyle
-                        .is_some_and(|check| checks.is_match(&class_name(check)))
-                })
-                .collect();
-            if matching.len() == mirrored.len() {
-                rules.push("all".to_string());
-            } else {
-                rules.extend(matching.iter().map(|meta| meta.id.to_string()));
+        let mirrored: Vec<&'static str> = all_rules()
+            .iter()
+            .map(|rule| rule.meta())
+            .filter(|meta| meta.checkstyle.is_some())
+            .map(|meta| meta.id)
+            .collect();
+        // The rules whose check `checks` matches. The pattern is looked for
+        // in the check's class name, so `JavadocMethod` is found in
+        // `MissingJavadocMethodCheck` too, as it is by Checkstyle.
+        let by_checks: Option<BTreeSet<&'static str>> = match suppress.attribute("checks") {
+            Some(checks) => {
+                let Ok(checks) = Regex::new(checks) else {
+                    usable_regex(checks, "a suppression's `checks`", plan);
+                    continue;
+                };
+                Some(
+                    all_rules()
+                        .iter()
+                        .map(|rule| rule.meta())
+                        .filter(|meta| {
+                            meta.checkstyle
+                                .is_some_and(|check| checks.is_match(&class_name(check)))
+                        })
+                        .map(|meta| meta.id)
+                        .collect(),
+                )
             }
+            None => None,
+        };
+        // The rules of the converted modules with that `id`.
+        let by_id: Option<BTreeSet<&'static str>> = suppress.attribute("id").map(|id| {
+            plan.ids
+                .iter()
+                .filter(|(known, _)| known == id)
+                .map(|(_, rule)| *rule)
+                .collect()
+        });
+        // Checkstyle suppresses what matches every part that is given, and
+        // everything when no part is.
+        let matched: BTreeSet<&'static str> = match (by_checks, by_id) {
+            (Some(checks), Some(ids)) => checks.intersection(&ids).copied().collect(),
+            (Some(rules), None) | (None, Some(rules)) => rules,
+            (None, None) => mirrored.iter().copied().collect(),
+        };
+        if matched.is_empty() {
+            plan.note(format!(
+                "the suppression of `{what}` in `{files}` matches no rule WeaveJig has; it was left out"
+            ));
+            continue;
         }
-        if let Some(id) = suppress.attribute("id") {
-            rules.extend(
-                plan.ids
-                    .iter()
-                    .filter(|(known, _)| known == id)
-                    .map(|(_, rule)| (*rule).to_string()),
-            );
-        }
-        rules.sort();
-        rules.dedup();
-        // A suppression of checks without a rule suppresses nothing here.
-        if !rules.is_empty() {
-            plan.suppressions.push((files.to_string(), rules));
-        }
+        let rules = if matched.len() == mirrored.len() {
+            vec!["all".to_string()]
+        } else {
+            matched.iter().map(|rule| (*rule).to_string()).collect()
+        };
+        plan.suppressions.push((files.to_string(), rules));
     }
 }
 
-/// What a suppression's `checks` pattern is matched against: the name of
-/// the check's class. Without the package between `checks` and the class,
-/// which a pattern rarely depends on.
+/// The packages of Checkstyle's checks that rules mirror, under
+/// `com.puppycrawl.tools.checkstyle.checks`. A test makes sure that each
+/// mirrored check is here.
+const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 12] = [
+    (
+        "",
+        &[
+            "ArrayTypeStyle",
+            "AvoidEscapedUnicodeCharacters",
+            "FinalParameters",
+            "MultilineCommentLeadingAsteriskPresence",
+            "NewlineAtEndOfFile",
+            "OuterTypeFilename",
+            "TodoComment",
+            "UpperEll",
+        ],
+    ),
+    ("annotation", &["MissingDeprecated", "MissingOverride"]),
+    (
+        "blocks",
+        &[
+            "AvoidNestedBlocks",
+            "EmptyBlock",
+            "EmptyCatchBlock",
+            "NeedBraces",
+        ],
+    ),
+    (
+        "coding",
+        &[
+            "AvoidInlineConditionals",
+            "ConstructorsDeclarationGrouping",
+            "CovariantEquals",
+            "DeclarationOrder",
+            "DefaultComesLast",
+            "EmptyStatement",
+            "EqualsAvoidNull",
+            "EqualsHashCode",
+            "ExplicitInitialization",
+            "FallThrough",
+            "HiddenField",
+            "IllegalInstantiation",
+            "IllegalTokenText",
+            "IllegalType",
+            "InnerAssignment",
+            "MagicNumber",
+            "MissingSwitchDefault",
+            "MultipleVariableDeclarations",
+            "NoClone",
+            "NoFinalizer",
+            "OneStatementPerLine",
+            "OverloadMethodsDeclarationOrder",
+            "PackageDeclaration",
+            "SimplifyBooleanExpression",
+            "SimplifyBooleanReturn",
+            "StringLiteralEquality",
+            "SuperClone",
+            "SuperFinalize",
+            "UnnecessaryParentheses",
+        ],
+    ),
+    (
+        "design",
+        &[
+            "DesignForExtension",
+            "FinalClass",
+            "HideUtilityClassConstructor",
+            "InterfaceIsType",
+            "OneTopLevelClass",
+            "VisibilityModifier",
+        ],
+    ),
+    (
+        "imports",
+        &[
+            "AvoidStarImport",
+            "AvoidStaticImport",
+            "IllegalImport",
+            "RedundantImport",
+            "UnusedImports",
+        ],
+    ),
+    (
+        "javadoc",
+        &[
+            "AtclauseOrder",
+            "InvalidJavadocPosition",
+            "JavadocContentLocation",
+            "JavadocLeadingAsteriskAlign",
+            "JavadocMethod",
+            "JavadocMissingLeadingAsterisk",
+            "JavadocMissingWhitespaceAfterAsterisk",
+            "JavadocPackage",
+            "JavadocParagraph",
+            "JavadocTagContinuationIndentation",
+            "JavadocType",
+            "JavadocVariable",
+            "MissingJavadocMethod",
+            "MissingJavadocType",
+            "NonEmptyAtclauseDescription",
+            "RequireEmptyLineBeforeBlockTagGroup",
+            "SingleLineJavadoc",
+            "SummaryJavadoc",
+        ],
+    ),
+    ("modifier", &["ModifierOrder", "RedundantModifier"]),
+    (
+        "naming",
+        &[
+            "AbbreviationAsWordInName",
+            "CatchParameterName",
+            "ClassTypeParameterName",
+            "ConstantName",
+            "GoogleMethodName",
+            "GoogleNonConstantFieldName",
+            "InterfaceTypeParameterName",
+            "LambdaParameterName",
+            "LocalFinalVariableName",
+            "LocalVariableName",
+            "MemberName",
+            "MethodName",
+            "MethodTypeParameterName",
+            "PackageName",
+            "ParameterName",
+            "PatternVariableName",
+            "RecordComponentName",
+            "RecordTypeParameterName",
+            "StaticVariableName",
+            "TypeName",
+        ],
+    ),
+    ("regexp", &["RegexpSingleline", "RegexpSinglelineJava"]),
+    (
+        "sizes",
+        &[
+            "FileLength",
+            "LineLength",
+            "MethodLength",
+            "ParameterNumber",
+        ],
+    ),
+    ("whitespace", &["FileTabCharacter"]),
+];
+
+/// What a suppression's `checks` pattern is matched against: the full name
+/// of the check's class, as Checkstyle has it.
 fn class_name(check: &str) -> String {
-    format!("com.puppycrawl.tools.checkstyle.checks.{check}Check")
+    let package = CHECKSTYLE_PACKAGES
+        .iter()
+        .find(|(_, checks)| checks.contains(&check))
+        .map_or(String::new(), |(package, _)| {
+            if package.is_empty() {
+                String::new()
+            } else {
+                format!("{package}.")
+            }
+        });
+    format!("com.puppycrawl.tools.checkstyle.checks.{package}{check}Check")
 }
 
 // --- PMD ----------------------------------------------------------------------
@@ -887,6 +1087,78 @@ rules = ['regexp-singleline-java']
         let rules = config.rules(&SelectionOverrides::default()).unwrap();
         assert_eq!(rules.len(), 8);
         config.per_file_ignores(Path::new(".")).unwrap();
+    }
+
+    #[test]
+    fn suppressions_match_as_checkstyle_matches_them() {
+        let xml = r#"<module name="Checker">
+  <property name="tabWidth" value="4"/>
+  <property name="charset" value="UTF-8"/>
+  <module name="SuppressionFilter"><property name="file" value="supp.xml"/></module>
+  <module name="LineLength"><property name="max" value="100"/></module>
+  <module name="RegexpSingleline">
+    <property name="id" value="dropped"/>
+    <property name="format" value="x"/>
+    <property name="severity" value="ignore"/>
+  </module>
+  <module name="RegexpSingleline">
+    <property name="id" value="fooRule"/>
+    <property name="format" value="foo"/>
+  </module>
+  <module name="TreeWalker">
+    <module name="NonEmptyAtclauseDescription"/>
+    <module name="JavadocMethod"/>
+  </module>
+</module>
+"#;
+        let suppressions = r#"<suppressions>
+  <suppress checks="NonEmptyAtclauseDescription" id="fooRule" files="Both"/>
+  <suppress checks="checks\.javadoc\.JavadocMethod" files="Qualified"/>
+  <suppress id="dropped" files="Dropped"/>
+  <suppress files="Generated"/>
+</suppressions>
+"#;
+        let migration = migrate(
+            &[(PathBuf::from("checkstyle.xml"), xml.to_string())],
+            &|path| (path == Path::new("supp.xml")).then(|| suppressions.to_string()),
+        )
+        .unwrap();
+        let toml = &migration.toml;
+        // Both `checks` and `id` must match, and nothing does.
+        assert!(!toml.contains("'Both'"), "{toml}");
+        // The package of the check is part of its class name; the `.`
+        // before `JavadocMethod` leaves out `MissingJavadocMethod`.
+        assert!(
+            toml.contains("files = 'Qualified'\nrules = ['javadoc-method']\n"),
+            "{toml}"
+        );
+        // A module that was left out suppresses nothing by its `id`.
+        assert!(!toml.contains("'Dropped'"), "{toml}");
+        // A suppression of no checks in particular is of all of them.
+        assert!(toml.contains("files = 'Generated'\nrules = ['all']"));
+        // `LineLength` measures with the `Checker`'s tab width.
+        assert!(toml.contains("[lint.rules.line-length]\nmax = 100\ntab-width = 4\n"));
+        let notes = migration.notes.join("\n");
+        assert!(notes.contains(
+            "the suppression of `NonEmptyAtclauseDescription` in `Both` matches no rule"
+        ));
+        assert!(notes.contains("the suppression of `dropped` in `Dropped` matches no rule"));
+        assert!(notes.contains("the property `charset` of `Checker`"));
+        Config::parse(toml).unwrap();
+    }
+
+    #[test]
+    fn every_mirrored_check_has_a_package() {
+        for meta in all_rules().iter().map(|rule| rule.meta()) {
+            if let Some(check) = meta.checkstyle {
+                assert!(
+                    CHECKSTYLE_PACKAGES
+                        .iter()
+                        .any(|(_, checks)| checks.contains(&check)),
+                    "add `{check}` to CHECKSTYLE_PACKAGES"
+                );
+            }
+        }
     }
 
     #[test]

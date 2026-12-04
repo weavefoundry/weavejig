@@ -878,6 +878,16 @@ fn malformed_javadoc_is_left_alone() {
         lines("require-empty-line-before-block-tag-group", text),
         [4]
     );
+    // Space before the `>` of a closing tag is allowed, even across a line
+    // break, so these comments are read and their problems reported.
+    for comment in ["No <b>period</b >", "No <b>period</b\n   * >"] {
+        let text =
+            format!("class C {{\n  /**\n   * {comment}\n   * @since 1\n   */\n  int a;\n}}\n");
+        assert_eq!(lines("summary-javadoc", &text), [2], "{comment}");
+    }
+    // Anything else there is not.
+    let text = "class C {\n  /**\n   * No <b>period</b x>\n   * @since 1\n   */\n  int a;\n}\n";
+    assert_eq!(lines("summary-javadoc", text), [0u32; 0]);
 }
 
 #[test]

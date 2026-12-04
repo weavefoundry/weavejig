@@ -482,7 +482,9 @@ fn scan_html(
             at += 1;
         } else if let Some(name) = rest.strip_prefix('/') {
             let len = name_len(name);
-            if len == 0 || !name[len..].starts_with('>') {
+            // Whitespace may come before the `>`: `</b >`.
+            let close = skip_space(text, lines, at + 2 + len, end);
+            if len == 0 || bytes.get(close).filter(|_| close < end) != Some(&b'>') {
                 broken = true;
                 at += 1;
                 continue;
@@ -499,12 +501,12 @@ fn scan_html(
             }
             found.push(HtmlTag {
                 at,
-                end: at + 2 + len + 1,
+                end: close + 1,
                 name,
                 kind: HtmlKind::Close,
                 partner,
             });
-            at += 2 + len + 1;
+            at = close + 1;
         } else if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
             let len = name_len(rest);
             let Some((close, self_closing)) = tag_end(text, lines, at + 1 + len, end) else {
@@ -534,30 +536,33 @@ fn scan_html(
     (found, broken)
 }
 
+/// Skips whitespace in a comment from `at`, up to `end`. Whitespace includes
+/// line breaks, with the asterisks that start the next line.
+fn skip_space(text: &str, lines: &[Line], mut at: usize, end: usize) -> usize {
+    let bytes = text.as_bytes();
+    while at < end {
+        match bytes[at] {
+            b' ' | b'\t' => at += 1,
+            b'\n' | b'\r' => {
+                let next = lines.partition_point(|line| line.start <= at);
+                match lines.get(next) {
+                    Some(line) => at = line.content,
+                    None => return end,
+                }
+            }
+            _ => break,
+        }
+    }
+    at
+}
+
 /// Reads the rest of an opening HTML tag, from just after its name: the
 /// offset past its `>`, and whether it ends in `/>`. `None` if what is
 /// there is not attributes: each is a name, alone or with `=` and a value,
 /// which is quoted or runs to the next space.
 fn tag_end(text: &str, lines: &[Line], from: usize, end: usize) -> Option<(usize, bool)> {
     let bytes = text.as_bytes();
-    // Whitespace includes line breaks, with the asterisks that start the
-    // next line.
-    let skip_space = |mut at: usize| {
-        while at < end {
-            match bytes[at] {
-                b' ' | b'\t' => at += 1,
-                b'\n' | b'\r' => {
-                    let next = lines.partition_point(|line| line.start <= at);
-                    match lines.get(next) {
-                        Some(line) => at = line.content,
-                        None => return end,
-                    }
-                }
-                _ => break,
-            }
-        }
-        at
-    };
+    let skip_space = |at: usize| skip_space(text, lines, at, end);
     let name_char =
         |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.');
     let mut at = from;
