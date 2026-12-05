@@ -56,3 +56,49 @@ impl Rule for ParameterNumber {
         }
     }
 }
+
+/// PMD's count of parameters: a method or constructor with `minimum` of
+/// them or more is reported. Private constructors are left alone; they are
+/// what builders and factories call, and nobody else has to.
+pub(crate) struct ExcessiveParameterList;
+
+static EXCESSIVE_META: RuleMeta = RuleMeta::new(
+    "excessive-parameter-list",
+    "methods and constructors should not have long parameter lists",
+)
+.pmd("design", "ExcessiveParameterList")
+.opt_in()
+.options(&[OptionSpec {
+    name: "minimum",
+    default: OptionDefault::Int(10),
+    help: "the number of parameters from which a method or constructor is reported",
+}]);
+
+impl Rule for ExcessiveParameterList {
+    fn meta(&self) -> &'static RuleMeta {
+        &EXCESSIVE_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        match node.kind() {
+            METHOD_DECL => {}
+            CONSTRUCTOR_DECL if !ast::has_modifier(node, PRIVATE_KW) => {}
+            _ => return,
+        }
+        let count = ast::params(node).len() as i64;
+        let minimum = ctx.options.int("minimum");
+        if count < minimum {
+            return;
+        }
+        if let Some(name) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &EXCESSIVE_META,
+                name.text_range(),
+                format!(
+                    "`{}` has {count} parameters; {minimum} or more is too many",
+                    name.text()
+                ),
+            ));
+        }
+    }
+}

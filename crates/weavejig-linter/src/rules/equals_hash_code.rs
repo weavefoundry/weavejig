@@ -1,31 +1,47 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token, first_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, first_token};
 
-use crate::ast;
-use crate::{Context, Diagnostic, Rule, RuleMeta};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
 /// Equal objects must have equal hash codes, so a class that overrides
 /// `equals` or `hashCode` must override both.
+///
+/// `override-both-equals-and-hashcode` is PMD's version, which also counts
+/// an abstract method as overriding and leaves comparable classes alone.
 pub(crate) struct EqualsHashCode;
 
 static META: RuleMeta = RuleMeta::new(
     "equals-hash-code",
     "classes that override `equals` or `hashCode` should override both",
 )
-.checkstyle("EqualsHashCode")
-.pmd("errorprone", "OverrideBothEqualsAndHashcode");
+.checkstyle("EqualsHashCode");
 
-/// A method with a body, or a native one: something that defines what the
-/// method does.
-fn is_defined(method: &SyntaxNode, name: &str) -> bool {
+/// `equals-hash-code` as PMD draws the line: an abstract `equals` or
+/// `hashCode` counts as declaring it, which forces subclasses to supply the
+/// other, and a class that implements `Comparable`, in its own declaration
+/// or through a superclass declared in the same file, is not looked at.
+pub(crate) struct OverrideBothEqualsAndHashcode;
+
+static PMD_META: RuleMeta = RuleMeta::new(
+    "override-both-equals-and-hashcode",
+    "classes that declare `equals` or `hashCode` should declare both",
+)
+.pmd("errorprone", "OverrideBothEqualsAndHashcode")
+.opt_in();
+
+/// A method that defines what it does: one with a body, or a native one.
+/// With `abstract_counts`, an abstract method too.
+fn is_declared(method: &SyntaxNode, name: &str, abstract_counts: bool) -> bool {
     method.kind() == METHOD_DECL
         && ast::name_text(method) == name
-        && (ast::body(method).is_some() || ast::has_modifier(method, NATIVE_KW))
+        && (ast::body(method).is_some()
+            || ast::has_modifier(method, NATIVE_KW)
+            || (abstract_counts && ast::has_modifier(method, ABSTRACT_KW)))
 }
 
 /// `equals(Object o)`, where `Object` may be qualified. Whatever its
 /// visibility, it is the method collections call.
-pub(crate) fn is_equals(method: &SyntaxNode) -> bool {
-    if !is_defined(method, "equals") || ast::has_modifier(method, STATIC_KW) {
+fn is_equals_declared(method: &SyntaxNode, abstract_counts: bool) -> bool {
+    if !is_declared(method, "equals", abstract_counts) || ast::has_modifier(method, STATIC_KW) {
         return false;
     }
     match ast::params(method).as_slice() {
@@ -42,8 +58,42 @@ pub(crate) fn is_object(param: &SyntaxNode) -> bool {
     }) && child_token(param, L_BRACK).is_none()
 }
 
-fn is_hash_code(method: &SyntaxNode) -> bool {
-    is_defined(method, "hashCode") && ast::params(method).is_empty()
+fn is_hash_code(method: &SyntaxNode, abstract_counts: bool) -> bool {
+    is_declared(method, "hashCode", abstract_counts) && ast::params(method).is_empty()
+}
+
+/// Reports a class body that has one of `equals` and `hashCode` and not
+/// the other: as Checkstyle does, from the first token of the method,
+/// annotations included, to its name; as PMD does, at the name.
+fn check_body(
+    meta: &'static RuleMeta,
+    body: &SyntaxNode,
+    abstract_counts: bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    let members: Vec<SyntaxNode> = body.children().collect();
+    let equals = members
+        .iter()
+        .find(|member| is_equals_declared(member, abstract_counts));
+    let hash_code = members
+        .iter()
+        .find(|member| is_hash_code(member, abstract_counts));
+    let (method, message) = match (equals, hash_code) {
+        (Some(equals), None) => (equals, "`equals` is overridden without `hashCode`"),
+        (None, Some(hash_code)) => (hash_code, "`hashCode` is overridden without `equals`"),
+        _ => return,
+    };
+    let Some(name) = ast::name(method) else {
+        return;
+    };
+    let range = if abstract_counts {
+        name.text_range()
+    } else {
+        first_token(method).map_or(name.text_range(), |first| {
+            first.text_range().cover(name.text_range())
+        })
+    };
+    out.push(Diagnostic::new(meta, range, message));
 }
 
 impl Rule for EqualsHashCode {
@@ -52,22 +102,51 @@ impl Rule for EqualsHashCode {
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() == CLASS_BODY {
+            check_body(&META, node, false, out);
+        }
+    }
+}
+
+/// Whether a class implements `Comparable`, itself or through superclasses
+/// declared in the same file. `seen` guards against a cycle of `extends`.
+fn is_comparable(class: &SyntaxNode, root: &SyntaxNode, seen: usize) -> bool {
+    if seen > 16 {
+        return false;
+    }
+    let implements = child_node(class, IMPLEMENTS_CLAUSE).is_some_and(|clause| {
+        clause
+            .children()
+            .any(|ty| classes::is_type(&ty, "java.lang.Comparable"))
+    });
+    if implements {
+        return true;
+    }
+    let Some(superclass) = classes::superclass(class) else {
+        return false;
+    };
+    let superclass = superclass.split('<').next().unwrap_or_default();
+    let superclass = classes::simple_name(superclass);
+    root.descendants()
+        .filter(|node| node.kind() == CLASS_DECL && ast::name_text(node) == superclass)
+        .any(|declared| is_comparable(&declared, root, seen + 1))
+}
+
+impl Rule for OverrideBothEqualsAndHashcode {
+    fn meta(&self) -> &'static RuleMeta {
+        &PMD_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() != CLASS_BODY {
             return;
         }
-        let members: Vec<SyntaxNode> = node.children().collect();
-        let equals = members.iter().find(|member| is_equals(member));
-        let hash_code = members.iter().find(|member| is_hash_code(member));
-        let (method, message) = match (equals, hash_code) {
-            (Some(equals), None) => (equals, "`equals` is overridden without `hashCode`"),
-            (None, Some(hash_code)) => (hash_code, "`hashCode` is overridden without `equals`"),
-            _ => return,
-        };
-        // The method's header up to its name: Checkstyle reports the first
-        // of it, annotations included, and PMD the method itself.
-        if let (Some(first), Some(name)) = (first_token(method), ast::name(method)) {
-            let header = first.text_range().cover(name.text_range());
-            out.push(Diagnostic::new(&META, header, message));
+        if node
+            .parent()
+            .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root, 0))
+        {
+            return;
         }
+        check_body(&PMD_META, node, true, out);
     }
 }

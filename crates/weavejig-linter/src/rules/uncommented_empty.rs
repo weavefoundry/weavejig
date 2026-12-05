@@ -1,6 +1,6 @@
 //! Empty bodies that do not say why they are empty.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -52,7 +52,9 @@ impl Rule for UncommentedEmptyMethodBody {
 /// narrow its visibility, or for a framework. A comment says which.
 ///
 /// A private constructor is left alone, since hiding it is reason enough,
-/// and so is one annotated for injection.
+/// and so is an enum's, which is private without saying so, and one
+/// annotated for injection. So is a compact record constructor: an empty
+/// one is not there to be called, and is noticed for being empty anyway.
 pub(crate) struct UncommentedEmptyConstructor;
 
 static CONSTRUCTOR: RuleMeta = RuleMeta::new(
@@ -70,6 +72,11 @@ impl Rule for UncommentedEmptyConstructor {
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() != CONSTRUCTOR_DECL
             || ast::has_modifier(node, PRIVATE_KW)
+            || child_node(node, PARAM_LIST).is_none()
+            || node
+                .ancestors()
+                .nth(2)
+                .is_some_and(|owner| owner.kind() == ENUM_DECL)
             || ast::has_annotation(node, "Inject")
             || ast::has_annotation(node, "Autowired")
         {

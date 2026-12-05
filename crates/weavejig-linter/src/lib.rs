@@ -10,6 +10,7 @@
 //! that the source itself suppresses (see [`suppress`]).
 
 mod ast;
+mod classes;
 mod context;
 mod fix;
 mod javadoc;
@@ -18,6 +19,7 @@ mod rules;
 mod ruleset;
 mod scope;
 mod suppress;
+mod usages;
 
 use weavejig_syntax::{LineIndex, NodeOrToken, SyntaxNode, SyntaxToken, TextRange, WalkEvent};
 
@@ -57,6 +59,34 @@ pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 26] = [
     "WhitespaceAfter",
     "WhitespaceAround",
     "WhitespaceBeforeEmptyBody",
+];
+
+/// PMD rules without a rule of their own for which another rule does
+/// nearly the same: what `weavejig migrate` selects in their place. The
+/// rules named do not mirror the PMD rule, and are not scored against it;
+/// each differs from it in ways the rule's documentation gives.
+pub const PMD_NEAR_RULES: [(&str, &[&str]); 2] = [
+    ("ModifierOrder", &["modifier-order"]),
+    ("UnnecessaryImport", &["unused-imports", "redundant-import"]),
+];
+
+/// PMD's rules that cannot be decided from one file's syntax: they need the
+/// types of expressions, the members of classes in other files, or how
+/// values flow through a method. Type-aware analysis is not something
+/// WeaveJig does, so the linter has no rules for them. Sorted.
+pub const PMD_TYPE_RULES: [&str; 12] = [
+    "AvoidUncheckedExceptionsInSignatures",
+    "CloseResource",
+    "CompareObjectsWithEquals",
+    "DoNotUseThreads",
+    "ExceptionAsFlowControl",
+    "LambdaCanBeMethodReference",
+    "MissingOverride",
+    "PrematureDeclaration",
+    "UnitTestAssertionsShouldIncludeMessage",
+    "UnnecessaryFullyQualifiedName",
+    "UnnecessaryInterfaceDeclaration",
+    "UselessOverridingMethod",
 ];
 
 /// The rule id used for lexical and syntax errors.

@@ -8,7 +8,9 @@ use crate::{Context, Diagnostic, Rule, RuleMeta};
 /// Declarations count as statements here: fields, methods without a body,
 /// the constants of an enum, and whole types, so that `class A {} class B {}`
 /// is two. A method with a body is not one, and neither are the parts of a
-/// `for` header or the resources of a `try`.
+/// `for` header or the resources of a `try`. A type declared in another
+/// type's body on the line its body opens, as in `class A { class B {} }`,
+/// is the second statement there.
 pub(crate) struct OneStatementPerLine;
 
 static META: RuleMeta = RuleMeta::new(
@@ -18,8 +20,8 @@ static META: RuleMeta = RuleMeta::new(
 .checkstyle("OneStatementPerLine");
 
 /// What a `;` or `}` token ends, if it ends a statement: the statement,
-/// and whether it can be the second on a line. The `;` after the constants
-/// of an enum ends them, but is never reported itself.
+/// and whether it can be the second on a line. The `;` right after the
+/// constants of an enum ends them, but is never reported itself.
 fn ended_by(token: &SyntaxToken) -> Option<(SyntaxNode, bool)> {
     let parent = token.parent()?;
     match (token.kind(), parent.kind()) {
@@ -30,10 +32,14 @@ fn ended_by(token: &SyntaxToken) -> Option<(SyntaxNode, bool)> {
             // In a `for` header, the declaration's `;` belongs to the loop.
             | LOCAL_VAR_DECL,
         ) => Some((parent, true)),
+        // Only after a constant: after a trailing comma, or with no
+        // constants before it, it ends nothing.
         (SEMI, CLASS_BODY)
             if parent
                 .parent()
-                .is_some_and(|owner| owner.kind() == ENUM_DECL) =>
+                .is_some_and(|owner| owner.kind() == ENUM_DECL)
+                && weavejig_syntax::prev_significant_token(token)
+                    .is_some_and(|previous| !matches!(previous.kind(), COMMA | L_BRACE)) =>
         {
             Some((parent, false))
         }
@@ -43,6 +49,19 @@ fn ended_by(token: &SyntaxToken) -> Option<(SyntaxNode, bool)> {
             .map(|owner| (owner, true)),
         _ => None,
     }
+}
+
+/// Whether a type is declared in another type's body on the line that body
+/// opens, as `B` is in `class A { class B {} }`. Such a type is reported
+/// where it starts, whatever else is on the line.
+fn opens_with_body(ty: &SyntaxNode, ctx: &Context<'_>) -> bool {
+    ty.kind().is_type_decl()
+        && ty
+            .parent()
+            .filter(|body| body.kind() == CLASS_BODY)
+            .and_then(|body| weavejig_syntax::child_token(&body, L_BRACE))
+            .zip(first_token(ty))
+            .is_some_and(|(open, first)| ctx.line_of(&open) == ctx.line_of(&first))
 }
 
 impl Rule for OneStatementPerLine {
@@ -71,7 +90,13 @@ impl Rule for OneStatementPerLine {
             // not its neighbour.
             let encloses_previous =
                 previous_token.is_some_and(|end| statement.text_range().contains(end));
-            if reported && !encloses_previous && previous_end == Some(ctx.line_of(&first)) {
+            // A type on the line its owner's body opens is reported below,
+            // once, where it starts: not here as well, where it ends.
+            if reported
+                && !encloses_previous
+                && previous_end == Some(ctx.line_of(&first))
+                && !opens_with_body(&statement, ctx)
+            {
                 out.push(Diagnostic::new(
                     &META,
                     current.text_range(),
@@ -80,6 +105,24 @@ impl Rule for OneStatementPerLine {
             }
             previous_end = Some(ctx.line_of(&current));
             previous_token = Some(current.text_range().start());
+        }
+        for body in ctx
+            .root
+            .descendants()
+            .filter(|node| node.kind() == CLASS_BODY)
+        {
+            for member in body
+                .children()
+                .filter(|member| opens_with_body(member, ctx))
+            {
+                if let Some(first) = first_token(&member) {
+                    out.push(Diagnostic::new(
+                        &META,
+                        first.text_range(),
+                        "only one statement per line",
+                    ));
+                }
+            }
         }
     }
 }

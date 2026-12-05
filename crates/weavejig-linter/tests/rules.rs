@@ -45,12 +45,12 @@ fn avoid_star_import() {
 #[test]
 fn empty_statement() {
     let text = "class C {\n  ;\n  void m() {\n    ;\n    f();;\n    while (g());\n  }\n}\n";
-    // The class-level `;` on line 2 is an empty declaration, not a statement.
-    assert_eq!(lines("empty-statement", text), [4, 5, 6]);
+    // Checkstyle reports a lone `;` among declarations too, as on line 2.
+    assert_eq!(lines("empty-statement", text), [2, 4, 5, 6]);
     // The loop body is left alone: deleting it would change the loop.
     assert_eq!(
         fixed("empty-statement", text),
-        "class C {\n  ;\n  void m() {\n    \n    f();\n    while (g());\n  }\n}\n"
+        "class C {\n  \n  void m() {\n    \n    f();\n    while (g());\n  }\n}\n"
     );
 }
 
@@ -591,6 +591,29 @@ fn hexadecimal_digits_are_not_suffixes() {
     let text = "class C {\n  int mask = 0x0f;\n  long wide = 0x0dL;\n  int zero = 0x0;\n}\n";
     assert_eq!(lines("explicit-initialization", text), [4]);
     assert!(fixed("explicit-initialization", text).contains("int mask = 0x0f;"));
+}
+
+#[test]
+fn negative_zero_keeps_its_initializer() {
+    let text = "\
+class C {
+  double a = -0.0;
+  float b = -0f;
+  double c = -(-0.0);
+  double d = +0.0;
+  int e = -0;
+  float f = -0;
+}
+";
+    let rule = "redundant-field-initializer";
+    // PMD reports them all; the first two are not fixed, as that would
+    // turn negative zero into zero.
+    assert_eq!(lines(rule, text), [2, 3, 4, 5, 6, 7]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("double a = -0.0;"), "{fixed}");
+    assert!(fixed.contains("float b = -0f;"), "{fixed}");
+    assert!(fixed.contains("double c;"), "{fixed}");
+    assert!(fixed.contains("float f;"), "{fixed}");
 }
 
 #[test]
@@ -1203,6 +1226,17 @@ class C {
 class D {} class F {}
 ";
     assert_eq!(lines("one-statement-per-line", text), [2, 4, 5, 7]);
+    // A type on the line its owner's body opens is reported once, on the
+    // line it starts, though a statement comes before it and it ends
+    // lines later.
+    let nested = "\
+class A { int x; class B {} }
+class G { class H {} }
+class J { int x; class K {
+} }
+class L { class M {} class N {} }
+";
+    assert_eq!(lines("one-statement-per-line", nested), [1, 2, 3, 5, 5]);
 }
 
 #[test]

@@ -13,6 +13,7 @@ static META: RuleMeta = RuleMeta::new(
     "`catch` blocks should handle the exception or say why not",
 )
 .checkstyle("EmptyCatchBlock")
+.pmd("errorprone", "EmptyCatchBlock")
 .options(&[
     OptionSpec {
         name: "exception-variable-name",

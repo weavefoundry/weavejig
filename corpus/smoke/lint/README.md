@@ -5,7 +5,7 @@ in as many ways as could be thought of. The files are scored like the rest of
 the smoke corpus (`cargo xtask score`), which compares what WeaveJig reports
 for them with what Checkstyle and PMD report.
 
-The two directories hold the probes of the rules that came later:
+The three directories hold the probes of the rules that came later:
 
 - `javadoc/` is for the rules about Javadoc comments. Many of its files are
   a class with one field per case, each under a comment that is the case.
@@ -13,8 +13,13 @@ The two directories hold the probes of the rules that came later:
   Checkstyle cannot take apart and so reports nothing for; they check that
   WeaveJig leaves the same ones alone.
 - `checks/` is for the other rules written after the first probes.
+- `pmd/` is for the rules that mirror PMD. Each file is named after the rule
+  or the family of rules it probes. PMD knows the classes of the JDK and of
+  the libraries it ships with, and nothing else, so these files use names
+  that are declared nowhere (`Unknown`) to probe what a rule does without
+  a type. They parse; they are not meant to compile.
 
-Neither has a `package-info.java`, which is what trips `javadoc-package`, and
+None of them has a `package-info.java`, which is what trips `javadoc-package`, and
 `NoPackage.java` declares no package, for `package-declaration`.
 
 `diagnostics.txt` lists what WeaveJig reports for these files, with every
@@ -30,7 +35,7 @@ These files are test inputs. Do not reformat them: `Layout.java` has tabs, a
 long line and no final newline on purpose, and the Javadoc probes are about
 how comments are laid out.
 
-Eleven of the probes in the two directories are also where the formatter's
-output is not yet google-java-format's, mostly in how it reflows Javadoc
-that is malformed or oddly laid out. `cargo xtask score --show 20` lists
-them.
+Sixteen of the probes in the three directories are also where the
+formatter's output is not yet google-java-format's, mostly in how it reflows
+Javadoc that is malformed or oddly laid out, and in how it wraps the long
+lines some probes are made of. `cargo xtask score --show 20` lists them.

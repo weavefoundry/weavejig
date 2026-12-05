@@ -35,6 +35,9 @@ pub struct Codebase {
     /// a path in its checkout.
     #[serde(default, rename = "checkstyle-config")]
     pub checkstyle_config: Option<String>,
+    /// The PMD ruleset the codebase is itself checked with, likewise.
+    #[serde(default, rename = "pmd-ruleset")]
+    pub pmd_ruleset: Option<String>,
 }
 
 /// The repository root: the directory that holds `scoring.toml`.

@@ -233,6 +233,7 @@ fn score(
             for config in ["sun_checks", "google_checks"] {
                 scores.push(lint_score::coverage(&sources, manifest, &settings, config)?);
             }
+            scores.push(lint_score::pmd_coverage(&sources, manifest, &settings)?);
         }
         // The codebases that are checked with Checkstyle themselves: how
         // well their own configuration is taken over.
@@ -240,6 +241,14 @@ fn score(
             if let Some(config) = &codebase.checkstyle_config {
                 scores.push(lint_score::takeover(
                     codebase, config, &sources, manifest, &settings,
+                )?);
+            }
+        }
+        // And those that are checked with PMD.
+        for codebase in manifest.codebases(&label) {
+            if let Some(ruleset) = &codebase.pmd_ruleset {
+                scores.push(lint_score::pmd_takeover(
+                    codebase, ruleset, &sources, manifest, &settings,
                 )?);
             }
         }
@@ -277,7 +286,12 @@ fn score(
             continue;
         }
         if score.part == "Coverage" {
-            println!("\nChecks of {} without a rule:", score.reference);
+            let what = if score.reference.starts_with("PMD") {
+                "Rules"
+            } else {
+                "Checks"
+            };
+            println!("\n{what} of {} without a rule:", score.reference);
         } else {
             println!("\n{} disagreements with {}:", score.part, score.reference);
         }

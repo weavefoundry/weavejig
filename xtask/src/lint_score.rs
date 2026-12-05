@@ -735,6 +735,7 @@ pub fn checkstyle(
 }
 
 use weavejig_linter::CHECKSTYLE_LAYOUT_CHECKS as LAYOUT_CHECKS;
+use weavejig_linter::PMD_TYPE_RULES as TYPE_RULES;
 
 /// How much of what one of Checkstyle's own configurations reports comes
 /// from checks WeaveJig has a rule for.
@@ -1111,7 +1112,19 @@ pub fn takeover(
 
 /// Properties that make a PMD rule behave as the WeaveJig rule that mirrors
 /// it does by default, where the two tools' defaults differ.
-const PMD_PROPERTIES: [(&str, &[(&str, &str)]); 0] = [];
+const PMD_PROPERTIES: [(&str, &[(&str, &str)]); 2] = [
+    // `empty-catch-block` has Checkstyle's defaults: a comment excuses the
+    // block, and no name of the exception does.
+    (
+        "EmptyCatchBlock",
+        &[
+            ("allowCommentedBlocks", "true"),
+            ("allowExceptionNameRegex", "^$"),
+        ],
+    ),
+    // `avoid-star-import` allows no wildcard by default, as Checkstyle.
+    ("OnDemandImport", &[("allowStaticImportsFrom", "")]),
+];
 
 /// A PMD ruleset enabling exactly the rules WeaveJig mirrors.
 fn pmd_ruleset(rules: &[PmdRule]) -> String {
@@ -1169,15 +1182,29 @@ fn parse_pmd_xml(xml: &str) -> (Vec<(String, String, u32)>, HashSet<String>) {
     (violations, failed)
 }
 
+/// A PMD ruleset: one written for the run, or one PMD finds by name, such
+/// as those inside its jars (`rulesets/java/quickstart.xml`) or a file.
+#[derive(Clone, Copy)]
+enum PmdRuleset<'a> {
+    Xml(&'a str),
+    Named(&'a str),
+}
+
 fn run_pmd(
     sources: &[Source],
     lib: &Path,
     jdk: &Jdk,
-    ruleset_xml: &str,
+    ruleset: PmdRuleset<'_>,
 ) -> Result<Result<Report, String>> {
     let dir = scratch_dir("pmd")?;
-    let ruleset = dir.join("ruleset.xml");
-    fs::write(&ruleset, ruleset_xml)?;
+    let ruleset = match ruleset {
+        PmdRuleset::Xml(xml) => {
+            let file = dir.join("ruleset.xml");
+            fs::write(&file, xml)?;
+            file
+        }
+        PmdRuleset::Named(name) => PathBuf::from(name),
+    };
     let list = dir.join("files.txt");
     let paths: Vec<String> = sources
         .iter()
@@ -1185,8 +1212,10 @@ fn run_pmd(
         .collect();
     fs::write(&list, paths.join("\n") + "\n")?;
     let out = dir.join("report.xml");
-    // PMD exits non-zero when it finds violations, so the exit status says
-    // nothing; the report file is what matters.
+    // PMD exits with 4 when it finds violations and with 5 when some file
+    // could not be processed; both come with a report. Anything else is a
+    // failure, whatever was written: a ruleset PMD rejects leaves an empty
+    // report behind.
     let output = Command::new(&jdk.java)
         .arg("-cp")
         .arg(lib.join("*"))
@@ -1201,7 +1230,8 @@ fn run_pmd(
         .context("cannot run PMD")?;
     let xml = fs::read_to_string(&out);
     fs::remove_dir_all(&dir).ok();
-    let Ok(xml) = xml else {
+    let ran = matches!(output.status.code(), Some(0 | 4 | 5));
+    let Some(xml) = xml.ok().filter(|_| ran) else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let why = stderr
             .lines()
@@ -1238,6 +1268,61 @@ fn pmd_lib(unpacked: &Path) -> Option<PathBuf> {
         .find(|lib| lib.is_dir())
 }
 
+/// What PMD reports for `rules` with the properties WeaveJig's rules have
+/// by default.
+///
+/// As with Checkstyle, each rule's findings are cached on their own, and
+/// PMD is run with only the rules that have none yet.
+fn pmd_report(
+    sources: &[Source],
+    lib: &Path,
+    jdk: &Jdk,
+    tool: &str,
+    rules: &[PmdRule],
+    settings: &Settings<'_>,
+) -> Result<Result<Report, String>> {
+    let digest = sources_digest(sources);
+    let key = |rule: &PmdRule| cache_key_for(tool, &pmd_ruleset(&[*rule]), &digest);
+    let mut merged = Report::default();
+    let mut absent = Vec::new();
+    for rule in rules {
+        match settings
+            .use_cache
+            .then(|| read_cache(&cache_path(&key(rule))))
+            .flatten()
+        {
+            Some(report) => {
+                merged.violations.extend(report.violations);
+                merged.failed.extend(report.failed);
+            }
+            None => absent.push(*rule),
+        }
+    }
+    if !absent.is_empty() {
+        let ruleset = pmd_ruleset(&absent);
+        let report = match run_pmd(sources, lib, jdk, PmdRuleset::Xml(&ruleset))? {
+            Ok(report) => report,
+            Err(why) => return Ok(Err(why)),
+        };
+        for rule in &absent {
+            let part = Report {
+                violations: report
+                    .violations
+                    .iter()
+                    .filter(|(_, name, _)| name == rule.name)
+                    .cloned()
+                    .collect(),
+                failed: report.failed.clone(),
+            };
+            write_cache(&cache_path(&key(rule)), &part)?;
+        }
+        merged.violations.extend(report.violations);
+        merged.failed.extend(report.failed);
+    }
+    merged.violations.sort();
+    Ok(Ok(merged))
+}
+
 /// Share of diagnostics on which WeaveJig and PMD agree by rule and line.
 pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> Result<Score> {
     const PART: &str = "Linter";
@@ -1265,9 +1350,7 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
     }
     let mut rules: Vec<PmdRule> = rule_for.values().filter_map(|meta| meta.pmd).collect();
     rules.sort_unstable_by_key(|rule| (rule.category, rule.name));
-    let ruleset = pmd_ruleset(&rules);
-    let key = cache_key(&name, &ruleset, sources);
-    let report = match cached(&key, settings, || run_pmd(sources, &lib, &jdk, &ruleset))? {
+    let report = match pmd_report(sources, &lib, &jdk, &name, &rules, settings)? {
         Ok(report) => report,
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
@@ -1281,6 +1364,209 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         LineMatch::Within,
         settings,
     ))
+}
+
+/// How much of what PMD's `quickstart` ruleset reports comes from rules
+/// WeaveJig has a rule for. `quickstart` is the ruleset PMD's documentation
+/// starts a project with, as `sun_checks` is Checkstyle's.
+///
+/// Rules that need to know the types of expressions, or how values flow,
+/// are counted apart: WeaveJig reads one file's syntax, and has no rules
+/// for them by design.
+pub fn pmd_coverage(
+    sources: &[Source],
+    manifest: &Manifest,
+    settings: &Settings<'_>,
+) -> Result<Score> {
+    const PART: &str = "Coverage";
+    const RULESET: &str = "rulesets/java/quickstart.xml";
+    let reference = manifest.reference("pmd")?;
+    let name = "PMD quickstart".to_string();
+    let Some(lib) = pmd_lib(&reference.unpacked_dir()) else {
+        return Ok(Score::unavailable(
+            PART,
+            name,
+            "not downloaded; run `cargo xtask fetch references`",
+        ));
+    };
+    let jdk = match java::locate(reference.min_jdk) {
+        Ok(jdk) => jdk,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+    let tool = format!("PMD {}", reference.version);
+    let key = cache_key(&tool, RULESET, sources);
+    let report = match cached(&key, settings, || {
+        run_pmd(sources, &lib, &jdk, PmdRuleset::Named(RULESET))
+    })? {
+        Ok(report) => report,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+
+    let mirrored_rules = mirrored(|meta| meta.pmd.map(|rule| rule.name));
+    let (mut mirrored, mut typed, mut other) = (0, 0, 0);
+    let mut missing: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, rule, _) in &report.violations {
+        if mirrored_rules.contains_key(rule.as_str()) {
+            mirrored += 1;
+        } else if TYPE_RULES.contains(&rule.as_str()) {
+            typed += 1;
+        } else {
+            other += 1;
+            *missing.entry(rule).or_default() += 1;
+        }
+    }
+    let considered = mirrored + other;
+    let detail = format!(
+        "{mirrored}/{considered} diagnostics are from rules WeaveJig mirrors \
+         ({typed} more are from rules that need types, which WeaveJig does not analyse)"
+    );
+    let mut missing: Vec<(&str, usize)> = missing.into_iter().collect();
+    missing.sort_by_key(|(rule, count)| (std::cmp::Reverse(*count), *rule));
+    let mismatches = missing
+        .iter()
+        .map(|(rule, count)| {
+            match weavejig_linter::PMD_NEAR_RULES
+                .iter()
+                .find(|(near, _)| near == rule)
+            {
+                Some((_, ids)) => format!(
+                    "{rule}: {count} diagnostics, no rule (`{}` is close)",
+                    ids.join("`, `")
+                ),
+                None => format!("{rule}: {count} diagnostics, no rule"),
+            }
+        })
+        .collect();
+    Ok(Score::measured(
+        PART, name, mirrored, considered, detail, mismatches,
+    ))
+}
+
+/// How well WeaveJig takes over a codebase's own PMD ruleset: `weavejig
+/// migrate` converts it, and what WeaveJig then reports for the codebase is
+/// compared with what PMD reports with the original, by rule and line.
+pub fn pmd_takeover(
+    codebase: &Codebase,
+    ruleset: &str,
+    sources: &[Source],
+    manifest: &Manifest,
+    settings: &Settings<'_>,
+) -> Result<Score> {
+    const PART: &str = "Takeover";
+    let name = format!("PMD as {} configures it", codebase.name);
+    let reference = manifest.reference("pmd")?;
+    let Some(lib) = pmd_lib(&reference.unpacked_dir()) else {
+        return Ok(Score::unavailable(
+            PART,
+            name,
+            "not downloaded; run `cargo xtask fetch references`",
+        ));
+    };
+    let jdk = match java::locate(reference.min_jdk) {
+        Ok(jdk) => jdk,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+    let root = fs::canonicalize(codebase.checkout_dir())?;
+    let ruleset_path = root.join(ruleset);
+    let Ok(xml) = fs::read_to_string(&ruleset_path) else {
+        return Ok(Score::unavailable(
+            PART,
+            name,
+            format!("{ruleset} is not in the checkout"),
+        ));
+    };
+    let sources: Vec<Source> = sources
+        .iter()
+        .filter(|source| source.path.starts_with(&root))
+        .map(|source| Source {
+            path: source.path.clone(),
+            text: source.text.clone(),
+        })
+        .collect();
+
+    let migration = weavejig::migrate::migrate(&[(ruleset_path.clone(), xml.clone())], &|path| {
+        fs::read_to_string(root.join(path)).ok()
+    })?;
+    let converted = Config::parse(&migration.toml)
+        .with_context(|| format!("the configuration migrated from {ruleset} is not valid"))?;
+    let rules = converted
+        .rules(&SelectionOverrides::default())?
+        .with_suppression_names(SuppressionNames::PMD);
+    let ignores = converted.per_file_ignores(&root)?;
+
+    let tool = format!("PMD {} in {}", reference.version, root.display());
+    let key = cache_key(&tool, &xml, &sources);
+    let named = ruleset_path.display().to_string();
+    let report = match cached(&key, settings, || {
+        run_pmd(&sources, &lib, &jdk, PmdRuleset::Named(&named))
+    })? {
+        Ok(report) => report,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+
+    let rule_for: HashMap<&'static str, &'static RuleMeta> =
+        mirrored(|meta| meta.pmd.map(|rule| rule.name))
+            .into_iter()
+            .filter(|(_, meta)| rules.meta(meta.id).is_some())
+            .collect();
+    let mut without_rule: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, rule, _) in &report.violations {
+        if !rule_for.contains_key(rule.as_str()) {
+            *without_rule.entry(rule).or_default() += 1;
+        }
+    }
+    let compared = compare_with(
+        PART,
+        &sources,
+        name.clone(),
+        &report,
+        &rule_for,
+        &rules,
+        Some(&ignores),
+        LineMatch::Within,
+        settings,
+    );
+    let (matched, missed, extra) = compared
+        .score
+        .rules
+        .iter()
+        .fold((0, 0, 0), |(a, b, c), rule| {
+            (a + rule.matched, b + rule.missed, c + rule.extra)
+        });
+    // The rules of the ruleset that have no rule here, with how often PMD
+    // reports them.
+    let missing: Vec<String> = without_rule
+        .iter()
+        .map(|(rule, count)| format!("{rule} ({count})"))
+        .chain(
+            migration
+                .without_rule
+                .iter()
+                .map(|rule| rule.trim_start_matches("PMD ").to_string())
+                .filter(|rule| !without_rule.contains_key(rule.as_str())),
+        )
+        .collect();
+    let detail = format!(
+        "{}/{} files get the same diagnostics from {} rules ({matched} match, {missed} missed, {extra} extra); {}",
+        compared.files - compared.differing,
+        compared.files,
+        rule_for.len(),
+        if missing.is_empty() {
+            "every rule of the ruleset has a rule".to_string()
+        } else {
+            format!("no rule for {}", missing.join(", "))
+        },
+    );
+    let mut score = Score::measured(
+        PART,
+        name,
+        compared.files - compared.differing,
+        compared.files,
+        detail,
+        compared.score.mismatches,
+    );
+    score.rules = compared.score.rules;
+    Ok(score)
 }
 
 /// The per-rule table printed under the scores.
@@ -1376,6 +1662,35 @@ mod tests {
             assert!(!mirrored.contains_key(check), "{check}");
         }
         assert!(LAYOUT_CHECKS.is_sorted());
+    }
+
+    #[test]
+    fn pmd_rules_set_aside_have_no_rule() {
+        // A PMD rule is mirrored, set aside as needing types, or handed to
+        // a rule that is close to it: one of the three.
+        let mirrored = mirrored(|meta| meta.pmd.map(|pmd| pmd.name));
+        for rule in TYPE_RULES {
+            assert!(!mirrored.contains_key(rule), "{rule}");
+        }
+        assert!(TYPE_RULES.is_sorted());
+        let ids: Vec<&str> = all_rules().iter().map(|rule| rule.meta().id).collect();
+        for (rule, near) in weavejig_linter::PMD_NEAR_RULES {
+            assert!(!mirrored.contains_key(rule), "{rule}");
+            assert!(!TYPE_RULES.contains(&rule), "{rule}");
+            for id in near {
+                assert!(ids.contains(id), "{id}");
+            }
+        }
+        assert!(weavejig_linter::PMD_NEAR_RULES.is_sorted_by_key(|(rule, _)| rule));
+    }
+
+    #[test]
+    fn pmd_properties_are_of_mirrored_rules() {
+        let mirrored = mirrored(|meta| meta.pmd.map(|pmd| pmd.name));
+        for (rule, properties) in PMD_PROPERTIES {
+            assert!(mirrored.contains_key(rule), "{rule}");
+            assert!(!properties.is_empty(), "{rule}");
+        }
     }
 
     #[test]
