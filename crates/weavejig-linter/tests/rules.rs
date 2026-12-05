@@ -594,6 +594,29 @@ fn hexadecimal_digits_are_not_suffixes() {
 }
 
 #[test]
+fn negative_zero_keeps_its_initializer() {
+    let text = "\
+class C {
+  double a = -0.0;
+  float b = -0f;
+  double c = -(-0.0);
+  double d = +0.0;
+  int e = -0;
+  float f = -0;
+}
+";
+    let rule = "redundant-field-initializer";
+    // PMD reports them all; the first two are not fixed, as that would
+    // turn negative zero into zero.
+    assert_eq!(lines(rule, text), [2, 3, 4, 5, 6, 7]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("double a = -0.0;"), "{fixed}");
+    assert!(fixed.contains("float b = -0f;"), "{fixed}");
+    assert!(fixed.contains("double c;"), "{fixed}");
+    assert!(fixed.contains("float f;"), "{fixed}");
+}
+
+#[test]
 fn text_fixes() {
     assert_eq!(
         fixed("newline-at-end-of-file", "class C {}"),
@@ -1203,6 +1226,17 @@ class C {
 class D {} class F {}
 ";
     assert_eq!(lines("one-statement-per-line", text), [2, 4, 5, 7]);
+    // A type on the line its owner's body opens is reported once, on the
+    // line it starts, though a statement comes before it and it ends
+    // lines later.
+    let nested = "\
+class A { int x; class B {} }
+class G { class H {} }
+class J { int x; class K {
+} }
+class L { class M {} class N {} }
+";
+    assert_eq!(lines("one-statement-per-line", nested), [1, 2, 3, 5, 5]);
 }
 
 #[test]

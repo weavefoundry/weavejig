@@ -310,6 +310,17 @@ fn token_name(rule: &str, option: &str, token: &str) -> Option<&'static str> {
         ("illegal-token-text", "tokens", "NUM_DOUBLE") => "double-literal",
         ("illegal-token-text", "tokens", "IDENT") => "identifier",
         ("illegal-token-text", "tokens", "COMMENT_CONTENT") => "comment",
+        ("cyclomatic-complexity", "tokens", "LITERAL_WHILE") => "while",
+        ("cyclomatic-complexity", "tokens", "LITERAL_DO") => "do",
+        ("cyclomatic-complexity", "tokens", "LITERAL_FOR") => "for",
+        ("cyclomatic-complexity", "tokens", "LITERAL_IF") => "if",
+        ("cyclomatic-complexity", "tokens", "LITERAL_SWITCH") => "switch",
+        ("cyclomatic-complexity", "tokens", "LITERAL_CASE") => "case",
+        ("cyclomatic-complexity", "tokens", "LITERAL_CATCH") => "catch",
+        ("cyclomatic-complexity", "tokens", "QUESTION") => "conditional",
+        ("cyclomatic-complexity", "tokens", "LAND") => "and",
+        ("cyclomatic-complexity", "tokens", "LOR") => "or",
+        ("cyclomatic-complexity", "tokens", "LITERAL_WHEN") => "when",
         ("illegal-type", "member-modifiers", "LITERAL_PUBLIC") => "public",
         ("illegal-type", "member-modifiers", "LITERAL_PROTECTED") => "protected",
         ("illegal-type", "member-modifiers", "LITERAL_PRIVATE") => "private",
@@ -326,6 +337,7 @@ fn takes_tokens(rule: &str, option: &str) -> bool {
         (rule, option),
         ("atclause-order", "target")
             | ("illegal-token-text", "tokens")
+            | ("cyclomatic-complexity", "tokens")
             | ("illegal-type", "member-modifiers")
     )
 }
@@ -1077,7 +1089,12 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
                 && pmd.category == category
                 && !excluded.contains(&pmd.name)
             {
-                pmd_select(meta, pmd.name, &[], plan);
+                // A rule the ruleset has already referred to keeps the
+                // properties it was given there: a whole category adds
+                // only the rules that are not yet in.
+                if !plan.pmd.iter().any(|(earlier, _)| earlier == pmd.name) {
+                    pmd_select(meta, pmd.name, &[], plan);
+                }
                 selected += 1;
             }
         }
@@ -1410,6 +1427,31 @@ rules = ['regexp-singleline-java']
     }
 
     #[test]
+    fn checkstyle_tokens_are_renamed() {
+        let xml = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <module name="TreeWalker">
+    <module name="CyclomaticComplexity">
+      <property name="max" value="2"/>
+      <property name="tokens" value="LITERAL_IF, LITERAL_WHILE, LAND, LOR, QUESTION, LITERAL_WHEN"/>
+    </module>
+  </module>
+</module>
+"#;
+        let migration = run(xml, &[]);
+        assert!(
+            migration
+                .toml
+                .contains("tokens = ['if', 'while', 'and', 'or', 'conditional', 'when']"),
+            "{}",
+            migration.toml
+        );
+        // What comes out is a configuration WeaveJig reads.
+        let config = Config::parse(&migration.toml).unwrap();
+        config.rules(&SelectionOverrides::default()).unwrap();
+    }
+
+    #[test]
     fn suppressions_match_as_checkstyle_matches_them() {
         let xml = r#"<module name="Checker">
   <property name="tabWidth" value="4"/>
@@ -1566,6 +1608,27 @@ rules = ['regexp-singleline-java']
             ["PMD CloseResource", "PMD NoSuchRule"]
         );
         Config::parse(&migration.toml).unwrap();
+    }
+
+    #[test]
+    fn a_pmd_category_keeps_the_rules_already_configured() {
+        let xml = r#"<?xml version="1.0"?>
+<ruleset name="probe" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+  <description>A rule with a property, then its whole category.</description>
+  <rule ref="category/java/errorprone.xml/AssignmentInOperand">
+    <properties><property name="allowWhile" value="true"/></properties>
+  </rule>
+  <rule ref="category/java/errorprone.xml"/>
+</ruleset>
+"#;
+        let migration = migrate(&[(PathBuf::from("pmd.xml"), xml.to_string())], &|_| None).unwrap();
+        let toml = &migration.toml;
+        assert!(
+            toml.contains("[lint.rules.assignment-in-operand]\nallow-while = true\n"),
+            "{toml}"
+        );
+        // The rest of the category comes in as before.
+        assert!(toml.contains("  'avoid-calling-finalize',\n"), "{toml}");
     }
 
     #[test]

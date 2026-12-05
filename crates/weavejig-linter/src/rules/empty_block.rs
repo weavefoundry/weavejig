@@ -1,5 +1,6 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, first_token};
 
+use super::unused::is_meant_unused;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
@@ -113,9 +114,6 @@ static PMD_META: RuleMeta = RuleMeta::new(
     help: "accept a body that has a comment in it",
 }]);
 
-/// Names that say a variable is there only because the syntax wants one.
-const UNUSED_NAMES: [&str; 3] = ["unused", "ignored", "_"];
-
 /// Whether a body does nothing: a block with no statements in it, which
 /// with `allow_comments` has no comment either, or a lone `;`.
 fn does_nothing(body: &SyntaxNode, allow_comments: bool) -> bool {
@@ -193,9 +191,7 @@ impl Rule for EmptyControlStatement {
             FOREACH_STMT => {
                 let unused = child_node(node, LOCAL_VAR_DECL)
                     .and_then(|declaration| child_node(&declaration, VARIABLE_DECLARATOR))
-                    .is_some_and(|variable| {
-                        UNUSED_NAMES.contains(&ast::name_text(&variable).as_str())
-                    });
+                    .is_some_and(|variable| is_meant_unused(&ast::name_text(&variable)));
                 if !unused
                     && let Some(body) = body_of(node)
                     && empty(&body)
@@ -221,7 +217,7 @@ impl Rule for EmptyControlStatement {
                 let only_opened = !resources.is_empty()
                     && resources.iter().all(|resource| {
                         child_token(resource, IDENT)
-                            .is_some_and(|name| UNUSED_NAMES.contains(&name.text()))
+                            .is_some_and(|name| is_meant_unused(name.text()))
                     });
                 if !only_opened
                     && let Some(block) = child_node(node, BLOCK)

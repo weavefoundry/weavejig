@@ -26,7 +26,9 @@ static META: RuleMeta = RuleMeta::new(
 /// `explicit-initialization` as PMD draws the line: the default value may
 /// be written in parentheses, with a sign, as in `-0`, or cast to a
 /// primitive type, as in `(long) 0`, and a `char` may be written with any
-/// escape for zero, such as `'\u0000'`.
+/// escape for zero, such as `'\u0000'`. A negative floating-point zero,
+/// `-0.0`, is reported as PMD reports it, but is not the default, so it
+/// has no fix.
 pub(crate) struct RedundantFieldInitializer;
 
 static PMD_META: RuleMeta = RuleMeta::new(
@@ -40,13 +42,16 @@ static PMD_META: RuleMeta = RuleMeta::new(
 /// The escapes of a `char` literal for zero.
 const ZERO_CHARS: [&str; 4] = ["'\\0'", "'\\00'", "'\\000'", "'\\u0000'"];
 
-/// The expression under parentheses, a sign and casts to primitive types.
-fn unwrapped(expr: &SyntaxNode) -> SyntaxNode {
+/// The expression under parentheses, a sign and casts to primitive types,
+/// and whether the signs over it negate it: an odd number of `-`.
+fn unwrapped(expr: &SyntaxNode) -> (SyntaxNode, bool) {
     let mut expr = expr.clone();
+    let mut negated = false;
     loop {
         let inner = match expr.kind() {
             PAREN_EXPR => expr.children().next(),
             PREFIX_EXPR if matches!(ast::operator(&expr).as_str(), "+" | "-") => {
+                negated ^= ast::operator(&expr) == "-";
                 expr.children().next()
             }
             CAST_EXPR
@@ -58,7 +63,7 @@ fn unwrapped(expr: &SyntaxNode) -> SyntaxNode {
         };
         match inner {
             Some(inner) => expr = inner,
-            None => return expr,
+            None => return (expr, negated),
         }
     }
 }
@@ -137,14 +142,19 @@ fn check(
             else {
                 continue;
             };
-            let shown = if unwrap {
+            let (shown, negated) = if unwrap {
                 unwrapped(&value)
             } else {
-                value.clone()
+                (value.clone(), false)
             };
             let Some(literal) = ast::literal(&shown) else {
                 continue;
             };
+            // `-0.0` is negative zero, which is not the default: `1 / -0.0`
+            // is negative infinity. PMD reports it all the same, and so
+            // does this, but removing the initializer would change the
+            // value, so no fix is offered.
+            let negative_zero = negated && literal.kind() == FLOAT_LITERAL;
             // `int a[]` is an array, whatever the declared type says.
             let primitive = (ty.kind() == PRIMITIVE_TYPE
                 && child_token(&declarator, L_BRACK).is_none())
@@ -172,6 +182,17 @@ fn check(
             else {
                 continue;
             };
+            if negative_zero {
+                out.push(Diagnostic::new(
+                    meta,
+                    name.text_range(),
+                    format!(
+                        "field `{}` is explicitly initialized to negative zero, which compares equal to its default value",
+                        name.text()
+                    ),
+                ));
+                continue;
+            }
             let initializer =
                 TextRange::new(before_eq.text_range().end(), value.text_range().end());
             out.push(

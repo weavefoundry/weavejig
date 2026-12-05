@@ -39,7 +39,7 @@ fn writes(usage: &SyntaxNode) -> bool {
 }
 
 /// Names that say the variable is unused on purpose.
-fn is_meant_unused(name: &str) -> bool {
+pub(crate) fn is_meant_unused(name: &str) -> bool {
     name == "_" || name.starts_with("ignored") || name.starts_with("unused")
 }
 

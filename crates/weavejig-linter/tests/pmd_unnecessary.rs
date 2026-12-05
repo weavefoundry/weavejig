@@ -76,6 +76,27 @@ class C {
     assert_eq!(lines_with(rule, &short, text), [2]);
     let narrow = [("max-line-length", RawValue::Int(10))];
     assert_eq!(lines_with(rule, &narrow, text), [8]);
+    // A long line may start with a character of several bytes: the range
+    // reported must not end inside it.
+    let wide = "class C {\n  /*\n  \u{65e5}\u{672c}\u{8a9e} is not one byte a character\n  */\n  void m() {}\n}\n";
+    let diagnostics = lint(
+        wide,
+        &RuleSet::from_selection(Some(&[rule.to_string()]), &[]).unwrap(),
+    );
+    assert!(diagnostics.is_empty());
+    let mut rules = RuleSet::from_selection(Some(&[rule.to_string()]), &[]).unwrap();
+    rules
+        .set_option(rule, "max-line-length", RawValue::Int(10))
+        .unwrap();
+    let diagnostics = lint(wide, &rules);
+    assert_eq!(diagnostics.len(), 1);
+    let range = diagnostics[0].range;
+    assert!(wide.is_char_boundary(usize::from(range.start())));
+    assert!(wide.is_char_boundary(usize::from(range.end())));
+    assert_eq!(
+        &wide[usize::from(range.start())..usize::from(range.end())],
+        "\u{65e5}"
+    );
 }
 
 #[test]

@@ -268,9 +268,15 @@ impl Rule for CommentSize {
             for (offset, text) in &lines {
                 let length = line_length(text);
                 if length > max_length {
+                    // The first character of the line, which may be longer
+                    // than one byte.
+                    let first = token.text()[*offset..]
+                        .chars()
+                        .next()
+                        .map_or(1, char::len_utf8);
                     out.push(Diagnostic::new(
                         &SIZE_META,
-                        at(*offset, 1),
+                        at(*offset, first),
                         format!("comment line has {length} characters, more than {max_length}"),
                     ));
                 }

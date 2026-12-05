@@ -247,6 +247,18 @@ class C {
     // Checkstyle's rule reports neither the lone `;` nor the lone block,
     // and does report the loop over `unused`.
     assert_eq!(lines("empty-block", text), [4, 7]);
+    // A name that only starts with `ignored` or `unused` says as much.
+    let named = "\
+class C {
+  void m(Iterable<String> names, AutoCloseable c) throws Exception {
+    for (String ignoredName : names) {}
+    for (String name : names) {}
+    try (AutoCloseable unusedLock = c) {}
+    try (AutoCloseable lock = c) {}
+  }
+}
+";
+    assert_eq!(lines(rule, named), [4, 6]);
 }
 
 #[test]

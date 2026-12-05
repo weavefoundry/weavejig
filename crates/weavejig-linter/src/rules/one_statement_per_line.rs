@@ -51,6 +51,19 @@ fn ended_by(token: &SyntaxToken) -> Option<(SyntaxNode, bool)> {
     }
 }
 
+/// Whether a type is declared in another type's body on the line that body
+/// opens, as `B` is in `class A { class B {} }`. Such a type is reported
+/// where it starts, whatever else is on the line.
+fn opens_with_body(ty: &SyntaxNode, ctx: &Context<'_>) -> bool {
+    ty.kind().is_type_decl()
+        && ty
+            .parent()
+            .filter(|body| body.kind() == CLASS_BODY)
+            .and_then(|body| weavejig_syntax::child_token(&body, L_BRACE))
+            .zip(first_token(ty))
+            .is_some_and(|(open, first)| ctx.line_of(&open) == ctx.line_of(&first))
+}
+
 impl Rule for OneStatementPerLine {
     fn meta(&self) -> &'static RuleMeta {
         &META
@@ -77,7 +90,13 @@ impl Rule for OneStatementPerLine {
             // not its neighbour.
             let encloses_previous =
                 previous_token.is_some_and(|end| statement.text_range().contains(end));
-            if reported && !encloses_previous && previous_end == Some(ctx.line_of(&first)) {
+            // A type on the line its owner's body opens is reported below,
+            // once, where it starts: not here as well, where it ends.
+            if reported
+                && !encloses_previous
+                && previous_end == Some(ctx.line_of(&first))
+                && !opens_with_body(&statement, ctx)
+            {
                 out.push(Diagnostic::new(
                     &META,
                     current.text_range(),
@@ -92,17 +111,11 @@ impl Rule for OneStatementPerLine {
             .descendants()
             .filter(|node| node.kind() == CLASS_BODY)
         {
-            let Some(open) = weavejig_syntax::child_token(&body, L_BRACE) else {
-                continue;
-            };
-            let line = ctx.line_of(&open);
             for member in body
                 .children()
-                .filter(|member| member.kind().is_type_decl())
+                .filter(|member| opens_with_body(member, ctx))
             {
-                if let Some(first) = first_token(&member)
-                    && ctx.line_of(&first) == line
-                {
+                if let Some(first) = first_token(&member) {
                     out.push(Diagnostic::new(
                         &META,
                         first.text_range(),

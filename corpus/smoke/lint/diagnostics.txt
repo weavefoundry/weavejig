@@ -3408,7 +3408,6 @@ checks/OneStatementPerLineTypes2.java:5:15: one-statement-per-line
 checks/OneStatementPerLineTypes2.java:5:21: at-least-one-constructor
 checks/OneStatementPerLineTypes2.java:5:21: comment-default-access-modifier
 checks/OneStatementPerLineTypes2.java:5:21: short-class-name
-checks/OneStatementPerLineTypes2.java:5:24: one-statement-per-line
 checks/OneStatementPerLineTypes2.java:6:10: comment-default-access-modifier
 checks/OneStatementPerLineTypes2.java:6:16: one-statement-per-line
 checks/OneStatementPerLineTypes2.java:6:23: comment-default-access-modifier
@@ -3434,7 +3433,6 @@ checks/OneStatementPerLineTypes2.java:12:16: one-statement-per-line
 checks/OneStatementPerLineTypes2.java:12:21: comment-default-access-modifier
 checks/OneStatementPerLineTypes2.java:12:26: javadoc-variable
 checks/OneStatementPerLineTypes2.java:12:26: short-variable
-checks/OneStatementPerLineTypes2.java:12:28: one-statement-per-line
 checks/ParenBranches.java:1:1: package-declaration
 checks/ParenBranches.java:1:1: type-name-mismatch
 checks/ParenBranches.java:3:1: missing-javadoc-type
@@ -5645,7 +5643,6 @@ checks/Visibility.java:9:49: one-statement-per-line
 checks/Visibility.java:9:51: one-statement-per-line
 checks/Visibility.java:9:57: class-naming-conventions
 checks/Visibility.java:9:57: type-name
-checks/Visibility.java:9:66: one-statement-per-line
 javadoc/Angles.java:1:1: javadoc-package
 javadoc/Angles.java:1:1: package-declaration
 javadoc/Angles.java:1:1: type-name-mismatch
