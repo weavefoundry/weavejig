@@ -184,11 +184,8 @@ pub(crate) fn evident_type(expr: &SyntaxNode) -> Option<String> {
             let owner = ast::enclosing_type(&expr)?;
             declared_type_text(&field(&owner, name.text())?)
         }
-        PREFIX_EXPR
-            if matches!(ast::operator(&expr).as_str(), "-" | "+")
-                && let Some(operand) = expr.children().next() =>
-        {
-            evident_type(&operand)
+        PREFIX_EXPR if matches!(ast::operator(&expr).as_str(), "-" | "+") => {
+            evident_type(&expr.children().next()?)
         }
         _ => None,
     }
