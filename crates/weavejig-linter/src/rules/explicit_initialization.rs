@@ -6,6 +6,9 @@ use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
 
 /// A field set to the value it would have anyway: `int n = 0;`,
 /// `Object o = null;`, `boolean b = false;`. The initializer does nothing.
+///
+/// `redundant-field-initializer` is PMD's version, which also sees the
+/// default value through parentheses, a sign or a cast to a primitive type.
 pub(crate) struct ExplicitInitialization;
 
 static META: RuleMeta = RuleMeta::new(
@@ -13,13 +16,52 @@ static META: RuleMeta = RuleMeta::new(
     "fields should not be explicitly initialized to their type's default value",
 )
 .checkstyle("ExplicitInitialization")
-.pmd("performance", "RedundantFieldInitializer")
 .fixable()
 .options(&[OptionSpec {
     name: "only-object-references",
     default: OptionDefault::Bool(false),
     help: "report only `null` initializers, not those of primitive types",
 }]);
+
+/// `explicit-initialization` as PMD draws the line: the default value may
+/// be written in parentheses, with a sign, as in `-0`, or cast to a
+/// primitive type, as in `(long) 0`, and a `char` may be written with any
+/// escape for zero, such as `'\u0000'`.
+pub(crate) struct RedundantFieldInitializer;
+
+static PMD_META: RuleMeta = RuleMeta::new(
+    "redundant-field-initializer",
+    "fields should not be initialized to their type's default value",
+)
+.pmd("performance", "RedundantFieldInitializer")
+.opt_in()
+.fixable();
+
+/// The escapes of a `char` literal for zero.
+const ZERO_CHARS: [&str; 4] = ["'\\0'", "'\\00'", "'\\000'", "'\\u0000'"];
+
+/// The expression under parentheses, a sign and casts to primitive types.
+fn unwrapped(expr: &SyntaxNode) -> SyntaxNode {
+    let mut expr = expr.clone();
+    loop {
+        let inner = match expr.kind() {
+            PAREN_EXPR => expr.children().next(),
+            PREFIX_EXPR if matches!(ast::operator(&expr).as_str(), "+" | "-") => {
+                expr.children().next()
+            }
+            CAST_EXPR
+                if ast::declared_type(&expr).is_some_and(|ty| ty.kind() == PRIMITIVE_TYPE) =>
+            {
+                expr.children().last()
+            }
+            _ => None,
+        };
+        match inner {
+            Some(inner) => expr = inner,
+            None => return expr,
+        }
+    }
+}
 
 /// Whether a numeric literal is zero: `0`, `0L`, `0x0`, `0.0f`, `0e0`.
 fn is_zero(literal: &str) -> bool {
@@ -47,6 +89,36 @@ impl Rule for ExplicitInitialization {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        check(
+            &META,
+            node,
+            ctx.options.bool("only-object-references"),
+            false,
+            out,
+        );
+    }
+}
+
+impl Rule for RedundantFieldInitializer {
+    fn meta(&self) -> &'static RuleMeta {
+        &PMD_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        check(&PMD_META, node, false, true, out);
+    }
+}
+
+/// Reports the fields of a declaration that are initialized to their
+/// default value. With `unwrap`, the value is looked for as PMD looks.
+fn check(
+    meta: &'static RuleMeta,
+    node: &SyntaxNode,
+    only_object_references: bool,
+    unwrap: bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    {
         // A final field has no default: it must be given a value.
         if node.kind() != FIELD_DECL
             || ast::has_modifier(node, FINAL_KW)
@@ -65,7 +137,12 @@ impl Rule for ExplicitInitialization {
             else {
                 continue;
             };
-            let Some(literal) = ast::literal(&value) else {
+            let shown = if unwrap {
+                unwrapped(&value)
+            } else {
+                value.clone()
+            };
+            let Some(literal) = ast::literal(&shown) else {
                 continue;
             };
             // `int a[]` is an array, whatever the declared type says.
@@ -74,11 +151,14 @@ impl Rule for ExplicitInitialization {
             .then(|| ast::compact(&ty));
             let is_default = match primitive.as_deref() {
                 None => literal.kind() == NULL_KW,
-                Some(_) if ctx.options.bool("only-object-references") => false,
+                Some(_) if only_object_references => false,
                 Some("boolean") => literal.kind() == FALSE_KW,
                 Some("char") => {
-                    literal.text() == "'\\0'"
-                        || (literal.kind() == INT_LITERAL && is_zero(literal.text()))
+                    (if unwrap {
+                        ZERO_CHARS.contains(&literal.text())
+                    } else {
+                        literal.text() == "'\\0'"
+                    }) || (literal.kind() == INT_LITERAL && is_zero(literal.text()))
                 }
                 Some(_) => {
                     matches!(literal.kind(), INT_LITERAL | FLOAT_LITERAL) && is_zero(literal.text())
@@ -96,7 +176,7 @@ impl Rule for ExplicitInitialization {
                 TextRange::new(before_eq.text_range().end(), value.text_range().end());
             out.push(
                 Diagnostic::new(
-                    &META,
+                    meta,
                     name.text_range(),
                     format!(
                         "field `{}` is explicitly initialized to `{}`, its default value",

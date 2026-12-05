@@ -38,6 +38,8 @@ min-jdk = 21
 # then also scored on taking that configuration over: `weavejig migrate`
 # converts it, and WeaveJig with the result is compared with Checkstyle with
 # the original.
+# Likewise a codebase that is checked with PMD can name its ruleset
+# (`pmd-ruleset`).
 #
 #   held-out  Never looked at. `cargo xtask score --set held-out` prints only
 #             the totals, so the numbers stay an honest measure of how well
@@ -56,6 +58,7 @@ url = "https://github.com/apache/commons-lang.git"
 rev = "562de6e40e0742f471adefcf05bd4b273d995028" # rel/commons-lang-3.22.0
 set = "dev"
 checkstyle-config = "src/site/resources/checkstyle/checkstyle.xml"
+pmd-ruleset = "src/conf/pmd-ruleset.xml"
 
 [[corpus]]
 name = "gson"

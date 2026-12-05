@@ -45,12 +45,12 @@ fn avoid_star_import() {
 #[test]
 fn empty_statement() {
     let text = "class C {\n  ;\n  void m() {\n    ;\n    f();;\n    while (g());\n  }\n}\n";
-    // The class-level `;` on line 2 is an empty declaration, not a statement.
-    assert_eq!(lines("empty-statement", text), [4, 5, 6]);
+    // Checkstyle reports a lone `;` among declarations too, as on line 2.
+    assert_eq!(lines("empty-statement", text), [2, 4, 5, 6]);
     // The loop body is left alone: deleting it would change the loop.
     assert_eq!(
         fixed("empty-statement", text),
-        "class C {\n  ;\n  void m() {\n    \n    f();\n    while (g());\n  }\n}\n"
+        "class C {\n  \n  void m() {\n    \n    f();\n    while (g());\n  }\n}\n"
     );
 }
 

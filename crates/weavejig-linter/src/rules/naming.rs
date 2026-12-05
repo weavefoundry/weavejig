@@ -516,7 +516,6 @@ static METHOD_NAME_META: RuleMeta = RuleMeta::new(
     "methods should be named in camel case, and not after their class",
 )
 .checkstyle("MethodName")
-.pmd("codestyle", "MethodNamingConventions")
 .opt_in()
 .options(&METHOD_NAME_OPTIONS);
 

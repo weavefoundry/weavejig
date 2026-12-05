@@ -8,7 +8,9 @@ use crate::{Context, Diagnostic, Rule, RuleMeta};
 /// Declarations count as statements here: fields, methods without a body,
 /// the constants of an enum, and whole types, so that `class A {} class B {}`
 /// is two. A method with a body is not one, and neither are the parts of a
-/// `for` header or the resources of a `try`.
+/// `for` header or the resources of a `try`. A type declared in another
+/// type's body on the line its body opens, as in `class A { class B {} }`,
+/// is the second statement there.
 pub(crate) struct OneStatementPerLine;
 
 static META: RuleMeta = RuleMeta::new(
@@ -18,8 +20,8 @@ static META: RuleMeta = RuleMeta::new(
 .checkstyle("OneStatementPerLine");
 
 /// What a `;` or `}` token ends, if it ends a statement: the statement,
-/// and whether it can be the second on a line. The `;` after the constants
-/// of an enum ends them, but is never reported itself.
+/// and whether it can be the second on a line. The `;` right after the
+/// constants of an enum ends them, but is never reported itself.
 fn ended_by(token: &SyntaxToken) -> Option<(SyntaxNode, bool)> {
     let parent = token.parent()?;
     match (token.kind(), parent.kind()) {
@@ -30,10 +32,14 @@ fn ended_by(token: &SyntaxToken) -> Option<(SyntaxNode, bool)> {
             // In a `for` header, the declaration's `;` belongs to the loop.
             | LOCAL_VAR_DECL,
         ) => Some((parent, true)),
+        // Only after a constant: after a trailing comma, or with no
+        // constants before it, it ends nothing.
         (SEMI, CLASS_BODY)
             if parent
                 .parent()
-                .is_some_and(|owner| owner.kind() == ENUM_DECL) =>
+                .is_some_and(|owner| owner.kind() == ENUM_DECL)
+                && weavejig_syntax::prev_significant_token(token)
+                    .is_some_and(|previous| !matches!(previous.kind(), COMMA | L_BRACE)) =>
         {
             Some((parent, false))
         }
@@ -80,6 +86,30 @@ impl Rule for OneStatementPerLine {
             }
             previous_end = Some(ctx.line_of(&current));
             previous_token = Some(current.text_range().start());
+        }
+        for body in ctx
+            .root
+            .descendants()
+            .filter(|node| node.kind() == CLASS_BODY)
+        {
+            let Some(open) = weavejig_syntax::child_token(&body, L_BRACE) else {
+                continue;
+            };
+            let line = ctx.line_of(&open);
+            for member in body
+                .children()
+                .filter(|member| member.kind().is_type_decl())
+            {
+                if let Some(first) = first_token(&member)
+                    && ctx.line_of(&first) == line
+                {
+                    out.push(Diagnostic::new(
+                        &META,
+                        first.text_range(),
+                        "only one statement per line",
+                    ));
+                }
+            }
         }
     }
 }

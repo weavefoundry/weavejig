@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -13,6 +13,9 @@ use crate::{Context, Diagnostic, Rule, RuleMeta};
 /// its superclass through a generic outer class (`Outer<T>.Inner`). It then
 /// asks for `final` on a class that could not compile with it. This rule
 /// finds those subclasses, and so reports a little less.
+///
+/// `class-with-only-private-constructors-should-be-final` is PMD's
+/// version, which also reports abstract classes.
 pub(crate) struct FinalClass;
 
 static META: RuleMeta = RuleMeta::new(
@@ -21,15 +24,49 @@ static META: RuleMeta = RuleMeta::new(
 )
 .checkstyle("FinalClass");
 
+/// `final-class` as PMD draws the line: an abstract class that nothing can
+/// extend is reported too. It cannot be made final, and could as well not
+/// be abstract.
+pub(crate) struct ClassWithOnlyPrivateConstructorsShouldBeFinal;
+
+static PMD_META: RuleMeta = RuleMeta::new(
+    "class-with-only-private-constructors-should-be-final",
+    "classes with only private constructors should be declared `final`",
+)
+.pmd("design", "ClassWithOnlyPrivateConstructorsShouldBeFinal")
+.opt_in();
+
 impl Rule for FinalClass {
     fn meta(&self) -> &'static RuleMeta {
         &META
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        check(&META, node, ctx, false, out);
+    }
+}
+
+impl Rule for ClassWithOnlyPrivateConstructorsShouldBeFinal {
+    fn meta(&self) -> &'static RuleMeta {
+        &PMD_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        check(&PMD_META, node, ctx, true, out);
+    }
+}
+
+fn check(
+    meta: &'static RuleMeta,
+    node: &SyntaxNode,
+    ctx: &Context<'_>,
+    include_abstract: bool,
+    out: &mut Vec<Diagnostic>,
+) {
+    {
         if node.kind() != CLASS_DECL
             || ast::has_modifier(node, FINAL_KW)
-            || ast::has_modifier(node, ABSTRACT_KW)
+            || (!include_abstract && ast::has_modifier(node, ABSTRACT_KW))
         {
             return;
         }
@@ -57,9 +94,13 @@ impl Rule for FinalClass {
         let Some(first) = first_token(node) else {
             return;
         };
+        // From the first modifier, where Checkstyle reports, to the name,
+        // where PMD does.
+        let end =
+            ast::name(node).map_or(first.text_range().end(), |token| token.text_range().end());
         out.push(Diagnostic::new(
-            &META,
-            first.text_range(),
+            meta,
+            TextRange::new(first.text_range().start(), end),
             format!("class `{name}` cannot be subclassed and should be `final`"),
         ));
     }

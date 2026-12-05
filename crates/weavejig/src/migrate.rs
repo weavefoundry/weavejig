@@ -8,8 +8,16 @@
 //! entries. Whatever has no counterpart is listed in the notes, so that
 //! nothing is dropped silently.
 //!
-//! A PMD ruleset is a list of references to rules, which are selected in
-//! the same way.
+//! A PMD ruleset is a list of references to rules, or to whole categories
+//! of them. Each rule WeaveJig mirrors is selected, and its properties
+//! become the rule's options: a property is the option of the same name in
+//! kebab case, unless the tables below say otherwise. Three things differ
+//! from Checkstyle. PMD requires a pattern to match the whole of a name,
+//! so patterns are anchored. Where a rule mirrors a Checkstyle check too
+//! and has that check's defaults, PMD's defaults are written out. And a
+//! rule that is referred to twice is configured by the later reference
+//! alone, as it is in PMD. Rules that need the types of the program are
+//! listed apart from rules that are merely not written yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -17,7 +25,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use roxmltree::{Document, Node, ParsingOptions};
-use weavejig_linter::{CHECKSTYLE_LAYOUT_CHECKS, OptionDefault, RuleMeta, all_rules};
+use weavejig_linter::{
+    CHECKSTYLE_LAYOUT_CHECKS, OptionDefault, PMD_NEAR_RULES, PMD_TYPE_RULES, RuleMeta, all_rules,
+};
 
 /// The result of a migration.
 #[derive(Debug, Default, PartialEq)]
@@ -59,6 +69,10 @@ struct Plan {
     suppression_files: Vec<String>,
     layout: BTreeSet<String>,
     no_rule: BTreeSet<String>,
+    /// The PMD rules converted so far, each with the options it was given.
+    pmd: Vec<(String, Instance)>,
+    /// Rules of PMD that cannot be had without the types of the program.
+    needs_types: BTreeSet<String>,
     notes: Vec<String>,
     messages: bool,
     severities: bool,
@@ -585,7 +599,7 @@ fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Pla
 /// The packages of Checkstyle's checks that rules mirror, under
 /// `com.puppycrawl.tools.checkstyle.checks`. A test makes sure that each
 /// mirrored check is here.
-const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 12] = [
+const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 13] = [
     (
         "",
         &[
@@ -630,11 +644,15 @@ const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 12] = [
             "MagicNumber",
             "MissingSwitchDefault",
             "MultipleVariableDeclarations",
+            "NestedForDepth",
+            "NestedIfDepth",
+            "NestedTryDepth",
             "NoClone",
             "NoFinalizer",
             "OneStatementPerLine",
             "OverloadMethodsDeclarationOrder",
             "PackageDeclaration",
+            "ReturnCount",
             "SimplifyBooleanExpression",
             "SimplifyBooleanReturn",
             "StringLiteralEquality",
@@ -651,6 +669,7 @@ const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 12] = [
             "HideUtilityClassConstructor",
             "InterfaceIsType",
             "OneTopLevelClass",
+            "ThrowsCount",
             "VisibilityModifier",
         ],
     ),
@@ -687,6 +706,17 @@ const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 12] = [
             "SummaryJavadoc",
         ],
     ),
+    (
+        "metrics",
+        &[
+            "BooleanExpressionComplexity",
+            "ClassDataAbstractionCoupling",
+            "ClassFanOutComplexity",
+            "CyclomaticComplexity",
+            "JavaNCSS",
+            "NPathComplexity",
+        ],
+    ),
     ("modifier", &["ModifierOrder", "RedundantModifier"]),
     (
         "naming",
@@ -717,10 +747,16 @@ const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 12] = [
     (
         "sizes",
         &[
+            "AnonInnerLength",
+            "ExecutableStatementCount",
             "FileLength",
+            "LambdaBodyLength",
             "LineLength",
+            "MethodCount",
             "MethodLength",
+            "OuterTypeNumber",
             "ParameterNumber",
+            "RecordComponentNumber",
         ],
     ),
     ("whitespace", &["FileTabCharacter"]),
@@ -758,6 +794,258 @@ fn pmd_ruleset(ruleset: Node<'_, '_>, plan: &mut Plan) {
     }
 }
 
+/// PMD rules under the names they had before PMD 7 renamed them, and the
+/// name each has now.
+const PMD_RENAMED: [(&str, &str); 12] = [
+    (
+        "DefaultLabelNotLastInSwitchStmt",
+        "DefaultLabelNotLastInSwitch",
+    ),
+    (
+        "JUnit4TestShouldUseTestAnnotation",
+        "UnitTestShouldUseTestAnnotation",
+    ),
+    (
+        "JUnit5TestShouldBePackagePrivate",
+        "JUnitJupiterTestShouldBePackagePrivate",
+    ),
+    (
+        "JUnitAssertionsShouldIncludeMessage",
+        "UnitTestAssertionsShouldIncludeMessage",
+    ),
+    (
+        "JUnitTestContainsTooManyAsserts",
+        "UnitTestContainsTooManyAsserts",
+    ),
+    (
+        "JUnitTestsShouldIncludeAssert",
+        "UnitTestShouldIncludeAssert",
+    ),
+    ("NonCaseLabelInSwitchStatement", "NonCaseLabelInSwitch"),
+    (
+        "PositionLiteralsFirstInComparisons",
+        "LiteralsFirstInComparisons",
+    ),
+    ("SwitchStmtsShouldHaveDefault", "NonExhaustiveSwitch"),
+    (
+        "TooFewBranchesForASwitchStatement",
+        "TooFewBranchesForSwitch",
+    ),
+    ("UnnecessaryLocalBeforeReturn", "VariableCanBeInlined"),
+    ("UseUtilityClass", "InstantiableUtilityClass"),
+];
+
+/// Properties of PMD rules whose option has another name than the
+/// property's in kebab case: the PMD rule, the property, the option.
+const PMD_ALIASES: [(&str, &str, &str); 5] = [
+    ("EmptyCatchBlock", "allowCommentedBlocks", "comment-format"),
+    (
+        "EmptyCatchBlock",
+        "allowExceptionNameRegex",
+        "exception-variable-name",
+    ),
+    (
+        "MethodNamingConventions",
+        "junit3TestPattern",
+        "test-case-pattern",
+    ),
+    (
+        "MethodNamingConventions",
+        "junit4TestPattern",
+        "junit-test-pattern",
+    ),
+    (
+        "MethodNamingConventions",
+        "junit5TestPattern",
+        "jupiter-test-pattern",
+    ),
+];
+
+/// Regular expressions that PMD looks for anywhere in the text, as WeaveJig
+/// does. PMD requires every other pattern to match the whole of a name, so
+/// those are anchored when they are converted.
+const PMD_FIND: [(&str, &str); 2] = [
+    ("EmptyCatchBlock", "allowExceptionNameRegex"),
+    ("CommentDefaultAccessModifier", "regex"),
+];
+
+/// A pattern no text matches.
+const NEVER: &str = r"[^\s\S]";
+
+/// Where a rule that mirrors a check of Checkstyle as well has Checkstyle's
+/// default: what PMD's rule has when the ruleset says nothing.
+fn pmd_defaults(rule: &str) -> Vec<(&'static str, Value)> {
+    let list = |items: &[&str]| Value::List(items.iter().map(|item| item.to_string()).collect());
+    match rule {
+        "EmptyCatchBlock" => vec![
+            ("comment-format", Value::Str(NEVER.to_string())),
+            (
+                "exception-variable-name",
+                Value::Str("^(ignored|expected)$".to_string()),
+            ),
+        ],
+        "OnDemandImport" => vec![(
+            "allow-static-imports-from",
+            list(&["org.junit.jupiter.api", "org.junit", "org.testng"]),
+        )],
+        _ => Vec::new(),
+    }
+}
+
+/// The name of an option or property with nothing but its letters and
+/// digits, in lower case: `IgnoreJUnitCompletely` and
+/// `ignore-junit-completely` are the same name.
+fn bare(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The properties a `<rule>` sets: `<property name="…" value="…"/>`, or
+/// with the value in a `<value>` child.
+fn pmd_properties(rule: Node<'_, '_>) -> Vec<(String, String)> {
+    rule.descendants()
+        .filter(|node| node.has_tag_name("property"))
+        .filter_map(|property| {
+            let name = property.attribute("name")?;
+            let value = property
+                .attribute("value")
+                .map(str::to_string)
+                .or_else(|| {
+                    property
+                        .children()
+                        .find(|child| child.has_tag_name("value"))
+                        .and_then(|value| value.text())
+                        .map(|text| text.trim().to_string())
+                })?;
+            Some((name.to_string(), value))
+        })
+        .collect()
+}
+
+/// The items of a list property, which PMD separates with commas, and in
+/// older rulesets with bars.
+fn pmd_list(value: &str) -> Vec<String> {
+    value
+        .split([',', '|'])
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Selects the rule that mirrors a PMD rule, with the rule's properties as
+/// options.
+fn pmd_select(
+    meta: &'static RuleMeta,
+    name: &str,
+    properties: &[(String, String)],
+    plan: &mut Plan,
+) {
+    let mut instance: Instance = Vec::new();
+    for (property, value) in properties {
+        if matches!(
+            property.as_str(),
+            "violationSuppressRegex" | "violationSuppressXPath"
+        ) {
+            plan.note(format!(
+                "`{property}` of `{name}` was not converted; use `[lint.suppressions]` or a comment in the source"
+            ));
+            continue;
+        }
+        let aliased = PMD_ALIASES
+            .iter()
+            .find(|(of, from, _)| *of == name && from == property)
+            .map(|(_, _, to)| *to);
+        let spec = meta.options.iter().find(|spec| match aliased {
+            Some(option) => spec.name == option,
+            None => bare(spec.name) == bare(property),
+        });
+        let Some(spec) = spec else {
+            plan.note(format!(
+                "`{}` has no option for the property `{property}` of `{name}` (`{value}`)",
+                meta.id
+            ));
+            continue;
+        };
+        let converted = match (name, property.as_str()) {
+            // A yes or no in PMD, a pattern for the comment here.
+            ("EmptyCatchBlock", "allowCommentedBlocks") => match value.trim() {
+                "true" => Some(Value::Str(".*".to_string())),
+                "false" => Some(Value::Str(NEVER.to_string())),
+                _ => None,
+            },
+            ("AvoidUsingHardCodedIP", "checkAddressTypes") => Some(Value::List(
+                pmd_list(value)
+                    .iter()
+                    .map(|kind| kind.to_ascii_lowercase().replace(' ', "-"))
+                    .collect(),
+            )),
+            _ => match spec.default {
+                OptionDefault::Bool(_) => match value.trim() {
+                    "true" => Some(Value::Bool(true)),
+                    "false" => Some(Value::Bool(false)),
+                    _ => None,
+                },
+                OptionDefault::Int(_) => value.trim().parse().ok().map(Value::Int),
+                OptionDefault::Regex(_) => {
+                    let pattern = if PMD_FIND.contains(&(name, property.as_str())) {
+                        value.clone()
+                    } else {
+                        format!("^(?:{value})$")
+                    };
+                    if Regex::new(&pattern).is_err() {
+                        plan.note(format!(
+                            "the pattern `{value}` of `{name}.{property}` uses syntax WeaveJig's regular expressions do not have (look-around or backreferences, most likely); the rule was left out"
+                        ));
+                        return;
+                    }
+                    Some(Value::Str(pattern))
+                }
+                OptionDefault::Str(_) => Some(Value::Str(value.clone())),
+                OptionDefault::List(_) => Some(Value::List(pmd_list(value))),
+            },
+        };
+        match converted {
+            Some(converted) => {
+                instance.retain(|(option, _)| *option != spec.name);
+                instance.push((spec.name, converted));
+            }
+            None => plan.note(format!(
+                "the value `{value}` of `{name}.{property}` is not what `{}` takes for `{}`",
+                meta.id, spec.name
+            )),
+        }
+    }
+    for (option, value) in pmd_defaults(name) {
+        if !instance.iter().any(|(set, _)| *set == option) {
+            instance.push((option, value));
+        }
+    }
+    let instances = plan.rules.entry(meta.id).or_default();
+    // A ruleset has a rule once: a later reference to it, with other
+    // properties, replaces the earlier one.
+    if let Some(at) = plan.pmd.iter().position(|(earlier, _)| earlier == name) {
+        let (_, replaced) = plan.pmd.remove(at);
+        if let Some(index) = instances.iter().position(|known| *known == replaced) {
+            instances.remove(index);
+        }
+    }
+    plan.pmd.push((name.to_string(), instance.clone()));
+    if !instances.contains(&instance) {
+        instances.push(instance);
+    }
+}
+
+/// The rule that mirrors the PMD rule `name`.
+fn rule_for_pmd(name: &str) -> Option<&'static RuleMeta> {
+    all_rules()
+        .iter()
+        .map(|rule| rule.meta())
+        .find(|meta| meta.pmd.is_some_and(|pmd| pmd.name == name))
+}
+
 fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
     let Some(reference) = rule.attribute("ref") else {
         plan.note(format!(
@@ -777,20 +1065,6 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         Some((category, name)) => (category, name.trim_start_matches('/')),
         None => (rest, ""),
     };
-    let in_category = || {
-        all_rules()
-            .iter()
-            .map(|rule| rule.meta())
-            .filter(move |meta| meta.pmd.is_some_and(|pmd| pmd.category == category))
-    };
-    if rule
-        .descendants()
-        .any(|inner| inner.has_tag_name("property"))
-    {
-        plan.note(format!(
-            "the properties of `{reference}` were not converted; the rule runs with WeaveJig's defaults"
-        ));
-    }
     if name.is_empty() {
         let excluded: Vec<&str> = rule
             .children()
@@ -798,9 +1072,12 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
             .filter_map(|child| child.attribute("name"))
             .collect();
         let mut selected = 0;
-        for meta in in_category() {
-            if meta.pmd.is_some_and(|pmd| !excluded.contains(&pmd.name)) {
-                plan.rules.entry(meta.id).or_default();
+        for meta in all_rules().iter().map(|rule| rule.meta()) {
+            if let Some(pmd) = meta.pmd
+                && pmd.category == category
+                && !excluded.contains(&pmd.name)
+            {
+                pmd_select(meta, pmd.name, &[], plan);
                 selected += 1;
             }
         }
@@ -809,13 +1086,43 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         ));
         return;
     }
-    match in_category().find(|meta| meta.pmd.is_some_and(|pmd| pmd.name == name)) {
-        Some(meta) => {
-            plan.rules.entry(meta.id).or_default();
+    // A rule keeps its name when PMD moves it to another category, so the
+    // name alone finds it.
+    let name = PMD_RENAMED
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name, |(_, new)| *new);
+    let properties = pmd_properties(rule);
+    if let Some(meta) = rule_for_pmd(name) {
+        pmd_select(meta, name, &properties, plan);
+        return;
+    }
+    if let Some((_, near)) = PMD_NEAR_RULES.iter().find(|(pmd, _)| *pmd == name) {
+        for id in *near {
+            if let Some(meta) = all_rules()
+                .iter()
+                .map(|rule| rule.meta())
+                .find(|meta| meta.id == *id)
+            {
+                plan.rules.entry(meta.id).or_default();
+            }
         }
-        None => {
-            plan.no_rule.insert(format!("PMD {name}"));
-        }
+        let ids: Vec<String> = near.iter().map(|id| format!("`{id}`")).collect();
+        plan.note(format!(
+            "PMD's `{name}` has no rule of its own; {} was selected instead, which is close but does not report exactly the same{}",
+            ids.join(" and "),
+            if properties.is_empty() {
+                ""
+            } else {
+                ", and its properties were not converted"
+            }
+        ));
+        return;
+    }
+    if PMD_TYPE_RULES.contains(&name) {
+        plan.needs_types.insert(format!("PMD {name}"));
+    } else {
+        plan.no_rule.insert(format!("PMD {name}"));
     }
 }
 
@@ -908,6 +1215,13 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         let missing: Vec<&str> = plan.no_rule.iter().map(String::as_str).collect();
         notes.push(format!("no rule yet for: {}", missing.join(", ")));
     }
+    if !plan.needs_types.is_empty() {
+        let missing: Vec<&str> = plan.needs_types.iter().map(String::as_str).collect();
+        notes.push(format!(
+            "no rule for, since they need the types of the whole program, which WeaveJig does not read: {}",
+            missing.join(", ")
+        ));
+    }
     if plan.severities {
         plan.note("severities were not converted: every rule reports warnings");
     }
@@ -918,7 +1232,13 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
     Migration {
         toml,
         notes,
-        without_rule: plan.no_rule.into_iter().collect(),
+        without_rule: plan
+            .no_rule
+            .into_iter()
+            .chain(plan.needs_types)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
     }
 }
 
@@ -1182,28 +1502,69 @@ rules = ['regexp-singleline-java']
   <rule ref="category/java/errorprone.xml">
     <exclude name="ImplicitSwitchFallThrough"/>
   </rule>
-  <rule ref="category/java/bestpractices.xml/UnusedPrivateField"/>
+  <rule ref="category/java/bestpractices.xml/NoSuchRule"/>
+  <rule ref="category/java/errorprone.xml/CloseResource"/>
+  <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
+  <rule ref="category/java/design.xml/UseUtilityClass"/>
   <rule ref="category/java/documentation.xml/UncommentedEmptyConstructor">
     <properties><property name="ignoreExplicitConstructorInvocation" value="true"/></properties>
+  </rule>
+  <rule ref="category/java/errorprone.xml/AssignmentInOperand">
+    <properties>
+      <property name="allowWhile" value="true"/>
+      <property name="violationSuppressXPath" value="//Foo"/>
+    </properties>
+  </rule>
+  <rule ref="category/java/codestyle.xml/ClassNamingConventions">
+    <properties>
+      <property name="utilityClassPattern"><value>[A-Z][a-zA-Z0-9]+(Utils?|Helper)</value></property>
+    </properties>
+  </rule>
+  <rule ref="category/java/bestpractices.xml/AvoidUsingHardCodedIP">
+    <properties><property name="checkAddressTypes" value="IPv4|IPv4 mapped IPv6"/></properties>
   </rule>
   <rule ref="rulesets/java/quickstart.xml"/>
 </ruleset>
 "#;
         let migration = migrate(&[(PathBuf::from("pmd.xml"), xml.to_string())], &|_| None).unwrap();
-        assert!(migration.toml.contains("  'need-braces',\n"));
-        assert!(migration.toml.contains("  'equals-hash-code',\n"));
-        assert!(
-            migration
-                .toml
-                .contains("  'uncommented-empty-constructor',\n")
-        );
-        assert!(!migration.toml.contains("fall-through"));
+        let toml = &migration.toml;
+        assert!(toml.contains("  'need-braces',\n"));
+        assert!(toml.contains("  'override-both-equals-and-hashcode',\n"));
+        assert!(toml.contains("  'uncommented-empty-constructor',\n"));
+        assert!(!toml.contains("fall-through"));
+        // A rule under the name it had before PMD 7.
+        assert!(toml.contains("  'instantiable-utility-class',\n"));
+        // Rules that stand in for one WeaveJig does not have.
+        assert!(toml.contains("  'unused-imports',\n"));
+        assert!(toml.contains("  'redundant-import',\n"));
+        // Properties become options: by name, anchored where PMD matches
+        // the whole name, and in WeaveJig's spelling of the values.
+        assert!(toml.contains("[lint.rules.assignment-in-operand]\nallow-while = true\n"));
+        assert!(toml.contains(
+            "[lint.rules.class-naming-conventions]\nutility-class-pattern = '^(?:[A-Z][a-zA-Z0-9]+(Utils?|Helper))$'\n"
+        ));
+        assert!(toml.contains("check-address-types = ['ipv4', 'ipv4-mapped-ipv6']"));
+        // `EmptyCatchBlock` came in with its category, and with PMD's
+        // defaults, which are not the ones of Checkstyle's check.
+        assert!(toml.contains(
+            "[lint.rules.empty-catch-block]\ncomment-format = '[^\\s\\S]'\nexception-variable-name = '^(ignored|expected)$'\n"
+        ));
         let notes = migration.notes.join("\n");
-        assert!(notes.contains("no rule yet for: PMD UnusedPrivateField"));
+        assert!(notes.contains("no rule yet for: PMD NoSuchRule"));
+        assert!(notes.contains("need the types of the whole program"));
+        assert!(notes.contains("PMD CloseResource"));
+        assert!(notes.contains("PMD's `UnnecessaryImport` has no rule of its own"));
         assert!(notes.contains("`rulesets/java/quickstart.xml` is not to a category"));
         assert!(notes.contains(
-            "properties of `category/java/documentation.xml/UncommentedEmptyConstructor`"
+            "no option for the property `ignoreExplicitConstructorInvocation` of `UncommentedEmptyConstructor`"
         ));
+        assert!(
+            notes.contains("`violationSuppressXPath` of `AssignmentInOperand` was not converted")
+        );
+        assert_eq!(
+            migration.without_rule,
+            ["PMD CloseResource", "PMD NoSuchRule"]
+        );
         Config::parse(&migration.toml).unwrap();
     }
 
