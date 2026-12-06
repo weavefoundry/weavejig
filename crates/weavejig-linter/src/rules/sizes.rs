@@ -505,11 +505,11 @@ impl Rule for OuterTypeNumber {
 /// `ExecutableStatementCount`.
 fn statement_count_token(node: &SyntaxNode) -> Option<&'static str> {
     Some(match node.kind() {
-        METHOD_DECL => "method_def",
-        CONSTRUCTOR_DECL if child_node(node, PARAM_LIST).is_none() => "compact_ctor_def",
-        CONSTRUCTOR_DECL => "ctor_def",
-        INITIALIZER_BLOCK if ast::has_modifier(node, STATIC_KW) => "static_init",
-        INITIALIZER_BLOCK => "instance_init",
+        METHOD_DECL => "method",
+        CONSTRUCTOR_DECL if child_node(node, PARAM_LIST).is_none() => "compact-constructor",
+        CONSTRUCTOR_DECL => "constructor",
+        INITIALIZER_BLOCK if ast::has_modifier(node, STATIC_KW) => "static-init",
+        INITIALIZER_BLOCK => "instance-init",
         LAMBDA_EXPR => "lambda",
         _ => return None,
     })
@@ -563,14 +563,14 @@ static STATEMENT_COUNT_META: RuleMeta = RuleMeta::new(
     OptionSpec {
         name: "tokens",
         default: OptionDefault::List(&[
-            "ctor_def",
-            "method_def",
-            "instance_init",
-            "static_init",
-            "compact_ctor_def",
+            "constructor",
+            "method",
+            "instance-init",
+            "static-init",
+            "compact-constructor",
             "lambda",
         ]),
-        help: "what to check: `ctor_def`, `method_def`, `instance_init`, `static_init`, `compact_ctor_def`, `lambda`",
+        help: "what to check: `constructor`, `method`, `instance-init`, `static-init`, `compact-constructor`, `lambda`",
     },
 ]);
 

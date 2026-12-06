@@ -249,7 +249,11 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, read: ReadFile<'_>, plan
             let outer_severity = plan.severity.clone();
             for (property, value) in properties(module, path, plan) {
                 match property.as_str() {
-                    "severity" => plan.severity = Some(value.trim().to_ascii_lowercase()),
+                    "severity" => {
+                        if let Some(severity) = severity_name(&value, &name, plan) {
+                            plan.severity = Some(severity);
+                        }
+                    }
                     // `LineLength` is a file check under `Checker`, and
                     // measures with its tab width.
                     "tabWidth" if name == "Checker" => match value.trim().parse() {
@@ -401,6 +405,21 @@ fn comment_filter(module: Node<'_, '_>, name: &str, path: &Path, plan: &mut Plan
     }
 }
 
+/// A module's `severity`, if it is one of Checkstyle's: `ignore`, `info`,
+/// `warning` or `error`. Anything else, such as a property that was not
+/// given, is noted and left out, and the module keeps the severity it
+/// would have had without it.
+fn severity_name(value: &str, module: &str, plan: &mut Plan) -> Option<String> {
+    let name = value.trim().to_ascii_lowercase();
+    if matches!(name.as_str(), "ignore" | "info" | "warning" | "error") {
+        return Some(name);
+    }
+    plan.note(format!(
+        "the severity `{value}` of `{module}` is not one of `ignore`, `info`, `warning` or `error`; it was left out"
+    ));
+    None
+}
+
 /// `fooBar` as `foo-bar`.
 fn kebab(camel: &str) -> String {
     let mut out = String::new();
@@ -493,6 +512,11 @@ fn token_name(rule: &str, option: &str, token: &str) -> Option<&'static str> {
         ("cyclomatic-complexity", "tokens", "LAND") => "and",
         ("cyclomatic-complexity", "tokens", "LOR") => "or",
         ("cyclomatic-complexity", "tokens", "LITERAL_WHEN") => "when",
+        ("boolean-expression-complexity", "tokens", "LAND") => "land",
+        ("boolean-expression-complexity", "tokens", "BAND") => "band",
+        ("boolean-expression-complexity", "tokens", "LOR") => "lor",
+        ("boolean-expression-complexity", "tokens", "BOR") => "bor",
+        ("boolean-expression-complexity", "tokens", "BXOR") => "bxor",
         ("empty-block", "tokens", "LITERAL_WHILE") => "while",
         ("empty-block", "tokens", "LITERAL_TRY") => "try",
         ("empty-block", "tokens", "LITERAL_CATCH") => "catch",
@@ -820,7 +844,9 @@ fn check(
     for (property, value) in properties(module, path, plan) {
         match property.as_str() {
             "severity" => {
-                severity = Some(value.trim().to_ascii_lowercase());
+                if let Some(named) = severity_name(&value, &check, plan) {
+                    severity = Some(named);
+                }
                 continue;
             }
             "id" => {
@@ -1552,6 +1578,22 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         .max_by_key(|(severity, count)| (**count, severity.as_str() == "error"))
         .map_or_else(|| "error".to_string(), |(severity, _)| severity.clone());
     let uniform = counts.len() <= 1 && usual == "error";
+    // PMD fails for whatever its rules find. Where the configuration's
+    // severity is one that does not fail, its rules say so for themselves:
+    // they are those without a severity, which every module of
+    // Checkstyle's has by now.
+    if usual != "error" {
+        for instances in plan.rules.values_mut() {
+            if instances.is_empty() {
+                instances.push(Vec::new());
+            }
+            for instance in instances.iter_mut() {
+                if !instance.iter().any(|(name, _)| *name == "severity") {
+                    instance.push(("severity", Value::Str("error".to_string())));
+                }
+            }
+        }
+    }
     for instance in plan.rules.values_mut().flatten() {
         instance.retain(|(name, value)| {
             *name != "severity" || !matches!(value, Value::Str(severity) if *severity == usual)
@@ -1826,6 +1868,117 @@ rules = ['noFormat']
             migration.toml
         );
         // What comes out is a configuration WeaveJig reads.
+        let config = Config::parse(&migration.toml).unwrap();
+        config.rules(&SelectionOverrides::default()).unwrap();
+    }
+
+    #[test]
+    fn tokens_of_operators_and_of_declarations_are_renamed() {
+        let xml = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <module name="TreeWalker">
+    <module name="BooleanExpressionComplexity">
+      <property name="tokens" value="LAND, LOR"/>
+    </module>
+    <module name="ExecutableStatementCount">
+      <property name="tokens" value="METHOD_DEF, CTOR_DEF, STATIC_INIT"/>
+    </module>
+  </module>
+</module>
+"#;
+        let migration = run(xml, &[]);
+        assert!(
+            migration.toml.contains("tokens = ['land', 'lor']"),
+            "{}",
+            migration.toml
+        );
+        assert!(
+            migration
+                .toml
+                .contains("tokens = ['method', 'constructor', 'static-init']"),
+            "{}",
+            migration.toml
+        );
+        assert!(
+            !migration
+                .notes
+                .join("\n")
+                .contains("does not know the token")
+        );
+    }
+
+    #[test]
+    fn pmd_rules_still_fail_beside_checks_that_warn() {
+        let checkstyle = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <property name="severity" value="warning"/>
+  <module name="TreeWalker">
+    <module name="UpperEll"/>
+  </module>
+</module>
+"#;
+        let pmd = r#"<?xml version="1.0"?>
+<ruleset name="ours" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+  <rule ref="category/java/bestpractices.xml/AvoidUsingHardCodedIP"/>
+  <rule ref="category/java/codestyle.xml/ModifierOrder"/>
+</ruleset>
+"#;
+        let migration = migrate(
+            &[
+                (PathBuf::from("checkstyle.xml"), checkstyle.to_string()),
+                (PathBuf::from("pmd.xml"), pmd.to_string()),
+            ],
+            &|_| None,
+        )
+        .unwrap();
+        assert!(
+            migration
+                .toml
+                .contains("severity = 'warning'\nfail-on = 'error'\n"),
+            "{}",
+            migration.toml
+        );
+        let config = Config::parse(&migration.toml).unwrap();
+        let rules = config.rules(&SelectionOverrides::default()).unwrap();
+        let severity_of = |id: &str| {
+            let entry = rules.iter().position(|rule| rule.meta().id == id).unwrap();
+            rules.settings(entry).severity.unwrap_or(rules.severity())
+        };
+        let ip = rule_for_pmd("AvoidUsingHardCodedIP").unwrap().id;
+        assert_eq!(severity_of(ip), weavejig_linter::Severity::Error);
+        // A rule PMD's is near to, which has no options of its own.
+        assert_eq!(
+            severity_of("modifier-order"),
+            weavejig_linter::Severity::Error
+        );
+        assert_eq!(severity_of("upper-ell"), weavejig_linter::Severity::Warning);
+    }
+
+    #[test]
+    fn a_severity_checkstyle_does_not_have_is_left_out() {
+        let xml = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <property name="severity" value="${checkstyle.severity}"/>
+  <module name="TreeWalker">
+    <module name="UpperEll">
+      <property name="severity" value="loud"/>
+    </module>
+  </module>
+</module>
+"#;
+        let migration = run(xml, &[]);
+        let notes = migration.notes.join("\n");
+        assert!(
+            notes.contains("the severity `${checkstyle.severity}` of `Checker` is not one of"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("the severity `loud` of `UpperEll`"),
+            "{notes}"
+        );
+        // The check is an error, as it is without a severity, and the
+        // configuration loads.
+        assert!(!migration.toml.contains("severity"), "{}", migration.toml);
         let config = Config::parse(&migration.toml).unwrap();
         config.rules(&SelectionOverrides::default()).unwrap();
     }

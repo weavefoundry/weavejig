@@ -510,6 +510,24 @@ fn headers() {
 }
 
 #[test]
+fn a_required_pattern_may_be_limited_in_number() {
+    let text = "// Copyright A\nclass C {}\n// Copyright B\n// Copyright C\n";
+    let format = ("format", string("Copyright"));
+    // By default any number of matches will do.
+    assert_eq!(
+        lines_with("regexp", std::slice::from_ref(&format), text),
+        []
+    );
+    // A limit of 0 allows the one match and no more, as in Checkstyle.
+    let once = [format.clone(), ("duplicate-limit", RawValue::Int(0))];
+    assert_eq!(lines_with("regexp", &once, text), [3, 4]);
+    let twice = [format.clone(), ("duplicate-limit", RawValue::Int(1))];
+    assert_eq!(lines_with("regexp", &twice, text), [4]);
+    let any = [format, ("duplicate-limit", RawValue::Int(-1))];
+    assert_eq!(lines_with("regexp", &any, text), []);
+}
+
+#[test]
 fn headers_that_are_patterns() {
     let header = (
         "header",

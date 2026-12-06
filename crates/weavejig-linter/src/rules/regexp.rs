@@ -255,9 +255,9 @@ fn found_in(pattern: &Pattern, text: &str) -> Vec<std::ops::Range<usize>> {
 /// `regexp-singleline`, the pattern is looked for in the file as a whole,
 /// so it can run over line breaks; `^` and `$` are the ends of lines.
 ///
-/// As it is, the file must have a match for `format`, and may have it more
-/// than once only if `duplicate-limit` allows: the further matches are
-/// reported once there are more of them than that. With `illegal-pattern`,
+/// As it is, the file must have a match for `format`. With a
+/// `duplicate-limit` of 0 or more, it may have that many matches besides
+/// the first, and the further ones are reported. With `illegal-pattern`,
 /// every line a match starts on is reported instead.
 ///
 /// With `ignore-comments`, a match that starts or ends in a comment does
@@ -288,8 +288,8 @@ static REGEXP_META: RuleMeta = RuleMeta::new(
     },
     OptionSpec {
         name: "duplicate-limit",
-        default: OptionDefault::Int(0),
-        help: "how many more matches of a required pattern a file may have; 0 for any number",
+        default: OptionDefault::Int(-1),
+        help: "how many more matches of a required pattern a file may have: 0 for none, a negative number for any number",
     },
     OptionSpec {
         name: "error-limit",
@@ -370,19 +370,19 @@ impl Rule for Regexp {
             }
             return;
         }
-        let Some(first) = found.first() else {
+        if found.is_empty() {
             out.push(Diagnostic::new(
                 &REGEXP_META,
                 TextRange::empty(TextSize::new(0)),
                 format!("the file should have a match for the pattern `{name}`"),
             ));
             return;
-        };
-        let _ = first;
-        let limit = usize::try_from(ctx.options.int("duplicate-limit")).unwrap_or(0);
-        if limit == 0 {
-            return;
         }
+        // As Checkstyle has it: a negative limit asks nothing, and 0 allows
+        // the one match and no more.
+        let Ok(limit) = usize::try_from(ctx.options.int("duplicate-limit")) else {
+            return;
+        };
         for found in found.iter().skip(limit + 1) {
             report(
                 found.start,
