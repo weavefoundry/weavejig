@@ -15,6 +15,11 @@ static META: RuleMeta = RuleMeta::new(
 .opt_in()
 .options(&[
     OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&["method", "constructor", "compact-constructor"]),
+        help: "what is measured: `method`, `constructor`, `compact-constructor`",
+    },
+    OptionSpec {
         name: "max",
         default: OptionDefault::Int(150),
         help: "the most lines a method or constructor may have, from its `{` to its `}`",
@@ -32,7 +37,9 @@ impl Rule for MethodLength {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
+        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
+            || !ast::in_tokens(ctx.options.list("tokens"), node)
+        {
             return;
         }
         let Some(body) = ast::body(node) else {

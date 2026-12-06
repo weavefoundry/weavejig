@@ -17,6 +17,22 @@ fn written_name(ty: &SyntaxNode) -> Option<(String, SyntaxToken)> {
     Some((name, first))
 }
 
+/// Whether a type is the element type of an array: `T[]`, or `T` before a
+/// name with brackets after it.
+fn is_array_element(ty: &SyntaxNode) -> bool {
+    let Some(parent) = ty.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        ARRAY_TYPE => true,
+        PARAM => child_token(&parent, L_BRACK).is_some(),
+        _ => parent
+            .children()
+            .find(|child| child.kind() == VARIABLE_DECLARATOR)
+            .is_some_and(|first| child_token(&first, L_BRACK).is_some()),
+    }
+}
+
 /// The class a simple name stands for, where a single-type import says.
 fn imported(ctx: &Context<'_>, simple: &str) -> Option<String> {
     ast::imports(ctx.root)
@@ -46,6 +62,8 @@ static TYPE_META: RuleMeta = RuleMeta::new(
 .checkstyle("IllegalType")
 .opt_in()
 .options(&[
+OptionSpec { name: "tokens", default: OptionDefault::List(&["annotation-field", "class", "interface", "method-call", "method", "method-ref", "parameter", "variable", "pattern-variable", "record", "record-component", "record-pattern"]), help: "where types are looked at: `variable`, `parameter` (of methods), `method` (what it returns and its type parameters), `annotation-field`, `method-call` (its type arguments), `pattern-variable`, `class`, `interface`, `record`, `record-component`" },
+
     OptionSpec {
         name: "illegal-class-names",
         default: OptionDefault::List(&[
@@ -99,8 +117,11 @@ impl IllegalType {
                 .iter()
                 .any(|illegal| illegal.trim() == name)
         };
-        if listed(name)
-            || (!name.contains('.') && imported(ctx, name).is_some_and(|full| listed(&full)))
+        // A listed name without a package is any class of that name,
+        // whatever the type is qualified with; and a listed class that
+        // the file imports is known by its simple name from then on.
+        let simple = name.rsplit('.').next().unwrap_or(name);
+        if listed(name) || listed(simple) || imported(ctx, simple).is_some_and(|full| listed(&full))
         {
             return true;
         }
@@ -115,12 +136,20 @@ impl IllegalType {
                 .any(|legal| legal.trim() == name)
     }
 
+    /// As Checkstyle has it, the element type of an array is looked at
+    /// only when it is a simple name with type arguments: `Map<K, V>[]`,
+    /// but not `Map[]` or `java.util.Map<K, V>[]`.
+    fn is_looked_at(ty: &SyntaxNode, name: &str) -> bool {
+        !is_array_element(ty) || (!name.contains('.') && child_node(ty, TYPE_ARGS).is_some())
+    }
+
     /// Checks a type and the types inside it: type arguments, bounds,
     /// array elements.
     fn check_type(ctx: &Context<'_>, ty: &SyntaxNode, out: &mut Vec<Diagnostic>) {
         if ty.kind() == NAMED_TYPE
             && let Some((name, first)) = written_name(ty)
             && Self::is_illegal(ctx, &name)
+            && Self::is_looked_at(ty, &name)
         {
             out.push(Diagnostic::new(
                 &TYPE_META,
@@ -132,6 +161,7 @@ impl IllegalType {
             if inner.kind() == NAMED_TYPE
                 && let Some((name, first)) = written_name(&inner)
                 && Self::is_illegal(ctx, &name)
+                && Self::is_looked_at(&inner, &name)
             {
                 out.push(Diagnostic::new(
                     &TYPE_META,
@@ -173,11 +203,32 @@ impl Rule for IllegalType {
                 | RECORD_DECL
                 | TYPE_PATTERN
         );
+        let wanted = ctx.options.list("tokens");
+        let wants = |token: &str| wanted.iter().any(|wanted| wanted == token);
+        // The type arguments a call is written with: `this.<List>of()`.
+        if kind == METHOD_CALL && wants("method-call") {
+            if let Some(arguments) = child_node(node, TYPE_ARGS) {
+                for ty in arguments
+                    .children()
+                    .filter(|child| ast::is_type(child.kind()))
+                {
+                    Self::check_type(ctx, &ty, out);
+                }
+            }
+            return;
+        }
         if !checked {
             return;
         }
+        let own = ast::in_tokens(wanted, node);
+        if !own
+            && !(kind == METHOD_DECL && wants("parameter"))
+            && !(kind == RECORD_DECL && wants("record-component"))
+        {
+            return;
+        }
         // The components of a record are checked whatever its modifiers.
-        if kind == RECORD_DECL {
+        if kind == RECORD_DECL && wants("record-component") {
             for component in ast::params(node) {
                 if let Some(ty) = ast::declared_type(&component) {
                     Self::check_type(ctx, &ty, out);
@@ -211,23 +262,34 @@ impl Rule for IllegalType {
                 {
                     return;
                 }
-                Self::check_type_params(ctx, node, out);
-                if let Some(ty) = ast::declared_type(node) {
-                    Self::check_type(ctx, &ty, out);
-                }
-                for param in ast::params(node) {
-                    if let Some(ty) = ast::declared_type(&param) {
+                if own {
+                    Self::check_type_params(ctx, node, out);
+                    if let Some(ty) = ast::declared_type(node) {
                         Self::check_type(ctx, &ty, out);
                     }
                 }
+                if wants("parameter") {
+                    for param in ast::params(node) {
+                        if let Some(ty) = ast::declared_type(&param) {
+                            Self::check_type(ctx, &ty, out);
+                        }
+                    }
+                }
             }
+            _ if !own => {}
             _ => {
                 Self::check_type_params(ctx, node, out);
                 for clause in node
                     .children()
                     .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
                 {
-                    for ty in clause.children().filter(|child| ast::is_type(child.kind())) {
+                    // A supertype written with a qualifier is not looked
+                    // at, nor are its type arguments, as Checkstyle has it.
+                    for ty in clause
+                        .children()
+                        .filter(|child| ast::is_type(child.kind()))
+                        .filter(|ty| child_token(ty, DOT).is_none())
+                    {
                         Self::check_type(ctx, &ty, out);
                     }
                 }

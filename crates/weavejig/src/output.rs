@@ -27,6 +27,9 @@ pub struct Summary {
     pub fixable: usize,
     /// Fixes applied by this run (`--fix`); their diagnostics are not listed.
     pub fixed: usize,
+    /// How many of `diagnostics` are severe enough to fail the run: all of
+    /// them unless the configuration's `fail-on` says otherwise.
+    pub failing: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -44,6 +47,7 @@ pub struct JsonDiagnostic {
 pub enum Severity {
     Error,
     Warning,
+    Info,
 }
 
 /// A half-open range: `end` is the position just past the last character.
@@ -100,10 +104,11 @@ pub fn convert(file: &str, text: &str, diagnostics: &[Diagnostic]) -> Vec<JsonDi
         .map(|diagnostic| JsonDiagnostic {
             file: file.to_string(),
             rule: diagnostic.rule,
-            severity: if diagnostic.rule == SYNTAX_ERROR {
-                Severity::Error
-            } else {
-                Severity::Warning
+            severity: match diagnostic.severity {
+                _ if diagnostic.rule == SYNTAX_ERROR => Severity::Error,
+                weavejig_linter::Severity::Error => Severity::Error,
+                weavejig_linter::Severity::Warning => Severity::Warning,
+                weavejig_linter::Severity::Info => Severity::Info,
             },
             message: diagnostic.message.clone(),
             range: range(text, &index, diagnostic.range),
@@ -158,6 +163,16 @@ pub fn render_text(report: &Report) -> String {
         ));
         if summary.fixable > 0 {
             out.push_str(&format!(" ({} fixable with `--fix`)", summary.fixable));
+        }
+        if summary.failing < summary.diagnostics {
+            out.push_str(&format!(
+                "; {} severe enough to fail",
+                if summary.failing == 0 {
+                    "none".to_string()
+                } else {
+                    summary.failing.to_string()
+                }
+            ));
         }
         out.push_str(".\n");
     }

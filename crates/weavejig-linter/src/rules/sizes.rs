@@ -270,8 +270,8 @@ static RETURN_COUNT_META: RuleMeta = RuleMeta::new(
     },
     OptionSpec {
         name: "tokens",
-        default: OptionDefault::List(&["ctor_def", "method_def", "lambda"]),
-        help: "what to check: `ctor_def` (constructors), `method_def` (methods), `lambda`",
+        default: OptionDefault::List(&["constructor", "method", "lambda"]),
+        help: "what to check: `constructor`, `method`, `lambda`",
     },
 ]);
 
@@ -282,8 +282,8 @@ impl Rule for ReturnCount {
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let token = match node.kind() {
-            METHOD_DECL => "method_def",
-            CONSTRUCTOR_DECL => "ctor_def",
+            METHOD_DECL => "method",
+            CONSTRUCTOR_DECL => "constructor",
             LAMBDA_EXPR => "lambda",
             _ => return,
         };
@@ -301,7 +301,23 @@ impl Rule for ReturnCount {
         let Some(body) = node.children().last() else {
             return;
         };
-        let returns = own_descendants(&body, RETURN_STMT);
+        // A lambda's `return` statements are its own when lambdas are
+        // checked; otherwise they count toward the method around it.
+        let returns = if lists(ctx, "tokens", "lambda") {
+            own_descendants(&body, RETURN_STMT)
+        } else {
+            let mut found = Vec::new();
+            complexity::walk(&body, &mut |child| {
+                if is_boundary(child) && child.kind() != LAMBDA_EXPR {
+                    return false;
+                }
+                if child.kind() == RETURN_STMT {
+                    found.push(child.clone());
+                }
+                true
+            });
+            found
+        };
         let is_void = match node.kind() {
             METHOD_DECL => returns_void(node),
             CONSTRUCTOR_DECL => true,
@@ -489,11 +505,11 @@ impl Rule for OuterTypeNumber {
 /// `ExecutableStatementCount`.
 fn statement_count_token(node: &SyntaxNode) -> Option<&'static str> {
     Some(match node.kind() {
-        METHOD_DECL => "method_def",
-        CONSTRUCTOR_DECL if child_node(node, PARAM_LIST).is_none() => "compact_ctor_def",
-        CONSTRUCTOR_DECL => "ctor_def",
-        INITIALIZER_BLOCK if ast::has_modifier(node, STATIC_KW) => "static_init",
-        INITIALIZER_BLOCK => "instance_init",
+        METHOD_DECL => "method",
+        CONSTRUCTOR_DECL if child_node(node, PARAM_LIST).is_none() => "compact-constructor",
+        CONSTRUCTOR_DECL => "constructor",
+        INITIALIZER_BLOCK if ast::has_modifier(node, STATIC_KW) => "static-init",
+        INITIALIZER_BLOCK => "instance-init",
         LAMBDA_EXPR => "lambda",
         _ => return None,
     })
@@ -547,14 +563,14 @@ static STATEMENT_COUNT_META: RuleMeta = RuleMeta::new(
     OptionSpec {
         name: "tokens",
         default: OptionDefault::List(&[
-            "ctor_def",
-            "method_def",
-            "instance_init",
-            "static_init",
-            "compact_ctor_def",
+            "constructor",
+            "method",
+            "instance-init",
+            "static-init",
+            "compact-constructor",
             "lambda",
         ]),
-        help: "what to check: `ctor_def`, `method_def`, `instance_init`, `static_init`, `compact_ctor_def`, `lambda`",
+        help: "what to check: `constructor`, `method`, `instance-init`, `static-init`, `compact-constructor`, `lambda`",
     },
 ]);
 
@@ -617,6 +633,18 @@ static METHOD_COUNT_META: RuleMeta =
         .opt_in()
         .options(&[
             OptionSpec {
+                name: "tokens",
+                default: OptionDefault::List(&[
+                    "class",
+                    "enum-constant",
+                    "enum",
+                    "interface",
+                    "annotation",
+                    "record",
+                ]),
+                help: "the kinds of type whose methods are counted",
+            },
+            OptionSpec {
                 name: "max-total",
                 default: OptionDefault::Int(100),
                 help: "the most methods a type may have",
@@ -651,12 +679,15 @@ impl Rule for MethodCount {
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_enum_constant =
             node.kind() == ENUM_CONSTANT && child_node(node, CLASS_BODY).is_some();
-        if !node.kind().is_type_decl() && !is_enum_constant {
+        if (!node.kind().is_type_decl() && !is_enum_constant)
+            || !ast::in_tokens(ctx.options.list("tokens"), node)
+        {
             return;
         }
         let methods: Vec<SyntaxNode> = ast::members(node)
             .into_iter()
-            .filter(|member| member.kind() == METHOD_DECL)
+            // The elements of an annotation type are not methods.
+            .filter(|member| member.kind() == METHOD_DECL && node.kind() != ANNOTATION_TYPE_DECL)
             .collect();
         let implied_public = ast::is_interface(node);
         let access_of = |method: &SyntaxNode| match access(method) {

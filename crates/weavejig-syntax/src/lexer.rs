@@ -135,6 +135,21 @@ impl Lexer<'_> {
         }
     }
 
+    /// After a `\`: takes `u005c`, with any number of `u`s, which makes the
+    /// two a Unicode escape for a backslash, and says whether it was there.
+    fn unicode_backslash(&mut self) -> bool {
+        let rest = &self.text.as_bytes()[self.pos..];
+        let us = rest.iter().take_while(|byte| **byte == b'u').count();
+        let escaped = us > 0
+            && rest
+                .get(us..us + 4)
+                .is_some_and(|digits| digits.eq_ignore_ascii_case(b"005c"));
+        if escaped {
+            self.pos += us + 4;
+        }
+        escaped
+    }
+
     /// Lexes the rest of a string or character literal after its opening quote.
     fn quoted(&mut self, start: usize, quote: char, unterminated: &str) {
         loop {
@@ -145,7 +160,12 @@ impl Lexer<'_> {
                 }
                 Some('\\') => {
                     self.pos += 1;
-                    if !matches!(self.peek(), None | Some('\n' | '\r')) {
+                    // `\u005c` is a backslash itself, and escapes what
+                    // follows it: `'\u005c''` is `'\''`.
+                    if self.unicode_backslash() && self.peek() == Some('\\') {
+                        self.pos += 1;
+                        self.unicode_backslash();
+                    } else if !matches!(self.peek(), None | Some('\n' | '\r')) {
                         self.bump();
                     }
                 }
@@ -339,6 +359,20 @@ mod tests {
             [CLASS_KW, IDENT, IDENT, IDENT, IDENT]
         );
         assert_eq!(kinds("true false null"), [TRUE_KW, FALSE_KW, NULL_KW]);
+    }
+
+    #[test]
+    fn a_backslash_written_as_a_unicode_escape_escapes() {
+        // `'\''`, `'\\'` and `'\n'`, with the backslash as `\u005c`.
+        for literal in [r"'\u005c''", r"'\u005c\u005c'", r"'\uu005Cn'", r"'\u005c\'"] {
+            assert_eq!(kinds(literal), [CHAR_LITERAL], "{literal}");
+        }
+        assert_eq!(
+            kinds(r#""a\u005c"b" + "c\u005c\u005c""#),
+            [STRING_LITERAL, PLUS, STRING_LITERAL]
+        );
+        // Another escape is not a backslash, and ends nothing.
+        assert_eq!(kinds(r"'\u0041' 'a'"), [CHAR_LITERAL, CHAR_LITERAL]);
     }
 
     #[test]

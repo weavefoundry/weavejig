@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use globset::{GlobBuilder, GlobMatcher};
-use regex::Regex;
 use serde::Deserialize;
 use weavejig_formatter::{FormatOptions, Style};
-use weavejig_linter::{ALL_RULES, RawValue, RuleSet, Selection, all_rules};
+use weavejig_linter::{
+    ALL_RULES, CommentFilter, Covers, Marks, Pattern, RawValue, RuleSet, Selection, Severity,
+    all_rules,
+};
 
 pub const FILE_NAME: &str = "weavejig.toml";
 
@@ -50,6 +52,15 @@ pub struct LintConfig {
     pub per_file_ignores: BTreeMap<String, Vec<String>>,
     /// Rules to skip in the files whose path a regular expression matches.
     pub suppressions: Vec<Suppression>,
+    /// The comments that switch rules off in the source. When absent,
+    /// `CHECKSTYLE:OFF` up to `CHECKSTYLE:ON` does.
+    pub suppression_comments: Option<Vec<SuppressionComment>>,
+    /// The severity of the rules that are not given their own: `info`,
+    /// `warning` (the default) or `error`.
+    pub severity: Option<SeverityName>,
+    /// The least severity `check` fails for; `info`, any diagnostic at all,
+    /// when absent.
+    pub fail_on: Option<SeverityName>,
     /// Options of rules, by rule id and option name.
     pub rules: BTreeMap<String, RuleOptions>,
 }
@@ -85,6 +96,96 @@ pub struct Suppression {
     pub rules: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum SeverityName {
+    Info,
+    Warning,
+    Error,
+}
+
+impl From<SeverityName> for Severity {
+    fn from(name: SeverityName) -> Severity {
+        match name {
+            SeverityName::Info => Severity::Info,
+            SeverityName::Warning => Severity::Warning,
+            SeverityName::Error => Severity::Error,
+        }
+    }
+}
+
+/// Comments that switch rules off: from one comment to another (`off` and
+/// `on`), or around one comment (`near`). All of them are regular
+/// expressions that are looked for in a comment.
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SuppressionComment {
+    pub off: Option<String>,
+    pub on: Option<String>,
+    pub near: Option<String>,
+    /// With `near`: how many lines after the comment's (`+2`) or before it
+    /// (`-1`) are covered as well. The comment's own line when absent.
+    pub lines: Option<String>,
+    /// The rules covered: a regular expression that must match the whole
+    /// of a rule's id, or of the `id` a run of a rule was given. Every rule
+    /// when neither this nor `checks` is given.
+    pub rules: Option<String>,
+    /// The rules covered, as Checkstyle names them: a regular expression
+    /// that is looked for in the class name of the check a rule mirrors.
+    pub checks: Option<String>,
+    /// Only the runs of rules whose `id` this is found in.
+    pub ids: Option<String>,
+    /// Whether `//` comments count; they do when absent.
+    pub line_comments: Option<bool>,
+    /// Whether `/* */` comments count; they do when absent.
+    pub block_comments: Option<bool>,
+    /// Look in every line of the file, not only in its comments.
+    #[serde(default)]
+    pub text: bool,
+}
+
+impl SuppressionComment {
+    fn filter(&self) -> Result<CommentFilter> {
+        let pattern = |name: &str, text: &str| {
+            Pattern::new(text).map_err(|error| {
+                anyhow!("invalid `{name}` pattern `{text}` in `suppression-comments`: {error}")
+            })
+        };
+        let marks = match (&self.off, &self.on, &self.near) {
+            (Some(off), Some(on), None) => {
+                if self.lines.is_some() {
+                    bail!("`lines` in `suppression-comments` goes with `near`");
+                }
+                Marks::Pair {
+                    off: pattern("off", off)?,
+                    on: pattern("on", on)?,
+                }
+            }
+            (None, None, Some(near)) => Marks::Near {
+                comment: pattern("near", near)?,
+                lines: self.lines.clone().unwrap_or_else(|| "0".to_string()),
+            },
+            _ => bail!("an entry of `suppression-comments` needs `off` and `on`, or `near`"),
+        };
+        let covers = match (&self.rules, &self.checks) {
+            (Some(_), Some(_)) => {
+                bail!("an entry of `suppression-comments` takes `rules` or `checks`, not both")
+            }
+            (None, Some(checks)) => Covers::Checks(checks.clone()),
+            (Some(rules), None) => Covers::Rules(rules.clone()),
+            (None, None) => Covers::Rules(".*".to_string()),
+        };
+        Ok(CommentFilter {
+            marks,
+            covers,
+            ids: self.ids.clone(),
+            line_comments: self.line_comments.unwrap_or(true),
+            block_comments: self.block_comments.unwrap_or(true),
+            text: self.text,
+        })
+    }
+}
+
 /// What the command line says about rule selection. Each part replaces the
 /// configuration file's when given, and `select` replaces the file's
 /// `extend-select` as well.
@@ -98,7 +199,7 @@ pub struct SelectionOverrides<'a> {
 /// The rules to skip in files matching a glob or a regular expression.
 pub struct PerFileIgnores {
     entries: Vec<(GlobMatcher, Vec<String>)>,
-    suppressions: Vec<(Regex, Vec<String>)>,
+    suppressions: Vec<(Pattern, Vec<String>)>,
     root: PathBuf,
 }
 
@@ -179,6 +280,12 @@ impl Config {
                 given.to_vec()
             }
         };
+        // What is skipped is a rule, or one run of a rule by its `id`.
+        let ids = self.ids();
+        let (by_id, by_rule): (Vec<String>, Vec<String>) =
+            or_file(overrides.ignore, &self.lint.ignore)
+                .into_iter()
+                .partition(|name| ids.contains(&name.as_str()));
         let selection = Selection {
             select: if overrides.select.is_empty() {
                 self.lint.select.clone()
@@ -192,7 +299,7 @@ impl Config {
             } else {
                 overrides.extend_select.to_vec()
             },
-            ignore: or_file(overrides.ignore, &self.lint.ignore),
+            ignore: by_rule,
         };
         let mut rules = RuleSet::new(&selection)?;
         for (rule, options) in &self.lint.rules {
@@ -217,16 +324,47 @@ impl Config {
                 }
             }
         }
+        if !by_id.is_empty() {
+            rules = rules.without(&by_id);
+        }
+        if let Some(severity) = self.lint.severity {
+            rules = rules.with_severity(severity.into());
+        }
+        if let Some(comments) = &self.lint.suppression_comments {
+            let filters = comments
+                .iter()
+                .map(SuppressionComment::filter)
+                .collect::<Result<_>>()?;
+            rules = rules.with_comment_filters(filters);
+        }
         Ok(rules)
+    }
+
+    /// The least severity that makes `check` fail.
+    pub fn fail_on(&self) -> Severity {
+        self.lint.fail_on.map_or(Severity::Info, Severity::from)
+    }
+
+    /// The `id`s the configuration gives to runs of rules.
+    fn ids(&self) -> Vec<&str> {
+        self.lint
+            .rules
+            .values()
+            .flat_map(|options| options.tables())
+            .filter_map(|table| table.get("id"))
+            .filter_map(toml::Value::as_str)
+            .collect()
     }
 
     /// The per-file ignores, with globs relative to `root`, and the
     /// suppressions.
     pub fn per_file_ignores(&self, root: &Path) -> Result<PerFileIgnores> {
+        let ids = self.ids();
         let known = |rules: &[String], place: &str| -> Result<()> {
             if let Some(unknown) = rules.iter().find(|rule| {
                 rule.as_str() != ALL_RULES
                     && !all_rules().iter().any(|known| known.meta().id == *rule)
+                    && !ids.contains(&rule.as_str())
             }) {
                 bail!("unknown lint rule `{unknown}` in `{place}`");
             }
@@ -235,9 +373,9 @@ impl Config {
         let mut suppressions = Vec::new();
         for suppression in &self.lint.suppressions {
             known(&suppression.rules, "suppressions")?;
-            let files = Regex::new(&suppression.files).with_context(|| {
-                format!(
-                    "invalid `files` pattern `{}` in `suppressions`",
+            let files = Pattern::new(&suppression.files).map_err(|error| {
+                anyhow!(
+                    "invalid `files` pattern `{}` in `suppressions`: {error}",
                     suppression.files
                 )
             })?;

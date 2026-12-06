@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
 
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
 // --- Overloads -----------------------------------------------------------------
@@ -17,7 +18,12 @@ static OVERLOAD_META: RuleMeta = RuleMeta::new(
     "overloaded methods should be declared next to each other",
 )
 .checkstyle("OverloadMethodsDeclarationOrder")
-.opt_in();
+.opt_in()
+.options(&[OptionSpec {
+    name: "order-by-increasing-parameter-count",
+    default: OptionDefault::Bool(false),
+    help: "whether each should also have at least as many parameters as the one before it",
+}]);
 
 impl Rule for OverloadMethodsDeclarationOrder {
     fn meta(&self) -> &'static RuleMeta {
@@ -32,6 +38,11 @@ impl Rule for OverloadMethodsDeclarationOrder {
         // and on which line. Any member in between separates two overloads,
         // a field as much as another method.
         let mut last: HashMap<String, (usize, u32)> = HashMap::new();
+        // By name, for the order by parameter count: how many parameters
+        // the last one had, and whether the order was broken already. Once
+        // it is, Checkstyle reports every overload that follows.
+        let by_count = ctx.options.bool("order-by-increasing-parameter-count");
+        let mut counts: HashMap<String, (usize, bool)> = HashMap::new();
         for (index, method) in node.children().enumerate() {
             if method.kind() != METHOD_DECL {
                 continue;
@@ -51,6 +62,20 @@ impl Rule for OverloadMethodsDeclarationOrder {
                     ),
                 ));
             }
+            if by_count {
+                let count = ast::params(&method).len();
+                let broken = counts
+                    .get(&name)
+                    .is_some_and(|(previous, broken)| *broken || count < *previous);
+                if broken {
+                    out.push(Diagnostic::new(
+                        &OVERLOAD_META,
+                        first.text_range(),
+                        format!("the overloads of `{name}` should be ordered by increasing parameter count"),
+                    ));
+                }
+                counts.insert(name.clone(), (count, broken));
+            }
             last.insert(name, (index, ctx.line_of(&first)));
         }
     }
@@ -67,7 +92,12 @@ static CONSTRUCTORS_META: RuleMeta = RuleMeta::new(
     "constructors should be declared next to each other",
 )
 .checkstyle("ConstructorsDeclarationGrouping")
-.opt_in();
+.opt_in()
+.options(&[OptionSpec {
+    name: "order-by-increasing-parameter-count",
+    default: OptionDefault::Bool(false),
+    help: "whether each should also have at least as many parameters as the one before it",
+}]);
 
 impl Rule for ConstructorsDeclarationGrouping {
     fn meta(&self) -> &'static RuleMeta {
@@ -81,6 +111,10 @@ impl Rule for ConstructorsDeclarationGrouping {
         // The line of the last constructor of the first group, and whether
         // another member has come after it.
         let mut group: Option<(u32, bool)> = None;
+        // For the order by parameter count: how many the last constructor
+        // had, and whether the order was broken already.
+        let by_count = ctx.options.bool("order-by-increasing-parameter-count");
+        let mut counts: Option<(usize, bool)> = None;
         for member in node.children() {
             let Some(first) = first_token(&member) else {
                 continue;
@@ -90,6 +124,18 @@ impl Rule for ConstructorsDeclarationGrouping {
                     *ended = true;
                 }
                 continue;
+            }
+            if by_count {
+                let count = ast::params(&member).len();
+                let broken = counts.is_some_and(|(previous, broken)| broken || count < previous);
+                if broken {
+                    out.push(Diagnostic::new(
+                        &CONSTRUCTORS_META,
+                        first.text_range(),
+                        "constructors should be ordered by increasing parameter count",
+                    ));
+                }
+                counts = Some((count, broken));
             }
             match group {
                 Some((line, true)) => out.push(Diagnostic::new(

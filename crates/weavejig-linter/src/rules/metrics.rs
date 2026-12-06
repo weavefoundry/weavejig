@@ -1189,6 +1189,17 @@ fn written_type(ty: &SyntaxNode) -> String {
     name
 }
 
+/// The class an annotation counts as. As Checkstyle has it, annotations
+/// written with their packages are all one class between them.
+fn annotation_class(annotation: &SyntaxNode) -> String {
+    let name = ast::annotation_name(annotation);
+    if name.contains('.') {
+        ".".to_string()
+    } else {
+        name
+    }
+}
+
 /// The classes a class depends on, by the names they are written with,
 /// leaving out those the options exclude, the class itself, and what is in
 /// `java.lang` and the packages under it. With `fan_out`, every class it
@@ -1223,12 +1234,16 @@ fn coupled_classes(
             )
     };
     let own = ast::name_text(node);
+    // The class's own name with the file's package before it is the class
+    // itself as well, as Checkstyle has it.
+    let own_in_package = format!("{}.{own}", ast::package_name(ctx.root));
     let mut classes = std::collections::BTreeSet::new();
     let mut count = |name: String| {
         let full = full_name(&name);
         let package = full.rsplit_once('.').map_or("", |(package, _)| package);
         let significant = !name.is_empty()
             && name != own
+            && name != own_in_package
             && !full.starts_with("java.lang.")
             && !excluded.contains(&name)
             && !packages.iter().any(|excluded| excluded == package)
@@ -1245,20 +1260,21 @@ fn coupled_classes(
         }
         if fan_out {
             match child.kind() {
-                // `Type.class` is not counted, nor are type arguments
-                // and bounds, but for their annotations.
-                CLASS_LITERAL => return false,
+                // `Type.class` is not counted, nor are the classes a
+                // sealed one permits, nor type arguments and bounds, but
+                // for their annotations.
+                CLASS_LITERAL | PERMITS_CLAUSE => return false,
                 NAMED_TYPE | TYPE_ARGS | TYPE_PARAMS => {
                     if child.kind() == NAMED_TYPE {
                         count(written_type(child));
                     }
                     for annotation in child.descendants().filter(|node| node.kind() == ANNOTATION) {
-                        count(ast::annotation_name(&annotation));
+                        count(annotation_class(&annotation));
                     }
                     return false;
                 }
                 ANNOTATION => {
-                    count(ast::annotation_name(child));
+                    count(annotation_class(child));
                     return true;
                 }
                 _ => {}

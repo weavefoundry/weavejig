@@ -1,0 +1,303 @@
+//! What the linter knows about Checkstyle beyond which check a rule
+//! mirrors: where its checks live and which of them are about files, both
+//! of which decide what a suppression written for Checkstyle covers.
+
+/// The packages of Checkstyle's checks that rules mirror, under
+/// `com.puppycrawl.tools.checkstyle.checks`. A test makes sure that each
+/// mirrored check is here.
+const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
+    (
+        "",
+        &[
+            "ArrayTypeStyle",
+            "AvoidEscapedUnicodeCharacters",
+            "FinalParameters",
+            "HexLiteralCase",
+            "MultilineCommentLeadingAsteriskPresence",
+            "NewlineAtEndOfFile",
+            "NoCodeInFile",
+            "OuterTypeFilename",
+            "TodoComment",
+            "TrailingComment",
+            "UncommentedMain",
+            "UpperEll",
+        ],
+    ),
+    (
+        "annotation",
+        &[
+            "AnnotationUseStyle",
+            "MissingDeprecated",
+            "MissingOverride",
+            "PackageAnnotation",
+            "SuppressWarnings",
+        ],
+    ),
+    (
+        "blocks",
+        &[
+            "AvoidNestedBlocks",
+            "EmptyBlock",
+            "EmptyCatchBlock",
+            "NeedBraces",
+        ],
+    ),
+    (
+        "coding",
+        &[
+            "ArrayTrailingComma",
+            "AvoidDoubleBraceInitialization",
+            "AvoidInlineConditionals",
+            "AvoidNoArgumentSuperConstructorCall",
+            "ConstructorsDeclarationGrouping",
+            "CovariantEquals",
+            "DeclarationOrder",
+            "DefaultComesLast",
+            "EmptyStatement",
+            "EqualsAvoidNull",
+            "EqualsHashCode",
+            "ExplicitInitialization",
+            "FallThrough",
+            "FinalLocalVariable",
+            "HiddenField",
+            "IllegalCatch",
+            "IllegalInstantiation",
+            "IllegalThrows",
+            "IllegalToken",
+            "IllegalTokenText",
+            "IllegalType",
+            "InnerAssignment",
+            "MagicNumber",
+            "MissingCtor",
+            "MissingSwitchDefault",
+            "ModifiedControlVariable",
+            "MultipleStringLiterals",
+            "MultipleVariableDeclarations",
+            "NestedForDepth",
+            "NestedIfDepth",
+            "NestedTryDepth",
+            "NoArrayTrailingComma",
+            "NoClone",
+            "NoEnumTrailingComma",
+            "NoFinalizer",
+            "OneStatementPerLine",
+            "OverloadMethodsDeclarationOrder",
+            "PackageDeclaration",
+            "ParameterAssignment",
+            "PatternVariableAssignment",
+            "ReturnCount",
+            "SimplifyBooleanExpression",
+            "SimplifyBooleanReturn",
+            "StringLiteralEquality",
+            "SuperClone",
+            "SuperFinalize",
+            "UnnecessaryParentheses",
+            "UnnecessarySemicolonAfterOuterTypeDeclaration",
+            "UnnecessarySemicolonAfterTypeMemberDeclaration",
+            "UnnecessarySemicolonInEnumeration",
+            "UnnecessarySemicolonInTryWithResources",
+            "UnusedCatchParameterShouldBeUnnamed",
+            "UnusedLambdaParameterShouldBeUnnamed",
+            "UnusedLocalVariable",
+        ],
+    ),
+    (
+        "design",
+        &[
+            "DesignForExtension",
+            "FinalClass",
+            "HideUtilityClassConstructor",
+            "InnerTypeLast",
+            "InterfaceIsType",
+            "MutableException",
+            "OneTopLevelClass",
+            "SealedShouldHavePermitsList",
+            "ThrowsCount",
+            "VisibilityModifier",
+        ],
+    ),
+    ("header", &["Header", "RegexpHeader"]),
+    (
+        "imports",
+        &[
+            "AvoidStarImport",
+            "AvoidStaticImport",
+            "IllegalImport",
+            "ImportControl",
+            "RedundantImport",
+            "UnusedImports",
+        ],
+    ),
+    (
+        "javadoc",
+        &[
+            "AtclauseOrder",
+            "InvalidJavadocPosition",
+            "JavadocBlockTagLocation",
+            "JavadocContentLocation",
+            "JavadocLeadingAsteriskAlign",
+            "JavadocMethod",
+            "JavadocMissingLeadingAsterisk",
+            "JavadocMissingWhitespaceAfterAsterisk",
+            "JavadocPackage",
+            "JavadocParagraph",
+            "JavadocTagContinuationIndentation",
+            "JavadocType",
+            "JavadocVariable",
+            "MissingJavadocMethod",
+            "MissingJavadocPackage",
+            "MissingJavadocType",
+            "NonEmptyAtclauseDescription",
+            "RequireEmptyLineBeforeBlockTagGroup",
+            "SingleLineJavadoc",
+            "SummaryJavadoc",
+        ],
+    ),
+    (
+        "metrics",
+        &[
+            "BooleanExpressionComplexity",
+            "ClassDataAbstractionCoupling",
+            "ClassFanOutComplexity",
+            "CyclomaticComplexity",
+            "JavaNCSS",
+            "NPathComplexity",
+        ],
+    ),
+    (
+        "modifier",
+        &[
+            "ClassMemberImpliedModifier",
+            "InterfaceMemberImpliedModifier",
+            "ModifierOrder",
+            "RedundantModifier",
+        ],
+    ),
+    (
+        "naming",
+        &[
+            "AbbreviationAsWordInName",
+            "AbstractClassName",
+            "CatchParameterName",
+            "ClassTypeParameterName",
+            "ConstantName",
+            "GoogleMethodName",
+            "GoogleNonConstantFieldName",
+            "IllegalIdentifierName",
+            "InterfaceTypeParameterName",
+            "LambdaParameterName",
+            "LocalFinalVariableName",
+            "LocalVariableName",
+            "MemberName",
+            "MethodName",
+            "MethodTypeParameterName",
+            "PackageName",
+            "ParameterName",
+            "PatternVariableName",
+            "RecordComponentName",
+            "RecordTypeParameterName",
+            "StaticVariableName",
+            "TypeName",
+        ],
+    ),
+    (
+        "regexp",
+        &[
+            "Regexp",
+            "RegexpMultiline",
+            "RegexpOnFilename",
+            "RegexpSingleline",
+            "RegexpSinglelineJava",
+        ],
+    ),
+    (
+        "sizes",
+        &[
+            "AnonInnerLength",
+            "ExecutableStatementCount",
+            "FileLength",
+            "LambdaBodyLength",
+            "LineLength",
+            "MethodCount",
+            "MethodLength",
+            "OuterTypeNumber",
+            "ParameterNumber",
+            "RecordComponentNumber",
+        ],
+    ),
+    ("whitespace", &["FileTabCharacter"]),
+];
+
+/// The checks that are given a file and not its syntax tree: those a
+/// configuration puts under `Checker`, not under `TreeWalker`. The filters
+/// of `TreeWalker` do not see what they report. Sorted.
+pub const CHECKSTYLE_FILE_CHECKS: [&str; 12] = [
+    "FileLength",
+    "FileTabCharacter",
+    "Header",
+    "JavadocPackage",
+    "LineEnding",
+    "LineLength",
+    "NewlineAtEndOfFile",
+    "RegexpHeader",
+    "RegexpMultiline",
+    "RegexpOnFilename",
+    "RegexpSingleline",
+    "UniqueProperties",
+];
+
+/// The full name of a check's class, as Checkstyle has it: what the
+/// `checks` of a suppression is matched against.
+pub fn checkstyle_class_name(check: &str) -> String {
+    let package = CHECKSTYLE_PACKAGES
+        .iter()
+        .find(|(_, checks)| checks.contains(&check))
+        .map_or(String::new(), |(package, _)| {
+            if package.is_empty() {
+                String::new()
+            } else {
+                format!("{package}.")
+            }
+        });
+    format!("com.puppycrawl.tools.checkstyle.checks.{package}{check}Check")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::all_rules;
+
+    #[test]
+    fn every_mirrored_check_has_a_package() {
+        for meta in all_rules().iter().map(|rule| rule.meta()) {
+            if let Some(check) = meta.checkstyle_check() {
+                assert!(
+                    CHECKSTYLE_PACKAGES
+                        .iter()
+                        .any(|(_, checks)| checks.contains(&check)),
+                    "add `{check}` to CHECKSTYLE_PACKAGES"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_lists_are_sorted() {
+        assert!(CHECKSTYLE_FILE_CHECKS.is_sorted());
+        for (_, checks) in CHECKSTYLE_PACKAGES {
+            assert!(checks.is_sorted(), "{checks:?}");
+        }
+    }
+
+    #[test]
+    fn a_class_name_has_the_package() {
+        assert_eq!(
+            checkstyle_class_name("MagicNumber"),
+            "com.puppycrawl.tools.checkstyle.checks.coding.MagicNumberCheck"
+        );
+        assert_eq!(
+            checkstyle_class_name("UpperEll"),
+            "com.puppycrawl.tools.checkstyle.checks.UpperEllCheck"
+        );
+    }
+}

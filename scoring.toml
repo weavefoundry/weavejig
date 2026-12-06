@@ -38,6 +38,10 @@ min-jdk = 21
 # then also scored on taking that configuration over: `weavejig migrate`
 # converts it, and WeaveJig with the result is compared with Checkstyle with
 # the original.
+# A configuration can refer to properties that the project's build sets,
+# as `${name}`. Where the header and the suppressions are is read from the
+# project's `pom.xml`, as Maven's plugin has it; any other is given here
+# (`checkstyle-properties`, a table).
 # Likewise a codebase that is checked with PMD can name its ruleset
 # (`pmd-ruleset`).
 #
@@ -90,6 +94,76 @@ rev = "f59f60d2cebdf2224235d81f781b1f310cbc8138" # r6.1.3
 set = "dev"
 checkstyle-config = "gradle/config/checkstyle/checkstyleMain.xml"
 
+# Codebases that are checked with Checkstyle or PMD under a configuration of
+# their own, written for another version of the tool than the reference and
+# in other styles than Google's. They are here for the takeover scores, and
+# widen the other scores too.
+
+[[corpus]]
+name = "kafka"
+url = "https://github.com/apache/kafka.git"
+rev = "1156b2752aaa28eafc0b4c4d387e63356793268d" # 4.4.0
+set = "dev"
+checkstyle-config = "checkstyle/checkstyle.xml"
+checkstyle-properties = { importControlFile = "import-control.xml" }
+
+[[corpus]]
+name = "zookeeper"
+url = "https://github.com/apache/zookeeper.git"
+rev = "9d27023d8673c990d4a39bd42756f621c0695ae8" # release-3.10.0
+set = "dev"
+checkstyle-config = "checkstyle-strict.xml"
+
+[[corpus]]
+name = "tomcat"
+url = "https://github.com/apache/tomcat.git"
+rev = "c12a83c2ca7509fb747646d1f8ee43753d5bb10a" # 11.0.30
+set = "dev"
+checkstyle-config = "res/checkstyle/checkstyle.xml"
+
+[[corpus]]
+name = "rocketmq"
+url = "https://github.com/apache/rocketmq.git"
+rev = "efa1be59d6fc747ad220f036c86030f05f0419f9" # rocketmq-all-5.5.1
+set = "dev"
+checkstyle-config = "style/rmq_checkstyle.xml"
+
+[[corpus]]
+name = "commons-collections"
+url = "https://github.com/apache/commons-collections.git"
+rev = "4107624de41aeed37985d2a069fad41992fd71a2" # rel/commons-collections-4.6.0
+set = "dev"
+checkstyle-config = "src/conf/checkstyle.xml"
+
+[[corpus]]
+name = "commons-io"
+url = "https://github.com/apache/commons-io.git"
+rev = "c14acc16f73e44a75b2062b17aacb26c4feda746" # rel/commons-io-2.22.0
+set = "dev"
+checkstyle-config = "src/conf/checkstyle.xml"
+pmd-ruleset = "src/conf/maven-pmd-plugin.xml"
+
+[[corpus]]
+name = "mockito"
+url = "https://github.com/mockito/mockito.git"
+rev = "32938e6e79f1a650fff2ffe099a10b2c5cd7aee8" # v5.25.0
+set = "dev"
+checkstyle-config = "config/checkstyle/checkstyle.xml"
+
+[[corpus]]
+name = "spark"
+url = "https://github.com/apache/spark.git"
+rev = "98bc0212c94705434471627068f41e374ccab143" # v4.3.0
+set = "dev"
+checkstyle-config = "dev/checkstyle.xml"
+
+[[corpus]]
+name = "iceberg"
+url = "https://github.com/apache/iceberg.git"
+rev = "212aa894e919ff9fdf89160da4aadcbe6858ac01" # apache-iceberg-1.12.0
+set = "dev"
+checkstyle-config = ".baseline/checkstyle/checkstyle.xml"
+
 [[corpus]]
 name = "error-prone"
 url = "https://github.com/google/error-prone.git"
@@ -101,3 +175,43 @@ name = "jackson-core"
 url = "https://github.com/FasterXML/jackson-core.git"
 rev = "65af7eac00362fbf0ef400b6017f88e85e62afd2" # jackson-core-3.3.0
 set = "held-out"
+
+# Held-out codebases with a configuration of their own. Their
+# configurations are held out with them: do not read them to add a rule.
+
+[[corpus]]
+name = "calcite"
+url = "https://github.com/apache/calcite.git"
+rev = "c01f6b5519d4a906cf41bbe7843f5929662cf5fd" # calcite-1.42.0
+set = "held-out"
+checkstyle-config = "src/main/config/checkstyle/checker.xml"
+
+[[corpus]]
+name = "bookkeeper"
+url = "https://github.com/apache/bookkeeper.git"
+rev = "01512c31b302a5ea0da3ea84897841a6fcb4713d" # release-4.18.1
+set = "held-out"
+checkstyle-config = "buildtools/src/main/resources/bookkeeper/checkstyle.xml"
+
+[[corpus]]
+name = "commons-compress"
+url = "https://github.com/apache/commons-compress.git"
+rev = "852d9c23b94127feafc1649d9c7f13d4df338845" # rel/commons-compress-1.28.0
+set = "held-out"
+checkstyle-config = "src/conf/checkstyle/checkstyle.xml"
+pmd-ruleset = "src/conf/pmd-ruleset.xml"
+
+[[corpus]]
+name = "jmeter"
+url = "https://github.com/apache/jmeter.git"
+rev = "34a2785748e9e0b14702595e8682c387869deda3" # rel/v5.6.3
+set = "held-out"
+checkstyle-config = "config/checkstyle/checkstyle.xml"
+
+[[corpus]]
+name = "commons-codec"
+url = "https://github.com/apache/commons-codec.git"
+rev = "1147e788058ee67509616903cbe2ddd149e02a04" # rel/commons-codec-1.23.0
+set = "held-out"
+checkstyle-config = "src/conf/checkstyle.xml"
+pmd-ruleset = "src/conf/pmd.xml"

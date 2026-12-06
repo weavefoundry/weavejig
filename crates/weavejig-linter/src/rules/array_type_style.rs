@@ -1,5 +1,6 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_token};
 
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Edit, Fix, Rule, RuleMeta};
 
 /// Array brackets belong on the type (`int[] a`), not the name (`int a[]`).
@@ -10,7 +11,12 @@ static META: RuleMeta = RuleMeta::new(
     "array brackets should be on the type, not the variable name",
 )
 .checkstyle("ArrayTypeStyle")
-.fixable();
+.fixable()
+.options(&[OptionSpec {
+    name: "java-style",
+    default: OptionDefault::Bool(true),
+    help: "whether the brackets belong on the type (`int[] a`); when false, on the name (`int a[]`)",
+}]);
 
 impl Rule for ArrayTypeStyle {
     fn meta(&self) -> &'static RuleMeta {
@@ -21,8 +27,12 @@ impl Rule for ArrayTypeStyle {
         true
     }
 
-    fn check_token(&self, token: &SyntaxToken, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_token(&self, token: &SyntaxToken, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if token.kind() != L_BRACK {
+            return;
+        }
+        if !ctx.options.bool("java-style") {
+            c_style(token, out);
             return;
         }
         // Brackets that are direct children of these nodes follow a name; in
@@ -42,10 +52,60 @@ impl Rule for ArrayTypeStyle {
         let brackets = token.text_range().cover(close.text_range());
         out.push(Diagnostic {
             rule: META.id,
+            severity: crate::Severity::Warning,
+            entry: 0,
             message: "array brackets should be on the type, not the name".to_string(),
             range: brackets,
             fix: fix(&parent, brackets),
         });
+    }
+}
+
+/// With brackets wanted on the name: those on the type of a variable or
+/// parameter are reported, and those after a method's parameters, which
+/// are on neither.
+fn c_style(token: &SyntaxToken, out: &mut Vec<Diagnostic>) {
+    let Some(parent) = token.parent() else {
+        return;
+    };
+    // As Checkstyle has it, brackets are on the type when something
+    // follows what they are part of: a name, or the `)` or `>` or `,` that
+    // closes what the type is written in.
+    let in_parens = |node: &SyntaxNode| {
+        node.parent()
+            .is_some_and(|outer| outer.kind() == PAREN_EXPR)
+    };
+    let misplaced = match parent.kind() {
+        // After a method's parameters, which is on neither.
+        METHOD_DECL => true,
+        ARRAY_TYPE => {
+            let outermost = parent
+                .ancestors()
+                .take_while(|outer| outer.kind() == ARRAY_TYPE)
+                .last()
+                .unwrap_or(parent.clone());
+            match outermost.parent() {
+                // What a method returns is let be; an annotation's element
+                // is not.
+                Some(owner) if owner.kind() == METHOD_DECL => {
+                    crate::ast::declaration_kind(&owner) == Some("annotation-field")
+                }
+                Some(owner) if owner.kind() == METHOD_REF => false,
+                Some(owner) if owner.kind() == CLASS_LITERAL => in_parens(&owner),
+                Some(owner) if owner.kind() == INSTANCEOF_EXPR => false,
+                _ => true,
+            }
+        }
+        ARRAY_CREATION_EXPR => in_parens(&parent),
+        DIM_EXPR => parent.parent().is_some_and(|new| in_parens(&new)),
+        _ => false,
+    };
+    if misplaced {
+        out.push(Diagnostic::new(
+            &META,
+            token.text_range(),
+            "array brackets should be on the name, not the type",
+        ));
     }
 }
 

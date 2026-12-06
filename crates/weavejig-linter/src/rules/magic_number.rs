@@ -21,6 +21,9 @@ static META: RuleMeta = RuleMeta::new(
 .checkstyle("MagicNumber")
 .opt_in()
 .options(&[
+OptionSpec { name: "tokens", default: OptionDefault::List(&["num-double", "num-float", "num-int", "num-long"]), help: "the kinds of number that are checked: `num-int`, `num-long`, `num-float`, `num-double`" },
+    OptionSpec { name: "constant-waiver-parent-token", default: OptionDefault::List(&["array-init", "assign", "band", "bnot", "bor", "bsr", "bxor", "colon", "div", "elist", "equal", "expr", "ge", "gt", "le", "literal-new", "lt", "method-call", "minus", "mod", "not-equal", "plus", "question", "rparen", "sl", "sr", "star", "typecast", "unary-minus", "unary-plus"]), help: "what may stand between a number and the constant it is part of the value of, by Checkstyle's names for tokens in lower case: `plus`, `typecast`, `method-call`, `elist` (arguments), `literal-new` and so on" },
+
     OptionSpec {
         name: "ignore-numbers",
         default: OptionDefault::List(&["-1", "0", "1", "2"]),
@@ -93,7 +96,12 @@ fn value(literal: &str) -> Option<f64> {
 /// outermost node of the signed number.
 fn signed(literal: &SyntaxNode, token: &SyntaxToken) -> (Option<f64>, SyntaxNode) {
     let magnitude = value(token.text());
-    match literal.parent() {
+    // Through parentheses: `-(1)` is -1.
+    let mut parent = literal.parent();
+    while let Some(paren) = parent.as_ref().filter(|parent| parent.kind() == PAREN_EXPR) {
+        parent = paren.parent();
+    }
+    match parent {
         Some(parent) if parent.kind() == PREFIX_EXPR && ast::operator(&parent) == "-" => {
             (magnitude.map(|value| -value), parent)
         }
@@ -103,21 +111,53 @@ fn signed(literal: &SyntaxNode, token: &SyntaxToken) -> (Option<f64>, SyntaxNode
 
 /// Whether everything between `number` and the constant `definition` it is
 /// part of is something a constant's value may be built with.
-fn only_builds_value(number: &SyntaxNode, definition: &SyntaxNode) -> bool {
+fn only_builds_value(number: &SyntaxNode, definition: &SyntaxNode, waived: &[String]) -> bool {
+    let has = |token: &str| waived.iter().any(|waived| waived == token);
     let mut child = number.clone();
     while let Some(parent) = child.parent() {
         if parent == *definition {
             return true;
         }
         let allowed = match parent.kind() {
-            PAREN_EXPR | CAST_EXPR | ARG_LIST | ARRAY_INIT | VARIABLE_DECLARATOR | NEW_EXPR
-            | ARRAY_CREATION_EXPR | ENUM_CONSTANT | CONDITIONAL_EXPR => true,
+            PAREN_EXPR | ENUM_CONSTANT => true,
+            CAST_EXPR => has("typecast"),
+            // Checkstyle has every argument, element and initial value in
+            // an `EXPR` of its own.
+            ARG_LIST => has("elist") && has("expr"),
+            ARRAY_INIT => has("array-init") && (child.kind() == ARRAY_INIT || has("expr")),
+            VARIABLE_DECLARATOR => has("assign") && (child.kind() == ARRAY_INIT || has("expr")),
+            NEW_EXPR | ARRAY_CREATION_EXPR => has("literal-new"),
+            CONDITIONAL_EXPR => has("question"),
             // The number may be an argument, but not what a member is
             // selected from: `Duration.ofDays(7)` but not `(7).x`.
-            METHOD_CALL => child.kind() == ARG_LIST,
-            PREFIX_EXPR => matches!(ast::operator(&parent).as_str(), "-" | "+" | "~"),
+            METHOD_CALL => child.kind() == ARG_LIST && has("method-call"),
+            PREFIX_EXPR => match ast::operator(&parent).as_str() {
+                "-" => has("unary-minus"),
+                "+" => has("unary-plus"),
+                "~" => has("bnot"),
+                _ => false,
+            },
             // Arithmetic and comparisons, but not `&&` and `||`.
-            BINARY_EXPR => !matches!(ast::operator(&parent).as_str(), "&&" | "||"),
+            BINARY_EXPR => match ast::operator(&parent).as_str() {
+                "+" => has("plus"),
+                "-" => has("minus"),
+                "*" => has("star"),
+                "/" => has("div"),
+                "%" => has("mod"),
+                "<<" => has("sl"),
+                ">>" => has("sr"),
+                ">>>" => has("bsr"),
+                "&" => has("band"),
+                "|" => has("bor"),
+                "^" => has("bxor"),
+                "==" => has("equal"),
+                "!=" => has("not-equal"),
+                "<" => has("lt"),
+                ">" => has("gt"),
+                "<=" => has("le"),
+                ">=" => has("ge"),
+                _ => false,
+            },
             _ => false,
         };
         if !allowed {
@@ -139,6 +179,23 @@ impl Rule for MagicNumber {
         else {
             return;
         };
+        let text = token.text();
+        // As Checkstyle names them: a number with a point is a float
+        // unless it says `d`.
+        let kind = match token.kind() {
+            INT_LITERAL if text.ends_with(['l', 'L']) => "num-long",
+            INT_LITERAL => "num-int",
+            _ if text.ends_with(['d', 'D']) => "num-double",
+            _ => "num-float",
+        };
+        if !ctx
+            .options
+            .list("tokens")
+            .iter()
+            .any(|wanted| wanted == kind)
+        {
+            return;
+        }
         let (number, outer) = signed(node, &token);
         let ignored = ctx.options.list("ignore-numbers").iter().any(|ignored| {
             let ignored = ignored.trim();
@@ -187,7 +244,8 @@ impl Rule for MagicNumber {
                 || ast::has_modifier(&definition, FINAL_KW)
                 || (definition.kind() == FIELD_DECL
                     && ast::owner(&definition).is_some_and(|owner| ast::is_interface(&owner)));
-            if is_constant && only_builds_value(&outer, &definition) {
+            let waived = ctx.options.list("constant-waiver-parent-token");
+            if is_constant && only_builds_value(node, &definition, waived) {
                 return;
             }
         }

@@ -4,6 +4,7 @@ use weavejig_syntax::{
 };
 
 use crate::ast;
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
 
 /// A modifier that says what the language already says:
@@ -33,7 +34,33 @@ static META: RuleMeta = RuleMeta::new(
     "modifiers that the language already implies should be removed",
 )
 .checkstyle("RedundantModifier")
-.fixable();
+.fixable()
+.options(&[
+    OptionSpec {
+        name: "jdk-version",
+        default: OptionDefault::Int(22),
+        help: "the version of Java the code is written for: `strictfp` is redundant from 17, `final` on an unnamed variable from 22",
+    },
+    OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&[
+            "method",
+            "variable",
+            "annotation-field",
+            "interface",
+            "constructor",
+            "class",
+            "enum",
+            "resource",
+            "annotation",
+            "record",
+            "pattern-variable",
+            "catch",
+            "lambda",
+        ]),
+        help: "the kinds of declaration whose modifiers are checked; `catch` and `lambda` are their unnamed parameters",
+    },
+]);
 
 fn report(modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
     // The modifier goes with the space after it.
@@ -81,8 +108,24 @@ impl Rule for RedundantModifier {
         &META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let kind = node.kind();
+        let token = match kind {
+            PARAM => match node.parent().map(|parent| parent.kind()) {
+                Some(CATCH_CLAUSE) => Some("catch"),
+                _ => Some("lambda"),
+            },
+            _ => ast::declaration_kind(node),
+        };
+        if !token.is_some_and(|token| {
+            ctx.options
+                .list("tokens")
+                .iter()
+                .any(|wanted| wanted == token)
+        }) {
+            return;
+        }
+        let jdk = ctx.options.int("jdk-version");
         if kind == RESOURCE {
             check(node, &[FINAL_KW], "a resource is implicitly final", out);
             return;
@@ -96,7 +139,7 @@ impl Rule for RedundantModifier {
             PARAM | TYPE_PATTERN => ast::name_text(node) == "_",
             _ => false,
         };
-        if unnamed {
+        if unnamed && jdk >= 22 {
             check(
                 node,
                 &[FINAL_KW],
@@ -113,7 +156,7 @@ impl Rule for RedundantModifier {
             .as_ref()
             .is_some_and(|(owner, _)| ast::is_interface(owner));
 
-        if kind != FIELD_DECL && kind != CONSTRUCTOR_DECL {
+        if kind != FIELD_DECL && kind != CONSTRUCTOR_DECL && jdk >= 17 {
             check(
                 node,
                 &[STRICTFP_KW],
@@ -213,6 +256,9 @@ impl Rule for RedundantModifier {
                 } else if matches!(owner.kind(), CLASS_DECL | RECORD_DECL)
                     // The compact constructor of a record is left alone.
                     && child_node(node, PARAM_LIST).is_some()
+                    // A protected class is let be wherever it is, as
+                    // Checkstyle has it.
+                    && !ast::has_modifier(&owner, PROTECTED_KW)
                     && !ast::is_visible_outside(&owner)
                 {
                     check(

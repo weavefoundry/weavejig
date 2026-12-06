@@ -89,7 +89,12 @@ static ALIGN_META: RuleMeta = RuleMeta::new(
     "the asterisks that start the lines of a Javadoc comment should be lined up",
 )
 .checkstyle("JavadocLeadingAsteriskAlign")
-.opt_in();
+.opt_in()
+.options(&[OptionSpec {
+    name: "indentation",
+    default: OptionDefault::Int(1),
+    help: "how many columns to the right of the `/` of `/**` the asterisks stand (negative: to the left)",
+}]);
 
 impl Rule for JavadocLeadingAsteriskAlign {
     fn meta(&self) -> &'static RuleMeta {
@@ -102,8 +107,25 @@ impl Rule for JavadocLeadingAsteriskAlign {
             if doc.malformed || doc.lines.len() < 2 {
                 continue;
             }
-            let expected = expanded_width(before_on_line(ctx, comment), TAB_WIDTH) + 1;
-            for (index, line) in doc.lines.iter().enumerate().skip(1) {
+            let slash = expanded_width(before_on_line(ctx, comment), TAB_WIDTH);
+            let expected = i64::try_from(slash)
+                .unwrap_or(i64::MAX)
+                .saturating_add(ctx.options.int("indentation"));
+            // An asterisk inside an HTML comment is text of that comment,
+            // not the start of a line.
+            let mut commented = false;
+            for (index, line) in doc.lines.iter().enumerate() {
+                let inside = commented;
+                let mut rest = &doc.text[line.start..line.end];
+                loop {
+                    let mark = if commented { "-->" } else { "<!--" };
+                    let Some(at) = rest.find(mark) else { break };
+                    commented = !commented;
+                    rest = &rest[at + mark.len()..];
+                }
+                if index == 0 || inside {
+                    continue;
+                }
                 // The asterisk of a closing `*/` that is alone on the last
                 // line is not one of the line's own.
                 let closing = index + 1 == doc.lines.len()
@@ -116,11 +138,15 @@ impl Rule for JavadocLeadingAsteriskAlign {
                     None => continue,
                 };
                 let column = expanded_width(&doc.text[line.start..asterisk], TAB_WIDTH);
-                if column != expected {
+                if i64::try_from(column).unwrap_or(i64::MAX) != expected {
                     out.push(Diagnostic::new(
                         &ALIGN_META,
                         doc.range(asterisk, asterisk + 1),
-                        "this asterisk should be lined up under the first asterisk of `/**`",
+                        if ctx.options.int("indentation") == 1 {
+                            "this asterisk should be lined up under the first asterisk of `/**`"
+                        } else {
+                            "this asterisk is not at the column the `indentation` option asks for"
+                        },
                     ));
                 }
             }
@@ -213,7 +239,9 @@ impl Rule for JavadocContentLocation {
             .eq_ignore_ascii_case("first-line");
         for (comment, _) in ctx.documenting() {
             let doc = Javadoc::of(comment);
-            if doc.malformed || doc.lines.len() < 2 {
+            // This check reads the comment's text and no more, so a
+            // comment Checkstyle cannot parse is checked like any other.
+            if doc.lines.len() < 2 {
                 continue;
             }
             // More asterisks after `/**` are not text.
@@ -304,6 +332,108 @@ impl Rule for MultilineCommentLeadingAsteriskPresence {
                 TextRange::new(start, start + TextSize::new(2)),
                 format!("line {lines} of this comment should start with an asterisk"),
             ));
+        }
+    }
+}
+
+// --- Block tags in the middle of a line ---------------------------------------
+
+/// A block tag such as `@return` is one only at the start of a line.
+/// Anywhere else Javadoc takes it for text, which is seldom what was
+/// meant: put it on a line of its own, or write it as `{@code @return}`.
+pub(crate) struct JavadocBlockTagLocation;
+
+static BLOCK_TAG_META: RuleMeta = RuleMeta::new(
+    "javadoc-block-tag-location",
+    "the block tags of a Javadoc comment should start their lines",
+)
+.checkstyle("JavadocBlockTagLocation")
+.opt_in()
+.options(&[OptionSpec {
+    name: "tags",
+    default: OptionDefault::List(&[
+        "author",
+        "deprecated",
+        "exception",
+        "hidden",
+        "param",
+        "provides",
+        "return",
+        "see",
+        "serial",
+        "serialData",
+        "serialField",
+        "since",
+        "throws",
+        "uses",
+        "version",
+    ]),
+    help: "the block tags that are looked for",
+}]);
+
+impl Rule for JavadocBlockTagLocation {
+    fn meta(&self) -> &'static RuleMeta {
+        &BLOCK_TAG_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let tags = ctx.options.list("tags");
+        for (comment, _) in ctx.documenting() {
+            let doc = Javadoc::of(comment);
+            if doc.malformed {
+                continue;
+            }
+            // What is in an HTML comment is not looked at.
+            let mut commented = false;
+            for line in &doc.lines {
+                let text = &doc.text[line.content..line.end];
+                let mut hidden = Vec::new();
+                let mut from = 0;
+                loop {
+                    let mark = if commented { "-->" } else { "<!--" };
+                    let Some(found) = text[from..].find(mark) else {
+                        if commented {
+                            hidden.push((from, text.len()));
+                        }
+                        break;
+                    };
+                    if commented {
+                        hidden.push((from, from + found));
+                    }
+                    commented = !commented;
+                    from += found + mark.len();
+                }
+                for (at, _) in text.match_indices('@') {
+                    if hidden
+                        .iter()
+                        .any(|(start, end)| (*start..*end).contains(&at))
+                    {
+                        continue;
+                    }
+                    let before = &text[..at];
+                    // At the start of the line it is a block tag proper;
+                    // after anything but a space it is not a tag at all.
+                    if before.trim().is_empty()
+                        || !before.ends_with(char::is_whitespace)
+                        || doc.in_inline_tag(line.content + at)
+                    {
+                        continue;
+                    }
+                    let name = &text[at + 1..];
+                    let len = name
+                        .find(|c: char| !c.is_alphanumeric())
+                        .unwrap_or(name.len());
+                    let name = &name[..len];
+                    if tags.iter().any(|tag| tag.trim() == name) {
+                        let start = line.content + at;
+                        out.push(Diagnostic::new(
+                            &BLOCK_TAG_META,
+                            doc.range(start, start + 1 + len),
+                            format!("the block tag `@{name}` should start its line"),
+                        ));
+                    }
+                }
+            }
         }
     }
 }

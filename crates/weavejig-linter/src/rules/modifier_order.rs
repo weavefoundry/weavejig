@@ -1,9 +1,8 @@
-use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, TextRange, child_token, modifier_rank as rank, significant_children,
-};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_token, significant_children};
 
 use crate::ast;
 
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Edit, Fix, Rule, RuleMeta};
 
 /// Modifiers should appear in the order the Java Language Specification
@@ -15,7 +14,27 @@ static META: RuleMeta = RuleMeta::new(
     "modifiers should follow the order suggested by the JLS",
 )
 .checkstyle("ModifierOrder")
-.fixable();
+.fixable()
+.options(&[OptionSpec {
+    name: "modifiers-order",
+    default: OptionDefault::List(&[
+        "public",
+        "protected",
+        "private",
+        "abstract",
+        "default",
+        "static",
+        "sealed",
+        "non-sealed",
+        "final",
+        "transient",
+        "volatile",
+        "synchronized",
+        "native",
+        "strictfp",
+    ]),
+    help: "the order modifiers should be written in",
+}]);
 
 struct Modifier {
     /// The keyword, or `None` for an annotation.
@@ -57,10 +76,17 @@ impl Rule for ModifierOrder {
         &META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() != MODIFIERS {
             return;
         }
+        let order = ctx.options.list("modifiers-order");
+        let rank = |keyword: &str| {
+            order
+                .iter()
+                .position(|known| known == keyword)
+                .unwrap_or(order.len())
+        };
         let all = modifiers(node);
         // Leading annotations are in the right place.
         let leading = all.iter().take_while(|m| m.keyword.is_none()).count();
@@ -99,6 +125,8 @@ impl Rule for ModifierOrder {
         {
             out.push(Diagnostic {
                 rule: META.id,
+                severity: crate::Severity::Warning,
+                entry: 0,
                 message: "annotation should come before all modifier keywords".to_string(),
                 range: rest[annotation].range,
                 fix: None,
@@ -111,7 +139,7 @@ impl Rule for ModifierOrder {
         let keywords: Vec<&Modifier> = keywords.into_iter().map(|(_, m)| m).collect();
 
         let mut sorted: Vec<String> = keywords.iter().map(|m| text(m)).collect();
-        sorted.sort_by_key(|keyword| rank(keyword));
+        sorted.sort_by_key(|keyword| rank(keyword.as_ref()));
         let edits = keywords
             .iter()
             .zip(&sorted)
@@ -120,6 +148,8 @@ impl Rule for ModifierOrder {
             .collect();
         out.push(Diagnostic {
             rule: META.id,
+            severity: crate::Severity::Warning,
+            entry: 0,
             message: format!(
                 "`{}` is out of order; the JLS suggests `{}`",
                 text(offender),

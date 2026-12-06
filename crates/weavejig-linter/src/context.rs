@@ -1,6 +1,7 @@
 //! What a rule knows about the file it is checking.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::path::Path;
 
 use weavejig_syntax::{LineIndex, SyntaxNode, SyntaxToken, TextRange, TextSize};
@@ -39,6 +40,7 @@ impl<'a> From<&'a String> for Source<'a> {
 #[derive(Default)]
 pub(crate) struct Facts {
     javadocs: OnceCell<Vec<(SyntaxToken, Option<SyntaxNode>)>>,
+    types: OnceCell<HashMap<String, SyntaxNode>>,
 }
 
 /// The file being checked, and the options of the rule checking it.
@@ -47,6 +49,9 @@ pub struct Context<'a> {
     pub path: Option<&'a Path>,
     pub root: &'a SyntaxNode,
     pub options: &'a Options,
+    /// The directory of the configuration, which the files that options
+    /// name are relative to. `None` for the working directory.
+    pub base: Option<&'a Path>,
     lines: &'a LineIndex,
     facts: &'a Facts,
 }
@@ -57,6 +62,7 @@ impl<'a> Context<'a> {
         root: &'a SyntaxNode,
         lines: &'a LineIndex,
         options: &'a Options,
+        base: Option<&'a Path>,
         facts: &'a Facts,
     ) -> Context<'a> {
         Context {
@@ -64,6 +70,7 @@ impl<'a> Context<'a> {
             path: source.path,
             root,
             options,
+            base,
             lines,
             facts,
         }
@@ -80,6 +87,23 @@ impl<'a> Context<'a> {
                 Vec::new()
             }
         })
+    }
+
+    /// The class, interface, enum or record the file declares under a
+    /// simple name: the first, if there are several.
+    pub(crate) fn type_named(&self, simple: &str) -> Option<&'a SyntaxNode> {
+        self.facts
+            .types
+            .get_or_init(|| {
+                let mut types = HashMap::new();
+                for node in self.root.descendants() {
+                    if node.kind().is_type_decl() {
+                        types.entry(crate::ast::name_text(&node)).or_insert(node);
+                    }
+                }
+                types
+            })
+            .get(simple)
     }
 
     /// The Javadoc comments that document a declaration.

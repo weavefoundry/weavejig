@@ -4,7 +4,8 @@
 //! nothing.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind::*, SyntaxNode, TextRange, TextSize, child_node, first_token,
+    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_node,
+    first_token,
 };
 
 use crate::options::{OptionDefault, OptionSpec};
@@ -287,11 +288,15 @@ impl Rule for CommentSize {
 
 // --- Dangling Javadoc ---------------------------------------------------------
 
-/// A `/** */` comment that documents nothing: one that is not the last
-/// such comment before a package, type, method, constructor, field or enum
-/// constant, as one before an import, an initializer, a statement or a
-/// closing brace, or one between a declaration's annotations and the rest
-/// of it. Javadoc ignores it.
+/// A documentation comment that documents nothing: one that is not the
+/// last such comment before a package, type, method, constructor, field or
+/// enum constant, as one before an import, an initializer, a statement or
+/// a closing brace, or one between a declaration's annotations and the
+/// rest of it. Javadoc ignores it.
+///
+/// Lines that start with `///` are documentation as much as a `/** */`
+/// comment is, since Java 23, and PMD reads them so whatever the version:
+/// a row of slashes that sets a part of a method off is reported.
 pub(crate) struct DanglingJavadoc;
 
 static DANGLING_META: RuleMeta = RuleMeta::new(
@@ -300,6 +305,52 @@ static DANGLING_META: RuleMeta = RuleMeta::new(
 )
 .pmd("documentation", "DanglingJavadoc")
 .opt_in();
+
+/// Whether a comment is a line of documentation: `/// ...`.
+fn is_doc_line(token: &SyntaxToken) -> bool {
+    token.kind() == LINE_COMMENT && token.text().starts_with("///")
+}
+
+/// The line of documentation right above `token`, with nothing but the
+/// end of its line between them.
+fn doc_line_above(token: &SyntaxToken) -> Option<SyntaxToken> {
+    let space = token.prev_token()?;
+    let above = if space.kind() == WHITESPACE {
+        if space.text().matches('\n').count() != 1 {
+            return None;
+        }
+        space.prev_token()?
+    } else {
+        space
+    };
+    is_doc_line(&above).then_some(above)
+}
+
+/// The first line of the run of `///` lines that `token` is one of.
+fn first_doc_line(token: &SyntaxToken) -> SyntaxToken {
+    let mut first = token.clone();
+    while let Some(above) = doc_line_above(&first) {
+        first = above;
+    }
+    first
+}
+
+/// The documentation of a declaration: the last documentation comment
+/// between the previous sibling and the declaration, as where it starts.
+fn documentation(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut previous = node.prev_sibling_or_token();
+    while let Some(element) = previous {
+        let token = element.as_token()?;
+        match token.kind() {
+            BLOCK_COMMENT if javadoc::is_javadoc(token.text()) => return Some(token.clone()),
+            LINE_COMMENT if is_doc_line(token) => return Some(first_doc_line(token)),
+            WHITESPACE | BLOCK_COMMENT | LINE_COMMENT => {}
+            _ => return None,
+        }
+        previous = token.prev_sibling_or_token();
+    }
+    None
+}
 
 impl Rule for DanglingJavadoc {
     fn meta(&self) -> &'static RuleMeta {
@@ -322,7 +373,7 @@ impl Rule for DanglingJavadoc {
                             | ENUM_CONSTANT
                     )
             })
-            .filter_map(|node| ast::javadoc(&node))
+            .filter_map(|node| documentation(&node))
             .map(|token| token.text_range())
             .collect();
         let tokens = ctx
@@ -330,10 +381,12 @@ impl Rule for DanglingJavadoc {
             .descendants_with_tokens()
             .filter_map(NodeOrToken::into_token);
         for token in tokens {
-            if token.kind() == BLOCK_COMMENT
-                && javadoc::is_javadoc(token.text())
-                && !attached.contains(&token.text_range())
-            {
+            let documents = match token.kind() {
+                BLOCK_COMMENT => javadoc::is_javadoc(token.text()),
+                LINE_COMMENT => is_doc_line(&token) && doc_line_above(&token).is_none(),
+                _ => false,
+            };
+            if documents && !attached.contains(&token.text_range()) {
                 out.push(Diagnostic::new(
                     &DANGLING_META,
                     token.text_range(),

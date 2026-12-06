@@ -35,6 +35,10 @@ pub struct Codebase {
     /// a path in its checkout.
     #[serde(default, rename = "checkstyle-config")]
     pub checkstyle_config: Option<String>,
+    /// The properties the codebase's build gives Checkstyle, which the
+    /// configuration refers to as `${name}`. Paths are from the checkout.
+    #[serde(default, rename = "checkstyle-properties")]
+    pub checkstyle_properties: BTreeMap<String, String>,
     /// The PMD ruleset the codebase is itself checked with, likewise.
     #[serde(default, rename = "pmd-ruleset")]
     pub pmd_ruleset: Option<String>,

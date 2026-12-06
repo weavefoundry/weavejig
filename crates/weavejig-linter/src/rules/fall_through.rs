@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, last_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, last_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -47,14 +47,11 @@ impl Rule for FallThrough {
         if terminates(&last, true, true) || has_relief_comment(&last, ctx) {
             return;
         }
-        // Reported where control arrives: the next label, or failing one,
-        // the end of the switch.
-        let at = match &next {
-            Some(next) => child_node(next, CASE_LABEL).and_then(|label| {
-                ast::tokens(&label).find(|token| matches!(token.kind(), CASE_KW | DEFAULT_KW))
-            }),
-            None => node.parent().and_then(|block| child_token(&block, R_BRACE)),
-        };
+        // Reported where control arrives: the next label. The last group
+        // has none after it, and is reported at its own.
+        let at = child_node(next.as_ref().unwrap_or(node), CASE_LABEL).and_then(|label| {
+            ast::tokens(&label).find(|token| matches!(token.kind(), CASE_KW | DEFAULT_KW))
+        });
         let Some(at) = at else {
             return;
         };

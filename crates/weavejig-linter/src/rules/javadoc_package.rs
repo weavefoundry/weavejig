@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use weavejig_syntax::{TextRange, TextSize};
+use weavejig_syntax::{SyntaxKind::*, TextRange, TextSize, child_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -72,5 +72,59 @@ impl Rule for JavadocPackage {
             TextRange::empty(TextSize::new(0)),
             message,
         ));
+    }
+}
+
+/// A `package-info.java` file is where a package is described, in the
+/// Javadoc comment before its `package` line. This rule reports the file
+/// when the comment is not there.
+pub(crate) struct MissingJavadocPackage;
+
+static MISSING_META: RuleMeta = RuleMeta::new(
+    "missing-javadoc-package",
+    "a `package-info.java` file should have a Javadoc comment",
+)
+.checkstyle("MissingJavadocPackage")
+.opt_in();
+
+impl Rule for MissingJavadocPackage {
+    fn meta(&self) -> &'static RuleMeta {
+        &MISSING_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let is_package_info = ctx
+            .path
+            .and_then(|path| path.file_name())
+            .is_some_and(|name| name == "package-info.java");
+        if !is_package_info {
+            return;
+        }
+        let Some(keyword) = ctx
+            .root
+            .children()
+            .find(|node| node.kind() == PACKAGE_DECL)
+            .and_then(|package| child_token(&package, PACKAGE_KW))
+        else {
+            return;
+        };
+        // The comment may stand before the package's annotations or after
+        // them; what counts is that the last one before `package` is one.
+        let before = keyword.text_range().start();
+        let documented = ctx
+            .root
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .take_while(|token| token.text_range().end() <= before)
+            .filter(|token| token.kind().is_comment())
+            .last()
+            .is_some_and(|comment| crate::javadoc::is_javadoc(comment.text()));
+        if !documented {
+            out.push(Diagnostic::new(
+                &MISSING_META,
+                keyword.text_range(),
+                "this `package-info.java` has no Javadoc comment for its package",
+            ));
+        }
     }
 }

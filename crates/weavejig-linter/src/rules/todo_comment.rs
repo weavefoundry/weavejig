@@ -27,13 +27,25 @@ impl Rule for TodoComment {
             if !current.kind().is_comment() {
                 continue;
             }
-            // Each line of a block comment is looked at on its own, so that
-            // `^` and `$` in the format mean a line's ends.
-            if current
-                .text()
-                .lines()
-                .any(|line| ctx.options.matches("format", line))
-            {
+            // What the comment says, without its markers, is looked at a
+            // line at a time, so that `^` and `$` in the format mean a
+            // line's ends. A `//` comment ends with its line break, which
+            // leaves an empty line after what it says.
+            let text = current.text();
+            let ends_line = usize::from(current.text_range().end()) < ctx.text.len();
+            let (said, has_break) = match text.strip_prefix("//") {
+                Some(said) => (said, ends_line),
+                None => (
+                    text.strip_prefix("/*")
+                        .map_or(text, |said| said.strip_suffix("*/").unwrap_or(said)),
+                    false,
+                ),
+            };
+            let matches = |line: &str| {
+                ctx.options
+                    .matches("format", line.strip_suffix('\r').unwrap_or(line))
+            };
+            if said.split('\n').any(matches) || (has_break && matches("")) {
                 out.push(Diagnostic::new(
                     &META,
                     current.text_range(),

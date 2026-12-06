@@ -510,7 +510,7 @@ class C {
         [2, 7, 11]
     );
     assert_eq!(
-        lines_with(rule, &[("tokens", list(&["ctor_def"]))], text),
+        lines_with(rule, &[("tokens", list(&["constructor"]))], text),
         Vec::<u32>::new()
     );
 }
@@ -591,8 +591,11 @@ class C {
     // lambda 2, counted apart.
     assert_eq!(lines_with(rule, &[("max", int(1))], text), [2, 5]);
     assert_eq!(lines_with(rule, &[("max", int(2))], text), [2]);
-    let methods = [("max", int(1)), ("tokens", list(&["lambda"]))];
-    assert_eq!(lines_with(rule, &methods, text), [5]);
+    let lambdas = [("max", int(1)), ("tokens", list(&["lambda"]))];
+    assert_eq!(lines_with(rule, &lambdas, text), [5]);
+    // Tokens are named as other rules name declarations.
+    let methods = [("max", int(1)), ("tokens", list(&["method"]))];
+    assert_eq!(lines_with(rule, &methods, text), [2]);
 }
 
 #[test]

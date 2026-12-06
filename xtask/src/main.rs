@@ -7,6 +7,7 @@ mod lint_score;
 mod manifest;
 mod score;
 mod scramble;
+mod variants;
 
 use std::path::PathBuf;
 
@@ -53,6 +54,10 @@ enum Task {
         #[arg(long, value_name = "RULE")]
         rule: Option<String>,
 
+        /// Take over the configuration of this codebase only
+        #[arg(long, value_name = "CODEBASE")]
+        config: Option<String>,
+
         /// Run the reference linters again instead of reusing their earlier
         /// output for the same checks and files
         #[arg(long)]
@@ -79,6 +84,8 @@ enum Part {
     Parser,
     Formatter,
     Linter,
+    /// Only the linter's takeover of the codebases' own configurations
+    Takeover,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -122,6 +129,7 @@ fn run(cli: Cli) -> Result<()> {
             show,
             part,
             rule,
+            config,
             no_cache,
         } => {
             let options = ScoreOptions {
@@ -129,6 +137,7 @@ fn run(cli: Cli) -> Result<()> {
                 show,
                 parts: part,
                 rule,
+                config,
                 use_cache: !no_cache,
             };
             score(&manifest, &set, corpus, &options)
@@ -148,6 +157,7 @@ struct ScoreOptions {
     /// Empty for every part.
     parts: Vec<Part>,
     rule: Option<String>,
+    config: Option<String>,
     use_cache: bool,
 }
 
@@ -221,13 +231,14 @@ fn score(
             scores.push(score::formatter(&sources, &dirs, manifest, input)?);
         }
     }
+    let settings = lint_score::Settings {
+        use_cache: options.use_cache,
+        only_rule: options.rule.as_deref(),
+    };
     if wanted(Part::Linter) {
-        let settings = lint_score::Settings {
-            use_cache: options.use_cache,
-            only_rule: options.rule.as_deref(),
-        };
         scores.push(lint_score::checkstyle(&sources, manifest, &settings)?);
         scores.push(lint_score::pmd(&sources, manifest, &settings)?);
+        scores.push(lint_score::options(&sources, manifest, &settings)?);
         // Coverage has no single rule's disagreements to list.
         if options.rule.is_none() {
             for config in ["sun_checks", "google_checks"] {
@@ -235,21 +246,40 @@ fn score(
             }
             scores.push(lint_score::pmd_coverage(&sources, manifest, &settings)?);
         }
+    }
+    // `--part takeover` asks for these alone; with the linter they come
+    // anyway.
+    if wanted(Part::Linter) || options.parts.contains(&Part::Takeover) {
         // The codebases that are checked with Checkstyle themselves: how
-        // well their own configuration is taken over.
-        for codebase in manifest.codebases(&label) {
-            if let Some(config) = &codebase.checkstyle_config {
-                scores.push(lint_score::takeover(
-                    codebase, config, &sources, manifest, &settings,
-                )?);
+        // well their own configuration is taken over, on their own code
+        // and on the rest of the set.
+        let codebases = manifest.codebases(&label);
+        let overs: &[lint_score::Over] = if codebases.len() > 1 {
+            &[lint_score::Over::Own, lint_score::Over::Others]
+        } else {
+            &[lint_score::Over::Own]
+        };
+        for over in overs {
+            let codebases = codebases.iter().filter(|codebase| {
+                options
+                    .config
+                    .as_ref()
+                    .is_none_or(|only| *only == codebase.name)
+            });
+            for codebase in codebases.clone() {
+                if let Some(config) = &codebase.checkstyle_config {
+                    scores.push(lint_score::takeover(
+                        codebase, config, &sources, manifest, &settings, *over,
+                    )?);
+                }
             }
-        }
-        // And those that are checked with PMD.
-        for codebase in manifest.codebases(&label) {
-            if let Some(ruleset) = &codebase.pmd_ruleset {
-                scores.push(lint_score::pmd_takeover(
-                    codebase, ruleset, &sources, manifest, &settings,
-                )?);
+            // And those that are checked with PMD.
+            for codebase in codebases {
+                if let Some(ruleset) = &codebase.pmd_ruleset {
+                    scores.push(lint_score::pmd_takeover(
+                        codebase, ruleset, &sources, manifest, &settings, *over,
+                    )?);
+                }
             }
         }
     }

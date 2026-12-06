@@ -20,6 +20,8 @@ static META: RuleMeta = RuleMeta::new(
 .checkstyle("JavadocType")
 .opt_in()
 .options(&[
+OptionSpec { name: "tokens", default: OptionDefault::List(&["class", "interface", "enum", "annotation", "record"]), help: "the kinds of type that are checked" },
+
     OptionSpec {
         name: "scope",
         default: OptionDefault::Str("private"),
@@ -103,7 +105,7 @@ impl Rule for JavadocType {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !node.kind().is_type_decl() {
+        if !node.kind().is_type_decl() || !ast::in_tokens(ctx.options.list("tokens"), node) {
             return;
         }
         let Some(comment) = ast::javadoc(node) else {

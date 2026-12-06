@@ -431,8 +431,12 @@ fn rules_list_says_what_can_be_configured() {
     assert_eq!(rule("need-braces")["pmd"], "ControlStatementBraces");
     let magic = rule("magic-number");
     assert_eq!(magic["default"], false);
-    let option = &magic["options"][0];
-    assert_eq!(option["name"], "ignore-numbers");
+    let option = magic["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| option["name"] == "ignore-numbers")
+        .unwrap();
     assert_eq!(option["type"], "list of strings");
     assert_eq!(option["default"], serde_json::json!(["-1", "0", "1", "2"]));
 
@@ -467,7 +471,7 @@ fn migrate_converts_a_checkstyle_configuration() {
       <property name="scope" value="private"/>
     </module>
     <module name="Indentation"/>
-    <module name="FinalLocalVariable"/>
+    <module name="RequireThis"/>
   </module>
 </module>
 "#;
@@ -496,7 +500,7 @@ fn migrate_converts_a_checkstyle_configuration() {
     assert!(toml.contains("[[lint.suppressions]]\nfiles = '[/\\\\]test[/\\\\]'\n"));
     let notes = stderr(&output);
     assert!(notes.contains("note: left to the formatter, which settles layout: Indentation"));
-    assert!(notes.contains("note: no rule yet for: FinalLocalVariable"));
+    assert!(notes.contains("note: no rule yet for: RequireThis"));
 
     // To a file, which is not replaced unless asked.
     let to_file = [
@@ -542,6 +546,256 @@ fn migrate_converts_a_checkstyle_configuration() {
     let output = weavejig(&dir, &["migrate", "pom.xml"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("neither a Checkstyle configuration nor a PMD ruleset"));
+}
+
+/// What the README's example configuration shows: severities, a message
+/// and an `id` for one run of a rule, a file a rule reads, and comments
+/// that switch rules off.
+const LAYERED: &str = r#"[lint]
+select = ["upper-ell", "regexp-singleline", "import-control"]
+severity = "warning"
+fail-on = "error"
+
+[[lint.rules.regexp-singleline]]
+format = 'System\.out\.println'
+severity = "error"
+message = "Use the logger."
+id = "no-println"
+
+[lint.rules.import-control]
+file = "config/import-control.xml"
+
+[[lint.suppression-comments]]
+off = 'lint:off ([\w-]+)'
+on = 'lint:on ([\w-]+)'
+rules = '$1'
+
+[[lint.suppression-comments]]
+near = 'NOLINT\((\S+)\)'
+lines = "+1"
+rules = '$1'
+"#;
+
+const IMPORT_CONTROL: &str = r#"<?xml version="1.0"?>
+<import-control pkg="com.acme">
+  <allow pkg="java.util"/>
+  <subpackage name="ui">
+    <allow pkg="java.awt"/>
+  </subpackage>
+</import-control>
+"#;
+
+#[test]
+fn severities_messages_and_comments_that_suppress() {
+    let source = "package com.acme.ui;
+
+class A {
+  long a = 1l;
+  // lint:off upper-ell
+  long b = 2l;
+  // lint:on upper-ell
+  long c = 3l; // NOLINT(upper-ell)
+  long d = 4l;
+  long e = 5l;
+  void m() { System.out.println(a); }
+  void n() { System.out.println(b); } // NOLINT(no-println)
+}
+";
+    let dir = project(
+        "severities",
+        &[
+            ("weavejig.toml", LAYERED),
+            ("config/import-control.xml", IMPORT_CONTROL),
+            ("src/A.java", source),
+        ],
+    );
+    let output = weavejig(&dir, &["check"]);
+    let text = stdout(&output);
+    let reported: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(".java:"))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            "src/A.java:4:12: upper-ell: long literal should use an upper-case `L` suffix [fixable]",
+            "src/A.java:10:12: upper-ell: long literal should use an upper-case `L` suffix [fixable]",
+            "src/A.java:11:14: regexp-singleline: Use the logger.",
+        ],
+        "{text}"
+    );
+    // One of them is an error, which is what `fail-on` asks for.
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("1 severe enough to fail"), "{text}");
+
+    let output = weavejig(&dir, &["check", "--output-format", "json"]);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let severities: Vec<&str> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|diagnostic| diagnostic["severity"].as_str().unwrap())
+        .collect();
+    assert_eq!(severities, ["warning", "warning", "error"]);
+
+    // The run of the rule can be skipped by the `id` it was given, and
+    // then only warnings are left: reported, with nothing to fail for.
+    let output = weavejig(&dir, &["check", "--ignore", "no-println"]);
+    let text = stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert!(text.contains("Found 2 problems"), "{text}");
+    assert!(text.contains("none severe enough to fail"), "{text}");
+}
+
+#[test]
+fn import_control_reads_the_rules_beside_the_configuration() {
+    let allowed = "package com.acme.ui;
+
+import java.awt.Color;
+import java.util.List;
+
+class A {}
+";
+    let layered = "package com.acme.model;
+
+import java.awt.Color;
+import java.sql.Connection;
+import java.util.List;
+import static java.util.Collections.emptyList;
+
+class B {}
+";
+    let elsewhere = "package org.other;
+
+import java.util.List;
+
+class C {}
+";
+    let dir = project(
+        "import_control",
+        &[
+            ("weavejig.toml", LAYERED),
+            ("config/import-control.xml", IMPORT_CONTROL),
+            ("src/com/acme/ui/A.java", allowed),
+            ("src/com/acme/model/B.java", layered),
+            ("src/org/other/C.java", elsewhere),
+        ],
+    );
+    // From a directory below the configuration: the file it names is
+    // still found from where the configuration is.
+    let output = weavejig(&dir.join("src"), &["check"]);
+    let text = stdout(&output);
+    let reported: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(".java:"))
+        .collect();
+    assert_eq!(
+        reported,
+        [
+            "com/acme/model/B.java:3:1: import-control: the import of `java.awt.Color` is not allowed here by the project's import rules",
+            "com/acme/model/B.java:4:1: import-control: the import of `java.sql.Connection` is not allowed here by the project's import rules",
+            "org/other/C.java:1:1: import-control: the import rules in `config/import-control.xml` say nothing about the package `org.other`",
+        ],
+        "{text}"
+    );
+
+    // `path` is looked for in the whole path of a file, whatever part of
+    // it the command line gives.
+    let narrowed = LAYERED.replace(
+        "file = \"config/import-control.xml\"\n",
+        "file = \"config/import-control.xml\"\npath = '[/\\\\]src[/\\\\]com[/\\\\]'\n",
+    );
+    assert_ne!(narrowed, LAYERED);
+    fs::write(dir.join("weavejig.toml"), narrowed).unwrap();
+    let output = weavejig(&dir, &["check", "src"]);
+    let text = stdout(&output);
+    assert!(
+        text.contains("src/com/acme/model/B.java:3:1: import-control"),
+        "{text}"
+    );
+    assert!(!text.contains("org/other/C.java"), "{text}");
+
+    // A file of rules that is not there is said once per file, not passed over.
+    fs::remove_file(dir.join("config/import-control.xml")).unwrap();
+    let output = weavejig(&dir, &["check", "src/com/acme/ui"]);
+    let text = stdout(&output);
+    assert!(
+        text.contains(
+            "import-control: the import rules in `config/import-control.xml` cannot be read"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn migrate_fills_in_the_properties_it_is_given() {
+    let checkstyle = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <module name="Translation"/>
+  <module name="TreeWalker">
+    <module name="ImportControl">
+      <property name="file" value="${rules.dir}/import-control.xml"/>
+    </module>
+    <module name="LineLength">
+      <property name="max" value="${line.max}" default="120"/>
+    </module>
+    <module name="UnusedLocalVariable"/>
+    <module name="EmptyForInitializerPad"/>
+  </module>
+</module>
+"#;
+    let dir = project("migrate_properties", &[("checkstyle.xml", checkstyle)]);
+    let output = weavejig(
+        &dir,
+        &[
+            "migrate",
+            "checkstyle.xml",
+            "--property",
+            "rules.dir=config",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let toml = stdout(&output);
+    assert!(
+        toml.contains("[lint.rules.import-control]\nfile = 'config/import-control.xml'\n"),
+        "{toml}"
+    );
+    // A property that was not given has the configuration's default.
+    assert!(
+        toml.contains("[lint.rules.line-length]\nmax = 120\n"),
+        "{toml}"
+    );
+    // Checkstyle's check of this name is PMD's rule with other options.
+    assert!(
+        toml.contains(
+            "[lint.rules.unused-local-variable]\nignored-names = '[^\\s\\S]'\nrespect-suppress-warnings = false\ncheck-resources = false\ncompound-assignment-is-use = true\n"
+        ),
+        "{toml}"
+    );
+    let notes = stderr(&output);
+    assert!(
+        notes.contains("note: left to the formatter, which settles layout: EmptyForInitializerPad"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("note: left out, being about files that are not Java: Translation"),
+        "{notes}"
+    );
+    assert!(!notes.contains("no rule yet"), "{notes}");
+
+    // Without the property, the value is taken as written, and a note says so.
+    let output = weavejig(&dir, &["migrate", "checkstyle.xml"]);
+    let notes = stderr(&output);
+    assert!(
+        notes.contains("`--property name=value` sets one"),
+        "{notes}"
+    );
+    // A property is a name and a value.
+    let output = weavejig(
+        &dir,
+        &["migrate", "checkstyle.xml", "--property", "novalue"],
+    );
+    assert_eq!(output.status.code(), Some(2));
 }
 
 #[test]
