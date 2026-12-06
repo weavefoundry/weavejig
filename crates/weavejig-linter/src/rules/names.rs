@@ -2,7 +2,9 @@
 //! naming conventions: too short, too long, or promising what the
 //! declaration does not deliver.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node, first_token};
+use weavejig_syntax::{
+    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node, first_token,
+};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
@@ -550,11 +552,6 @@ impl Rule for AvoidUsingNativeCode {
 /// declaration that breaks the promise misleads everyone who reads a call.
 pub(crate) struct LinguisticNaming;
 
-/// The simple name of a type as written, without its package.
-fn classes_simple(written: &str) -> String {
-    crate::classes::simple_name(written).to_string()
-}
-
 static LINGUISTIC_META: RuleMeta = RuleMeta::new(
     "linguistic-naming",
     "names should agree with the types they suggest",
@@ -632,6 +629,16 @@ fn has_any_prefix(name: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|prefix| has_prefix(name, prefix))
 }
 
+/// Whether `name` starts with one of the words for a conversion, as PMD
+/// reads those: the word may be all of the name, as in `to`, and anything
+/// but a small letter may follow it, as in `to_list`.
+fn has_transform_prefix(name: &str, prefixes: &[String]) -> bool {
+    prefixes.iter().any(|prefix| {
+        name.strip_prefix(prefix.as_str())
+            .is_some_and(|rest| !rest.chars().next().is_some_and(char::is_lowercase))
+    })
+}
+
 /// Whether `name` has `word`, capitalized, as a word inside it: `grapeToWine`
 /// for `to`.
 fn has_inner_word(name: &str, word: &str) -> bool {
@@ -666,37 +673,109 @@ fn is_boolean(ty: &SyntaxNode) -> bool {
     ) || is_predicate(ty, &written)
 }
 
-/// The interfaces whose one method answers yes or no.
-const PREDICATES: [&str; 6] = [
-    "Predicate",
-    "BiPredicate",
-    "IntPredicate",
-    "LongPredicate",
-    "DoublePredicate",
-    "BooleanSupplier",
+/// The interfaces PMD takes for a boolean in waiting: `Predicate`, and
+/// Guava's, which extends it. `IntPredicate` and `BooleanSupplier` are not
+/// among them.
+const PREDICATES: [&str; 2] = [
+    "java.util.function.Predicate",
+    "com.google.common.base.Predicate",
 ];
 
-/// Whether a type is a predicate: one of [`PREDICATES`], or a class of
-/// this file that extends or implements one. A value that answers a
-/// question may be named as one.
+/// Whether a type is a predicate: one of [`PREDICATES`], going by the
+/// file's imports, or a type of this file that extends or implements one.
+/// A value that answers a question may be named as one.
 fn is_predicate(ty: &SyntaxNode, written: &str) -> bool {
-    let simple = crate::classes::simple_name(written);
-    if PREDICATES.contains(&simple) {
-        return true;
+    fn known(root: &SyntaxNode, written: &str, depth: usize) -> bool {
+        // A name that nothing imports is of the file's own package.
+        let own = |predicate: &str| {
+            predicate.rsplit_once('.').is_some_and(|(package, simple)| {
+                written == simple
+                    && ast::package_name(root) == package
+                    && !ast::imports(root).iter().any(|(_, import)| {
+                        !import.is_static && import.simple_name() == Some(simple)
+                    })
+            })
+        };
+        if PREDICATES
+            .iter()
+            .any(|predicate| crate::classes::refers_to(root, written, predicate) || own(predicate))
+        {
+            return true;
+        }
+        let simple = crate::classes::simple_name(written);
+        depth < 4
+            && root
+                .descendants()
+                .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
+                .any(|class| {
+                    class
+                        .children()
+                        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
+                        .flat_map(|clause| clause.children().collect::<Vec<_>>())
+                        .filter(|supertype| ast::is_type(supertype.kind()))
+                        .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
+                })
     }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
-    root.descendants()
-        .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
-        .any(|class| {
-            class
-                .children()
-                .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-                .flat_map(|clause| clause.children().collect::<Vec<_>>())
-                .filter(|supertype| ast::is_type(supertype.kind()))
-                .any(|supertype| {
-                    PREDICATES.contains(&crate::classes::simple_name(&scope::type_text(&supertype)))
-                })
-        })
+    known(&root, written, 0)
+}
+
+/// Whether `ty`, the type a method returns, is the type the method is
+/// declared in, written as that type would write itself: `Builder<T>` in
+/// `class Builder<T>`, and not `Builder`, `Builder<?>` or `Builder<String>`,
+/// which are other types to PMD. A setter may return its own object, to
+/// be chained.
+fn returns_own_type(method: &SyntaxNode, ty: &SyntaxNode) -> bool {
+    let Some(owner) = ast::enclosing_type(method) else {
+        return false;
+    };
+    if ty.kind() != NAMED_TYPE {
+        return false;
+    }
+    // The names of the type, each with the type arguments after it.
+    let mut names: Vec<(String, Option<Vec<String>>)> = Vec::new();
+    for element in ty.children_with_tokens() {
+        match element {
+            NodeOrToken::Token(token) if token.kind() == IDENT => {
+                names.push((token.text().to_string(), None));
+            }
+            NodeOrToken::Node(node) if node.kind() == TYPE_ARGS => {
+                if let Some(last) = names.last_mut() {
+                    last.1 = Some(node.children().map(|arg| ast::compact(&arg)).collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    let parameters = |declaration: &SyntaxNode| -> Vec<String> {
+        child_node(declaration, TYPE_PARAMS)
+            .map(|list| {
+                list.children()
+                    .filter(|child| child.kind() == TYPE_PARAM)
+                    .map(|parameter| ast::name_text(&parameter))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let is = |(name, arguments): &(String, Option<Vec<String>>), declaration: &SyntaxNode| {
+        *name == ast::name_text(declaration)
+            && arguments.clone().unwrap_or_default() == parameters(declaration)
+    };
+    let Some((last, qualifier)) = names.split_last() else {
+        return false;
+    };
+    if !is(last, &owner) {
+        return false;
+    }
+    // `Outer.Inner` leaves `Outer` raw where it has type parameters and
+    // `Inner` is not static.
+    let inner = owner.kind() == CLASS_DECL && !ast::has_modifier(&owner, STATIC_KW);
+    match (qualifier.last(), ast::enclosing_type(&owner)) {
+        (Some(outer), Some(declaration)) if inner && outer.0 == ast::name_text(&declaration) => {
+            is(outer, &declaration)
+        }
+        _ => true,
+    }
 }
 
 fn is_void(ty: &SyntaxNode) -> bool {
@@ -743,14 +822,12 @@ impl Rule for LinguisticNaming {
                 } else if options.bool("check-setters")
                     && has_prefix(text, "set")
                     && !is_void(&ty)
-                    // A setter may return its own object, to be chained.
-                    && !ast::enclosing_type(node)
-                        .is_some_and(|owner| ast::name_text(&owner) == classes_simple(&returned))
+                    && !returns_own_type(node, &ty)
                 {
                     format!("setter `{text}` returns `{returned}`; a setter returns nothing")
                 } else if is_void(&ty)
                     && ((options.bool("check-prefixed-transform-methods")
-                        && has_any_prefix(text, options.list("transform-method-names")))
+                        && has_transform_prefix(text, options.list("transform-method-names")))
                         || (options.bool("check-transform-methods")
                             && options
                                 .list("transform-method-names")

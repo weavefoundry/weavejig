@@ -40,7 +40,7 @@ fn declared_in_file(root: &SyntaxNode, written: &str) -> Option<SyntaxNode> {
 }
 
 /// The types a declaration extends and implements, as written.
-fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
+pub(super) fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
     declaration
         .children()
         .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
@@ -56,22 +56,28 @@ fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
 
 /// Whether the type written as `written` is one of `known`, or is declared
 /// in this file with one of them among its supertypes.
-fn is_a(root: &SyntaxNode, written: &str, known: &[&[&str]]) -> bool {
-    fn within(root: &SyntaxNode, written: &str, known: &[&[&str]], depth: u8) -> bool {
-        if known
-            .iter()
-            .any(|names| names.iter().any(|name| names_class(root, written, name)))
-        {
+pub(super) fn is_a(ctx: &Context<'_>, written: &str, known: &[&[&str]]) -> bool {
+    fn within(ctx: &Context<'_>, written: &str, known: &[&[&str]], depth: u8) -> bool {
+        if known.iter().any(|names| {
+            names
+                .iter()
+                .any(|name| names_class(ctx.root, written, name))
+        }) {
             return true;
         }
         depth > 0
-            && declared_in_file(root, written).is_some_and(|declaration| {
-                supertypes(&declaration)
+            && declared_here(ctx, written).is_some_and(|declaration| {
+                supertypes(declaration)
                     .iter()
-                    .any(|supertype| within(root, supertype, known, depth - 1))
+                    .any(|supertype| within(ctx, supertype, known, depth - 1))
             })
     }
-    within(root, written, known, 6)
+    within(ctx, written, known, 6)
+}
+
+/// As [`declared_in_file`], from what the file is already known to declare.
+pub(super) fn declared_here<'a>(ctx: &Context<'a>, written: &str) -> Option<&'a SyntaxNode> {
+    ctx.type_named(classes::simple_name(written))
 }
 
 /// The range of the first token of a node.
@@ -315,7 +321,8 @@ static LOOSE_COUPLING_META: RuleMeta = RuleMeta::new(
 
 /// Whether a type, as written, is a collection class rather than a
 /// collection interface.
-fn is_collection_class(root: &SyntaxNode, written: &str) -> bool {
+fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
+    let root = ctx.root;
     let libraries: [&[&str]; 5] = [
         &JDK_COLLECTIONS,
         &GUAVA_COLLECTIONS,
@@ -330,11 +337,11 @@ fn is_collection_class(root: &SyntaxNode, written: &str) -> bool {
         return true;
     }
     // A class of this file that is a collection.
-    declared_in_file(root, written).is_some_and(|declaration| {
+    declared_here(ctx, written).is_some_and(|declaration| {
         declaration.kind() == CLASS_DECL
-            && supertypes(&declaration).iter().any(|supertype| {
+            && supertypes(declaration).iter().any(|supertype| {
                 is_a(
-                    root,
+                    ctx,
                     supertype,
                     &[
                         &JDK_COLLECTIONS,
@@ -403,8 +410,8 @@ impl Rule for LooseCoupling {
             return;
         }
         let written = scope::type_text(node);
-        let root = root_of(node);
-        if !is_collection_class(&root, &written) {
+        let root = ctx.root;
+        if !is_collection_class(ctx, &written) {
             return;
         }
         // An allowed type, or a class of this file that extends one.
@@ -412,19 +419,19 @@ impl Rule for LooseCoupling {
         let is_allowed = |written: &str| {
             allowed
                 .iter()
-                .any(|allowed| names_class(&root, written, allowed))
+                .any(|allowed| names_class(root, written, allowed))
         };
         let mut subclass_of_allowed = false;
-        let mut current = declared_in_file(&root, &written);
+        let mut current = declared_here(ctx, &written);
         for _ in 0..6 {
-            let Some(parent) = current.as_ref().and_then(classes::superclass) else {
+            let Some(parent) = current.and_then(classes::superclass) else {
                 break;
             };
             if is_allowed(&parent) {
                 subclass_of_allowed = true;
                 break;
             }
-            current = declared_in_file(&root, &parent);
+            current = declared_here(ctx, &parent);
         }
         if is_allowed(&written) || subclass_of_allowed || is_in_overriding_signature(node) {
             return;
@@ -584,6 +591,7 @@ const CALENDARS: [&str; 2] = ["java.util.Calendar", "java.util.GregorianCalendar
 /// of them.
 fn check_legacy_type(
     node: &SyntaxNode,
+    ctx: &Context<'_>,
     known: &[&str],
     meta: &'static RuleMeta,
     advice: &str,
@@ -600,7 +608,7 @@ fn check_legacy_type(
         return;
     };
     let written = scope::type_text(&ty);
-    if is_a(&root_of(node), &written, &[known]) {
+    if is_a(ctx, &written, &[known]) {
         out.push(Diagnostic::new(
             meta,
             head(&ty),
@@ -626,9 +634,10 @@ impl Rule for ReplaceJavaUtilDate {
         &REPLACE_DATE_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_legacy_type(
             node,
+            ctx,
             &DATES,
             &REPLACE_DATE_META,
             "is the old date class; use `Instant`, `LocalDate` or `LocalDateTime` from `java.time`",
@@ -653,9 +662,10 @@ impl Rule for ReplaceJavaUtilCalendar {
         &REPLACE_CALENDAR_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_legacy_type(
             node,
+            ctx,
             &CALENDARS,
             &REPLACE_CALENDAR_META,
             "is the old calendar class; use `LocalDate`, `LocalDateTime` or `ZonedDateTime` from `java.time`",
@@ -941,7 +951,7 @@ impl Rule for ArrayIsStoredDirectly {
 
 /// The type of a variable declared with `var`, where its initializer says
 /// it: a cast or a `new`.
-fn var_type(expr: &SyntaxNode) -> Option<String> {
+pub(super) fn var_type(expr: &SyntaxNode) -> Option<String> {
     let expr = ast::unparenthesized(expr);
     if expr.kind() != NAME_EXPR {
         return None;
@@ -1809,7 +1819,7 @@ impl Rule for OverridingThreadRun {
         &OVERRIDING_THREAD_RUN_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() != METHOD_DECL
             || ast::name_text(node) != "run"
             || !ast::params(node).is_empty()
@@ -1830,12 +1840,7 @@ impl Rule for OverridingThreadRun {
         let Some(extended) = extended else {
             return;
         };
-        let root = root_of(node);
-        if is_a(
-            &root,
-            &scope::type_text(&extended),
-            &[&["java.lang.Thread"]],
-        ) {
+        if is_a(ctx, &scope::type_text(&extended), &[&["java.lang.Thread"]]) {
             let name = ast::name(node).map_or_else(|| head(node), |name| name.text_range());
             out.push(Diagnostic::new(
                 &OVERRIDING_THREAD_RUN_META,

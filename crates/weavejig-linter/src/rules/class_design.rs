@@ -1553,19 +1553,22 @@ fn supertypes(owner: &SyntaxNode) -> Vec<String> {
 }
 
 /// Methods of the JDK's most implemented types, which are public: the
-/// type's simple name, then each method's name and number of parameters.
+/// type's name, then each method's name and number of parameters.
 const JDK_METHODS: [(&str, &[(&str, usize)]); 14] = [
-    ("Runnable", &[("run", 0)]),
-    ("Thread", &[("run", 0)]),
-    ("Callable", &[("call", 0)]),
-    ("Comparator", &[("compare", 2)]),
-    ("Comparable", &[("compareTo", 1)]),
-    ("Iterable", &[("iterator", 0)]),
-    ("Iterator", &[("hasNext", 0), ("next", 0), ("remove", 0)]),
-    ("Closeable", &[("close", 0)]),
-    ("AutoCloseable", &[("close", 0)]),
+    ("java.lang.Runnable", &[("run", 0)]),
+    ("java.lang.Thread", &[("run", 0)]),
+    ("java.util.concurrent.Callable", &[("call", 0)]),
+    ("java.util.Comparator", &[("compare", 2)]),
+    ("java.lang.Comparable", &[("compareTo", 1)]),
+    ("java.lang.Iterable", &[("iterator", 0)]),
     (
-        "InputStream",
+        "java.util.Iterator",
+        &[("hasNext", 0), ("next", 0), ("remove", 0)],
+    ),
+    ("java.io.Closeable", &[("close", 0)]),
+    ("java.lang.AutoCloseable", &[("close", 0)]),
+    (
+        "java.io.InputStream",
         &[
             ("read", 0),
             ("read", 1),
@@ -1575,19 +1578,63 @@ const JDK_METHODS: [(&str, &[(&str, usize)]); 14] = [
         ],
     ),
     (
-        "OutputStream",
+        "java.io.OutputStream",
         &[("write", 1), ("write", 3), ("flush", 0), ("close", 0)],
     ),
     (
-        "Reader",
+        "java.io.Reader",
         &[("read", 0), ("read", 1), ("read", 3), ("close", 0)],
     ),
     (
-        "Writer",
+        "java.io.Writer",
         &[("write", 1), ("write", 3), ("flush", 0), ("close", 0)],
     ),
-    ("Supplier", &[("get", 0)]),
+    ("java.util.function.Supplier", &[("get", 0)]),
 ];
+
+/// Methods that are protected where a class PMD knows declares them, so
+/// that a public one of that shape in a subclass was made public there.
+const PROTECTED_METHODS: [(&str, &[(&str, usize)]); 5] = [
+    (
+        "java.lang.ClassLoader",
+        &[
+            ("findClass", 1),
+            ("loadClass", 2),
+            ("findResource", 1),
+            ("findResources", 1),
+        ],
+    ),
+    // It makes `findResource` and `findResources` public itself.
+    (
+        "java.net.URLClassLoader",
+        &[("findClass", 1), ("loadClass", 2)],
+    ),
+    ("java.lang.ThreadLocal", &[("initialValue", 0)]),
+    ("java.util.LinkedHashMap", &[("removeEldestEntry", 1)]),
+    (
+        "com.google.common.util.concurrent.AbstractFuture",
+        &[("set", 1), ("setException", 1), ("setFuture", 1)],
+    ),
+];
+
+/// Whether a table of methods has `name` with `arity` parameters for the
+/// class written as `written`, going by the file's imports.
+fn listed(
+    table: &[(&str, &[(&str, usize)])],
+    root: &SyntaxNode,
+    written: &str,
+    name: &str,
+    arity: usize,
+) -> bool {
+    table.iter().any(|(class, methods)| {
+        methods.contains(&(name, arity))
+            && (classes::refers_to(root, written, class)
+                // A name that nothing imports is of the file's own package.
+                || class.rsplit_once('.').is_some_and(|(package, simple)| {
+                    written == simple && ast::package_name(root) == package
+                }))
+    })
+}
 
 /// Whether the method `name` with `arity` parameters that a type body's
 /// owner inherits is public: `None` where neither the file nor the JDK's
@@ -1600,16 +1647,16 @@ fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize, depth: usiz
     let mut found = None;
     for parent in supertypes(owner) {
         let simple = classes::simple_name(&parent);
-        if JDK_METHODS
-            .iter()
-            .any(|(ty, methods)| *ty == simple && methods.contains(&(name, arity)))
-        {
+        if listed(&JDK_METHODS, &root, &parent, name, arity) {
             return Some(true);
         }
-        for ty in root
-            .descendants()
-            .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
-        {
+        if listed(&PROTECTED_METHODS, &root, &parent, name, arity) {
+            found = Some(false);
+        }
+        // A type of the same name as the owner is one from elsewhere.
+        for ty in root.descendants().filter(|node| {
+            node.kind().is_type_decl() && ast::name_text(node) == simple && node != owner
+        }) {
             let implicit = ast::is_interface(&ty);
             let declared = members_of(&ty, METHOD_DECL)
                 .into_iter()
@@ -1641,7 +1688,7 @@ fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize, depth: usiz
 /// choice but to be public: it has the shape of a public method of
 /// `Object` or of a supertype the file shows, or, where the file does not
 /// show what it overrides, it is marked `@Override`.
-fn overrides_public(method: &SyntaxNode, owner: &SyntaxNode) -> bool {
+fn overrides_public(ctx: &Context<'_>, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
     if ast::has_modifier(method, STATIC_KW) {
         return false;
     }
@@ -1661,10 +1708,13 @@ fn overrides_public(method: &SyntaxNode, owner: &SyntaxNode) -> bool {
         return public;
     }
     // `clone` and `finalize` are protected in `Object`: overriding those
-    // is a choice to widen them.
+    // is a choice to widen them. No class of the JDK widens `finalize`.
+    let extends_jdk = || {
+        classes::superclass(owner).is_some_and(|parent| super::needless::is_jdk_class(ctx, &parent))
+    };
     let protected_in_object = arity == 0
         && matches!(name.as_str(), "clone" | "finalize")
-        && child_node(owner, EXTENDS_CLAUSE).is_none()
+        && (child_node(owner, EXTENDS_CLAUSE).is_none() || (name == "finalize" && extends_jdk()))
         && owner.kind() != NEW_EXPR;
     ast::has_annotation(method, "Override") && !protected_in_object
 }
@@ -1693,7 +1743,7 @@ impl Rule for PublicMemberInNonPublicType {
         &PUBLIC_MEMBER_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_member = matches!(
             node.kind(),
             FIELD_DECL
@@ -1714,7 +1764,7 @@ impl Rule for PublicMemberInNonPublicType {
             return;
         }
         if node.kind() == METHOD_DECL
-            && (overrides_public(node, &owner) || classes::is_main_method(node))
+            && (overrides_public(ctx, node, &owner) || classes::is_main_method(node))
         {
             return;
         }

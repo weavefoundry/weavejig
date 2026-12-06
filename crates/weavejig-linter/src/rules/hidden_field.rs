@@ -20,6 +20,8 @@ static META: RuleMeta = RuleMeta::new(
 .checkstyle("HiddenField")
 .opt_in()
 .options(&[
+OptionSpec { name: "tokens", default: OptionDefault::List(&["variable", "parameter", "pattern-variable", "lambda", "record-component"]), help: "what is checked: `variable` (local variables), `parameter`, `pattern-variable`, `lambda` (parameters written without a type)" },
+
     OptionSpec {
         name: "ignore-constructor-parameter",
         default: OptionDefault::Bool(false),
@@ -149,9 +151,13 @@ fn is_setter(method: &SyntaxNode, name: &str, returns_own_class: bool) -> bool {
         return false;
     };
     let returns = ast::compact(&ty);
+    // Its class, or one around that; with type arguments or without.
+    let returns = returns.split('<').next().unwrap_or(&returns);
     returns == "void"
         || (returns_own_class
-            && ast::owner(method).is_some_and(|owner| ast::name_text(&owner) == returns))
+            && method
+                .ancestors()
+                .any(|outer| outer.kind().is_type_decl() && ast::name_text(&outer) == returns))
 }
 
 impl HiddenField {
@@ -163,6 +169,26 @@ impl HiddenField {
         out: &mut Vec<Diagnostic>,
     ) {
         let text = name.text();
+        let token = match binding.kind() {
+            LOCAL_VAR_DECL => "variable",
+            TYPE_PATTERN => "pattern-variable",
+            // The one parameter of a lambda, written without parentheses.
+            _ if binding
+                .parent()
+                .is_some_and(|parent| parent.kind() == LAMBDA_EXPR) =>
+            {
+                "lambda"
+            }
+            _ => "parameter",
+        };
+        if !ctx
+            .options
+            .list("tokens")
+            .iter()
+            .any(|wanted| wanted == token)
+        {
+            return;
+        }
         let in_static = in_static_context(binding);
         if ctx.options.matches("ignore-format", text) || !hides_field(binding, text, in_static) {
             return;

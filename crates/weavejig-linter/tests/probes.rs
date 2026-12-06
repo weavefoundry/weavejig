@@ -14,13 +14,20 @@ fn probes_dir() -> PathBuf {
 }
 
 /// Rules the probes cannot trip with default options: a file would have to
-/// be thousands of lines long, or the rule does nothing until configured.
-/// They are tested in `rules.rs`.
-const NOT_PROBED: [&str; 6] = [
+/// be thousands of lines long, the rule does nothing until configured, or
+/// what it reports does not compile. They are tested in `rules.rs` and
+/// `takeover.rs`.
+const NOT_PROBED: [&str; 12] = [
     "file-length",
+    "header",
     "illegal-instantiation",
     "illegal-token-text",
+    "import-control",
     "method-length",
+    "package-annotation",
+    "regexp-header",
+    "regexp-multiline",
+    "regexp-on-filename",
     "regexp-singleline",
     "regexp-singleline-java",
 ];

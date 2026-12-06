@@ -10,6 +10,10 @@ use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 /// unless the `option` option is `text`: then a block with a comment that
 /// says why it is empty is let be.
 ///
+/// `tokens` chooses the blocks. Three more can be asked for: `catch`, and
+/// `case` and `default`, for the block a group or rule of a `switch`
+/// starts with.
+///
 /// `catch` blocks have a rule of their own, `empty-catch-block`, and an
 /// empty method body is often right.
 ///
@@ -22,11 +26,30 @@ static META: RuleMeta = RuleMeta::new(
     "blocks of control statements and initializers should not be empty",
 )
 .checkstyle("EmptyBlock")
-.options(&[OptionSpec {
-    name: "option",
-    default: OptionDefault::Str("statement"),
-    help: "what a block must have: `statement`, or `text` to accept a comment as well",
-}]);
+.options(&[
+    OptionSpec {
+        name: "option",
+        default: OptionDefault::Str("statement"),
+        help: "what a block must have: `statement`, or `text` to accept a comment as well",
+    },
+    OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&[
+            "while",
+            "try",
+            "finally",
+            "do",
+            "if",
+            "else",
+            "for",
+            "instance-init",
+            "static-init",
+            "switch",
+            "synchronized",
+        ]),
+        help: "the blocks to check: those of the default, `catch`, `case` or `default`",
+    },
+]);
 
 impl Rule for EmptyBlock {
     fn meta(&self) -> &'static RuleMeta {
@@ -34,24 +57,57 @@ impl Rule for EmptyBlock {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        let what = match node.kind() {
+        // What the block is called in `tokens`, and in the message.
+        let (token, what) = match node.kind() {
             SWITCH_BLOCK => match node.parent().map(|parent| parent.kind()) {
-                Some(SWITCH_STMT) => "switch",
+                Some(SWITCH_STMT) => ("switch", "switch"),
                 _ => return,
             },
-            BLOCK => match node.parent().map(|parent| parent.kind()) {
-                Some(IF_STMT) => "if",
-                Some(WHILE_STMT) => "while",
-                Some(DO_STMT) => "do",
-                Some(FOR_STMT | FOREACH_STMT) => "for",
-                Some(TRY_STMT) => "try",
-                Some(FINALLY_CLAUSE) => "finally",
-                Some(SYNCHRONIZED_STMT) => "synchronized",
-                Some(INITIALIZER_BLOCK) => "initializer",
-                _ => return,
-            },
+            BLOCK => {
+                let Some(parent) = node.parent() else {
+                    return;
+                };
+                match parent.kind() {
+                    IF_STMT if is_else_branch(node) => ("else", "else"),
+                    IF_STMT => ("if", "if"),
+                    WHILE_STMT => ("while", "while"),
+                    DO_STMT => ("do", "do"),
+                    FOR_STMT | FOREACH_STMT => ("for", "for"),
+                    TRY_STMT => ("try", "try"),
+                    CATCH_CLAUSE => ("catch", "catch"),
+                    FINALLY_CLAUSE => ("finally", "finally"),
+                    SYNCHRONIZED_STMT => ("synchronized", "synchronized"),
+                    INITIALIZER_BLOCK if ast::has_modifier(&parent, STATIC_KW) => {
+                        ("static-init", "initializer")
+                    }
+                    INITIALIZER_BLOCK => ("instance-init", "initializer"),
+                    // The block a group or a rule of a `switch` starts with.
+                    SWITCH_GROUP | SWITCH_RULE => {
+                        let first = parent
+                            .children()
+                            .find(|child| child.kind() != CASE_LABEL)
+                            .is_some_and(|first| first == *node);
+                        let label = parent
+                            .children()
+                            .filter(|child| child.kind() == CASE_LABEL)
+                            .last();
+                        match label {
+                            Some(_) if !first => return,
+                            Some(label) if child_token(&label, DEFAULT_KW).is_some() => {
+                                ("default", "default")
+                            }
+                            Some(_) => ("case", "case"),
+                            None => return,
+                        }
+                    }
+                    _ => return,
+                }
+            }
             _ => return,
         };
+        if !ctx.options.list("tokens").iter().any(|name| name == token) {
+            return;
+        }
         if node.children().next().is_some() {
             return;
         }
@@ -63,11 +119,6 @@ impl Rule for EmptyBlock {
         }
         let Some(open) = child_token(node, L_BRACE) else {
             return;
-        };
-        let what = match (what, open.prev_sibling_or_token()) {
-            // The block after `else` is a child of the `if` statement too.
-            ("if", _) if is_else_branch(node) => "else",
-            (what, _) => what,
         };
         out.push(Diagnostic::new(
             &META,
@@ -214,11 +265,20 @@ impl Rule for EmptyControlStatement {
                             .collect()
                     })
                     .unwrap_or_default();
-                let only_opened = !resources.is_empty()
-                    && resources.iter().all(|resource| {
-                        child_token(resource, IDENT)
-                            .is_some_and(|name| is_meant_unused(name.text()))
-                    });
+                // PMD goes by the first resource: one that says by its
+                // name that it is only opened and closed, or that a later
+                // resource is made from, explains the empty body.
+                let only_opened = resources.first().is_some_and(|first| {
+                    child_token(first, IDENT).is_some_and(|name| {
+                        is_meant_unused(name.text())
+                            || resources.iter().skip(1).any(|later| {
+                                later.descendants().any(|used| {
+                                    used.kind() == NAME_EXPR
+                                        && used.text().to_string().trim() == name.text()
+                                })
+                            })
+                    })
+                });
                 if !only_opened
                     && let Some(block) = child_node(node, BLOCK)
                     && empty(&block)

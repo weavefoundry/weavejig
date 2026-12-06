@@ -2,7 +2,7 @@
 //! as one file shows. Private members and local variables cannot be used
 //! from anywhere else, so one file is enough to tell.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::usages::{self, Access};
@@ -243,10 +243,40 @@ fn field_uses(root: &SyntaxNode, declarator: &SyntaxNode, owner: &SyntaxNode) ->
 /// sign of a value that was meant to be used and was not.
 pub(crate) struct UnusedLocalVariable;
 
-static LOCAL_META: RuleMeta =
-    RuleMeta::new("unused-local-variable", "local variables should be used")
-        .pmd("bestpractices", "UnusedLocalVariable")
-        .opt_in();
+static LOCAL_META: RuleMeta = RuleMeta::new(
+    "unused-local-variable",
+    "local variables should be used",
+)
+.pmd("bestpractices", "UnusedLocalVariable")
+.checkstyle_configured("UnusedLocalVariable")
+.opt_in()
+.options(&[
+    OptionSpec {
+        name: "ignored-names",
+        default: OptionDefault::Regex("^(ignored|unused)"),
+        help: "names that say a variable is not meant to be used, by a pattern found in them",
+    },
+    OptionSpec {
+        name: "allow-unnamed-variables",
+        default: OptionDefault::Bool(true),
+        help: "whether a variable named `_` may go unused",
+    },
+    OptionSpec {
+        name: "respect-suppress-warnings",
+        default: OptionDefault::Bool(true),
+        help: "whether `@SuppressWarnings(\"unused\")`, on the variable or around it, excuses it",
+    },
+    OptionSpec {
+        name: "check-resources",
+        default: OptionDefault::Bool(true),
+        help: "whether the resources of a `try` are checked",
+    },
+    OptionSpec {
+        name: "compound-assignment-is-use",
+        default: OptionDefault::Bool(false),
+        help: "whether `x += 1` uses `x`, as it does not by itself",
+    },
+]);
 
 /// Whether `node` declares a local variable: a declarator of a local
 /// declaration (in a `for` too), a resource with a type, or a pattern.
@@ -266,16 +296,30 @@ impl Rule for UnusedLocalVariable {
         &LOCAL_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_local_declaration(node) {
             return;
         }
         let Some(name) = ast::name(node) else {
             return;
         };
-        if is_meant_unused(name.text())
-            || is_marked_unused(node)
-            || local_uses(node).iter().any(reads)
+        let excused = if name.text() == "_" {
+            // A pattern that names nothing has nothing to use.
+            node.kind() == TYPE_PATTERN || ctx.options.bool("allow-unnamed-variables")
+        } else {
+            ctx.options.matches("ignored-names", name.text())
+        };
+        let compound = ctx.options.bool("compound-assignment-is-use");
+        let used = |usage: &SyntaxNode| {
+            reads(usage)
+                || (compound
+                    && usages::access(usage) == Access::ReadWrite
+                    && around(usage).is_some_and(|expr| expr.kind() == ASSIGN_EXPR))
+        };
+        if excused
+            || (node.kind() == RESOURCE && !ctx.options.bool("check-resources"))
+            || (ctx.options.bool("respect-suppress-warnings") && is_marked_unused(node))
+            || local_uses(node).iter().any(used)
         {
             return;
         }
@@ -941,6 +985,401 @@ impl Rule for MethodArgumentCouldBeFinal {
                     name.text()
                 ),
             ));
+        }
+    }
+}
+
+// --- Local variables that never change ------------------------------------------
+
+/// A local variable whose value never changes can be declared `final`.
+/// This is Checkstyle's rule, which differs from
+/// `local-variable-could-be-final` in the details: it reports variables
+/// that are never read too, leaves the variables a `for` declares alone,
+/// and looks at parameters when asked.
+pub(crate) struct FinalLocalVariable;
+
+static FINAL_LOCAL_META: RuleMeta = RuleMeta::new(
+    "final-local-variable",
+    "local variables whose value never changes should be `final`",
+)
+.checkstyle("FinalLocalVariable")
+.opt_in()
+.options(&[
+    OptionSpec {
+        name: "validate-enhanced-for-loop-variable",
+        default: OptionDefault::Bool(false),
+        help: "check the variables of for-each loops too",
+    },
+    OptionSpec {
+        name: "validate-unnamed-variables",
+        default: OptionDefault::Bool(false),
+        help: "check variables named `_` too",
+    },
+    OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&["variable"]),
+        help: "what is checked: `variable` (local variables), `parameter` (parameters)",
+    },
+]);
+
+/// The child of `parent` that `node` is in.
+fn branch_of(parent: &SyntaxNode, node: &SyntaxNode) -> Option<(usize, SyntaxNode)> {
+    parent
+        .children()
+        .enumerate()
+        .find(|(_, child)| child.text_range().contains_range(node.text_range()))
+}
+
+impl FinalLocalVariable {
+    /// Whether two assignments are on branches of which, as Checkstyle
+    /// sees it, only one runs: the two sides of an `if` when both are in
+    /// braces, and any two cases of a `switch`, whether or not one falls
+    /// into the other. The two sides of `? :` are not.
+    fn are_exclusive(a: &SyntaxNode, b: &SyntaxNode) -> bool {
+        let Some(common) = a.ancestors().find(|node| {
+            node.text_range().contains_range(b.text_range()) && node != a && node != b
+        }) else {
+            return false;
+        };
+        let (Some((first, first_branch)), Some((second, second_branch))) =
+            (branch_of(&common, a), branch_of(&common, b))
+        else {
+            return false;
+        };
+        // In braces, or in those of an `else if` further down.
+        let braced = |branch: SyntaxNode, node: &SyntaxNode| {
+            let mut branch = branch;
+            loop {
+                match branch.kind() {
+                    BLOCK => return true,
+                    IF_STMT => match branch_of(&branch, node) {
+                        Some((index, inner)) if index > 0 => branch = inner,
+                        _ => return false,
+                    },
+                    _ => return false,
+                }
+            }
+        };
+        match common.kind() {
+            IF_STMT => {
+                first != second
+                    && first.min(second) > 0
+                    && braced(first_branch, a)
+                    && braced(second_branch, b)
+            }
+            SWITCH_BLOCK => first != second,
+            _ => false,
+        }
+    }
+
+    /// Whether an assignment is in the braces of an `if` that end by
+    /// throwing: Checkstyle then forgets it.
+    fn is_thrown_away(assignment: &SyntaxNode) -> bool {
+        assignment
+            .ancestors()
+            .find(|node| node.parent().is_some_and(|parent| parent.kind() == BLOCK))
+            .and_then(|statement| statement.parent())
+            .is_some_and(|block| {
+                block.parent().is_some_and(|outer| outer.kind() == IF_STMT)
+                    && ast::statements(&block)
+                        .last()
+                        .is_some_and(|last| last.kind() == THROW_STMT)
+            })
+    }
+
+    /// Whether the assignments to a variable declared without a value
+    /// leave it assigned at most once on every path.
+    fn is_assigned_once(declaration: &SyntaxNode, assignments: &[&SyntaxNode]) -> bool {
+        let Some(within) = usages::scope_of(declaration) else {
+            return false;
+        };
+        let counted: Vec<&SyntaxNode> = assignments
+            .iter()
+            .copied()
+            .filter(|assignment| !Self::is_thrown_away(assignment))
+            .collect();
+        assignments
+            .iter()
+            .all(|usage| usages::access(usage) == Access::Write && !may_repeat(usage, &within))
+            && counted.iter().enumerate().all(|(index, first)| {
+                counted[index + 1..]
+                    .iter()
+                    .all(|second| Self::are_exclusive(first, second))
+            })
+    }
+
+    /// The parameter of a `catch` that could be final: not final yet, and
+    /// of one type.
+    fn catch_candidate(catch: &SyntaxNode) -> Option<SyntaxNode> {
+        child_node(catch, PARAM).filter(|param| {
+            !ast::has_modifier(param, FINAL_KW) && child_node(param, UNION_TYPE).is_none()
+        })
+    }
+
+    /// The braces a `try` statement is in.
+    fn block_around(catch: &SyntaxNode) -> Option<SyntaxNode> {
+        catch
+            .parent()?
+            .ancestors()
+            .skip(1)
+            .find(|node| node.kind() == BLOCK)
+    }
+
+    /// Whether a later `catch` in the same braces has a parameter of the
+    /// same name. Checkstyle keeps one variable per name there, so only
+    /// the last of them is reported.
+    fn is_overshadowed(catch: &SyntaxNode, name: &str) -> bool {
+        let Some(block) = Self::block_around(catch) else {
+            return false;
+        };
+        block.descendants().any(|later| {
+            later.kind() == CATCH_CLAUSE
+                && later.text_range().start() > catch.text_range().start()
+                && Self::block_around(&later).as_ref() == Some(&block)
+                && Self::catch_candidate(&later)
+                    .and_then(|param| ast::name(&param))
+                    .is_some_and(|other| other.text() == name)
+        })
+    }
+
+    fn report(name: &SyntaxToken, out: &mut Vec<Diagnostic>) {
+        out.push(Diagnostic::new(
+            &FINAL_LOCAL_META,
+            name.text_range(),
+            format!(
+                "`{}` never changes and should be declared `final`",
+                name.text()
+            ),
+        ));
+    }
+}
+
+impl Rule for FinalLocalVariable {
+    fn meta(&self) -> &'static RuleMeta {
+        &FINAL_LOCAL_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let wants = |token: &str| {
+            ctx.options
+                .list("tokens")
+                .iter()
+                .any(|wanted| wanted == token)
+        };
+        let named = |name: &SyntaxToken| {
+            name.text() != "_" || ctx.options.bool("validate-unnamed-variables")
+        };
+        match node.kind() {
+            LOCAL_VAR_DECL if wants("variable") && !ast::has_modifier(node, FINAL_KW) => {
+                let in_for_each = match node.parent().map(|parent| parent.kind()) {
+                    Some(FOR_STMT) => return,
+                    Some(FOREACH_STMT) => {
+                        if !ctx.options.bool("validate-enhanced-for-loop-variable") {
+                            return;
+                        }
+                        true
+                    }
+                    _ => false,
+                };
+                for declarator in node
+                    .children()
+                    .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+                {
+                    let Some(name) = ast::name(&declarator).filter(named) else {
+                        continue;
+                    };
+                    let uses = local_uses(&declarator);
+                    let assignments: Vec<&SyntaxNode> =
+                        uses.iter().filter(|usage| writes(usage)).collect();
+                    let unchanged = if in_for_each || has_initializer(&declarator) {
+                        assignments.is_empty()
+                    } else {
+                        Self::is_assigned_once(&declarator, &assignments)
+                    };
+                    if unchanged {
+                        Self::report(&name, out);
+                    }
+                }
+            }
+            METHOD_DECL | CONSTRUCTOR_DECL if wants("parameter") && has_body(node) => {
+                for param in ast::params(node) {
+                    if ast::has_modifier(&param, FINAL_KW) {
+                        continue;
+                    }
+                    let Some(name) = ast::name(&param).filter(named) else {
+                        continue;
+                    };
+                    if !usages::uses(node, &param).iter().any(writes) {
+                        Self::report(&name, out);
+                    }
+                }
+            }
+            // The parameter of a `catch`, unless it is of several types,
+            // which makes it final already.
+            CATCH_CLAUSE if wants("parameter") => {
+                let Some(param) = Self::catch_candidate(node) else {
+                    return;
+                };
+                if let Some(name) = ast::name(&param).filter(named)
+                    && !usages::uses(node, &param).iter().any(writes)
+                    && !Self::is_overshadowed(node, name.text())
+                {
+                    Self::report(&name, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// --- Pattern variables, and parameters nothing reads --------------------------
+
+/// A pattern variable is the value that was tested, under the type it was
+/// found to have. Giving it another value leaves a name that says one
+/// thing and holds another.
+pub(crate) struct PatternVariableAssignment;
+
+static PATTERN_ASSIGNMENT_META: RuleMeta = RuleMeta::new(
+    "pattern-variable-assignment",
+    "the variables of `instanceof` patterns should not be assigned to",
+)
+.checkstyle("PatternVariableAssignment")
+.opt_in();
+
+impl Rule for PatternVariableAssignment {
+    fn meta(&self) -> &'static RuleMeta {
+        &PATTERN_ASSIGNMENT_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // The patterns of `case` labels are let be, as Checkstyle has it.
+        let tested = node.kind() == TYPE_PATTERN
+            && node
+                .ancestors()
+                .find(|outer| !matches!(outer.kind(), TYPE_PATTERN | RECORD_PATTERN))
+                .is_some_and(|outer| outer.kind() == INSTANCEOF_EXPR);
+        if !tested {
+            return;
+        }
+        for usage in pattern_uses(node) {
+            // Only an assignment that is a statement of its own, to the
+            // name as it stands.
+            let assigned = usage.parent().is_some_and(|assignment| {
+                assignment.kind() == ASSIGN_EXPR
+                    && assignment.children().next().as_ref() == Some(&usage)
+                    && assignment
+                        .parent()
+                        .is_some_and(|statement| statement.kind() == EXPR_STMT)
+            });
+            if assigned {
+                out.push(Diagnostic::new(
+                    &PATTERN_ASSIGNMENT_META,
+                    usage.text_range(),
+                    format!(
+                        "the pattern variable `{}` is assigned to: use a variable of its own",
+                        ast::name_text(node)
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+/// Whether nothing takes the value of a parameter in `within`: it is not
+/// named there, or only to be given another value.
+fn is_never_read(within: &SyntaxNode, param: &SyntaxNode) -> bool {
+    usages::uses(within, param)
+        .iter()
+        .all(|usage| usages::access(usage) == Access::Write)
+}
+
+/// A `catch` that does nothing with the exception it caught can say so by
+/// naming it `_` (Java 22), and the reader need not look for where it is
+/// used.
+pub(crate) struct UnusedCatchParameterShouldBeUnnamed;
+
+static UNUSED_CATCH_META: RuleMeta = RuleMeta::new(
+    "unused-catch-parameter-should-be-unnamed",
+    "a `catch` parameter that is not used should be named `_`",
+)
+.checkstyle("UnusedCatchParameterShouldBeUnnamed")
+.opt_in();
+
+impl Rule for UnusedCatchParameterShouldBeUnnamed {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNUSED_CATCH_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != CATCH_CLAUSE {
+            return;
+        }
+        let Some(param) = child_node(node, PARAM) else {
+            return;
+        };
+        let Some(name) = ast::name(&param) else {
+            return;
+        };
+        if name.text() != "_" && is_never_read(node, &param) {
+            // Reported where the parameter starts, as Checkstyle has it.
+            let at = first_token(&param).map_or(name.text_range(), |token| token.text_range());
+            out.push(Diagnostic::new(
+                &UNUSED_CATCH_META,
+                at,
+                format!(
+                    "the `catch` parameter `{}` is not used: name it `_`",
+                    name.text()
+                ),
+            ));
+        }
+    }
+}
+
+/// A lambda has to take every parameter of the method it stands for, used
+/// or not. Naming the ones it does not use `_` (Java 22) says which they
+/// are.
+pub(crate) struct UnusedLambdaParameterShouldBeUnnamed;
+
+static UNUSED_LAMBDA_META: RuleMeta = RuleMeta::new(
+    "unused-lambda-parameter-should-be-unnamed",
+    "a lambda parameter that is not used should be named `_`",
+)
+.checkstyle("UnusedLambdaParameterShouldBeUnnamed")
+.opt_in();
+
+impl Rule for UnusedLambdaParameterShouldBeUnnamed {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNUSED_LAMBDA_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != LAMBDA_EXPR {
+            return;
+        }
+        let params: Vec<SyntaxNode> = match child_node(node, LAMBDA_PARAMS) {
+            Some(list) => list
+                .children()
+                .filter(|child| child.kind() == PARAM)
+                .collect(),
+            None => node
+                .children()
+                .filter(|child| child.kind() == PARAM)
+                .collect(),
+        };
+        for param in params {
+            let Some(name) = ast::name(&param) else {
+                continue;
+            };
+            if name.text() != "_" && is_never_read(node, &param) {
+                out.push(Diagnostic::new(
+                    &UNUSED_LAMBDA_META,
+                    name.text_range(),
+                    format!(
+                        "the lambda parameter `{}` is not used: name it `_`",
+                        name.text()
+                    ),
+                ));
+            }
         }
     }
 }

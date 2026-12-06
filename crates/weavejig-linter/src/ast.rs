@@ -5,7 +5,7 @@
 //! shapes names, so that rules do not each index into children.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node,
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
     significant_children,
 };
 
@@ -205,6 +205,21 @@ pub(crate) fn is_literal(expr: &SyntaxNode, kind: SyntaxKind) -> bool {
 /// direct child tokens, which are several for a shift (`>` `>`).
 pub(crate) fn operator(expr: &SyntaxNode) -> String {
     tokens(expr).map(|token| token.text().to_string()).collect()
+}
+
+/// The token Checkstyle has an expression at, which is where it reports
+/// one: the root of its tree. For `a + b` that is the `+`, for `a.b` the
+/// dot, for a call its `(`; an expression that starts with what makes it
+/// what it is (`new`, a cast, a literal) is at its first token.
+pub(crate) fn root_token(expr: &SyntaxNode) -> Option<SyntaxToken> {
+    match expr.kind() {
+        BINARY_EXPR | ASSIGN_EXPR | INSTANCEOF_EXPR | POSTFIX_EXPR | CONDITIONAL_EXPR
+        | FIELD_ACCESS | ARRAY_ACCESS | LAMBDA_EXPR | METHOD_REF | CLASS_LITERAL => {
+            tokens(expr).next()
+        }
+        METHOD_CALL => child_node(expr, ARG_LIST).and_then(|list| first_token(&list)),
+        _ => first_token(expr),
+    }
 }
 
 /// The name a method call invokes, and its argument list.
@@ -430,4 +445,43 @@ pub(crate) fn has_annotation_written(node: &SyntaxNode, names: &[String]) -> boo
     annotations(node)
         .iter()
         .any(|annotation| names.contains(&annotation_name(annotation)))
+}
+
+/// The kind of declaration a node is, as the `tokens` options of rules
+/// name them. A resource that only names a variable declares nothing.
+pub(crate) fn declaration_kind(node: &SyntaxNode) -> Option<&'static str> {
+    let in_kind = |kind: SyntaxKind| {
+        node.parent()
+            .and_then(|list| list.parent())
+            .is_some_and(|holder| holder.kind() == kind)
+    };
+    Some(match node.kind() {
+        CLASS_DECL => "class",
+        INTERFACE_DECL => "interface",
+        ENUM_DECL => "enum",
+        ANNOTATION_TYPE_DECL => "annotation",
+        RECORD_DECL => "record",
+        ENUM_CONSTANT => "enum-constant",
+        METHOD_DECL if owner(node).is_some_and(|ty| ty.kind() == ANNOTATION_TYPE_DECL) => {
+            "annotation-field"
+        }
+        METHOD_DECL => "method",
+        CONSTRUCTOR_DECL if child_node(node, PARAM_LIST).is_none() => "compact-constructor",
+        CONSTRUCTOR_DECL => "constructor",
+        FIELD_DECL | LOCAL_VAR_DECL => "variable",
+        PARAM if in_kind(RECORD_DECL) => "record-component",
+        PARAM => "parameter",
+        TYPE_PATTERN => "pattern-variable",
+        RESOURCE => "resource",
+        LAMBDA_EXPR => "lambda",
+        INITIALIZER_BLOCK if has_modifier(node, STATIC_KW) => "static-init",
+        INITIALIZER_BLOCK => "instance-init",
+        _ => return None,
+    })
+}
+
+/// Whether a rule's `tokens` option names the kind of declaration `node`
+/// is.
+pub(crate) fn in_tokens(tokens: &[String], node: &SyntaxNode) -> bool {
+    declaration_kind(node).is_some_and(|kind| tokens.iter().any(|token| token == kind))
 }

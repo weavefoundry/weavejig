@@ -23,10 +23,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use regex::Regex;
 use roxmltree::{Document, Node, ParsingOptions};
 use weavejig_linter::{
-    CHECKSTYLE_LAYOUT_CHECKS, OptionDefault, PMD_NEAR_RULES, PMD_TYPE_RULES, RuleMeta, all_rules,
+    CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_NEAR_RULES,
+    PMD_TYPE_RULES, Pattern, RuleMeta, all_rules, checkstyle_class_name,
 };
 
 /// The result of a migration.
@@ -66,16 +66,25 @@ struct Plan {
     suppressions: Vec<(String, Vec<String>)>,
     /// Suppressions files to read once every module has been seen, since
     /// they may name modules by `id`.
-    suppression_files: Vec<String>,
+    /// With each, whether the configuration says it need not be there.
+    suppression_files: Vec<(String, bool)>,
     layout: BTreeSet<String>,
+    /// Checks of files that are not Java.
+    other_files: BTreeSet<String>,
     no_rule: BTreeSet<String>,
     /// The PMD rules converted so far, each with the options it was given.
     pmd: Vec<(String, Instance)>,
     /// Rules of PMD that cannot be had without the types of the program.
     needs_types: BTreeSet<String>,
     notes: Vec<String>,
-    messages: bool,
-    severities: bool,
+    /// The severity the modules being converted have unless they say
+    /// otherwise: that of the `Checker` or `TreeWalker` around them.
+    severity: Option<String>,
+    /// The comment filters, as tables of `suppression-comments`.
+    comments: Vec<Instance>,
+    /// The properties a configuration may refer to as `${name}`, as they
+    /// are set where Checkstyle is run.
+    properties: Vec<(String, String)>,
 }
 
 impl Plan {
@@ -94,7 +103,20 @@ pub type ReadFile<'a> = &'a dyn Fn(&Path) -> Option<String>;
 /// Converts configuration files of Checkstyle and PMD, each given with its
 /// path, into one `weavejig.toml`.
 pub fn migrate(inputs: &[(PathBuf, String)], read: ReadFile<'_>) -> Result<Migration> {
-    let mut plan = Plan::default();
+    migrate_with(inputs, &[], read)
+}
+
+/// As [`migrate`], with the properties that the build of a project gives
+/// Checkstyle: a configuration can refer to them as `${name}`.
+pub fn migrate_with(
+    inputs: &[(PathBuf, String)],
+    properties: &[(String, String)],
+    read: ReadFile<'_>,
+) -> Result<Migration> {
+    let mut plan = Plan {
+        properties: properties.to_vec(),
+        ..Plan::default()
+    };
     for (path, text) in inputs {
         let options = ParsingOptions {
             allow_dtd: true,
@@ -105,9 +127,9 @@ pub fn migrate(inputs: &[(PathBuf, String)], read: ReadFile<'_>) -> Result<Migra
         let root = document.root_element();
         match root.tag_name().name() {
             "module" => {
-                checkstyle_module(root, path, &mut plan);
-                for file in std::mem::take(&mut plan.suppression_files) {
-                    suppressions_file(&file, path, read, &mut plan);
+                checkstyle_module(root, path, read, &mut plan);
+                for (file, optional) in std::mem::take(&mut plan.suppression_files) {
+                    suppressions_file(&file, optional, path, read, &mut plan);
                 }
             }
             "ruleset" => pmd_ruleset(root, &mut plan),
@@ -139,12 +161,34 @@ fn rule_for_check(check: &str) -> Option<&'static RuleMeta> {
     all_rules()
         .iter()
         .map(|rule| rule.meta())
-        .find(|meta| meta.checkstyle == Some(check))
+        .find(|meta| meta.checkstyle_check() == Some(check))
 }
 
-/// The properties of a module, with `${config_loc}` replaced by the
-/// directory of the configuration file, and any other `${...}` by the
-/// property's `default`, if it has one.
+/// `value` with each `${name}` that is known replaced by what it stands
+/// for.
+fn expanded(value: &str, known: &[(String, String)]) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find("${") {
+        let Some(len) = rest[at..].find('}') else {
+            break;
+        };
+        let name = &rest[at + 2..at + len];
+        out.push_str(&rest[..at]);
+        match known.iter().find(|(known, _)| known == name) {
+            Some((_, value)) => out.push_str(value),
+            None => out.push_str(&rest[at..=at + len]),
+        }
+        rest = &rest[at + len + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The properties of a module, with each `${name}` replaced by the
+/// property it names: those that were given, and `${config_loc}`, the
+/// directory of the configuration file. A value that names another takes
+/// the property's `default`, if it has one.
 fn properties(module: Node<'_, '_>, path: &Path, plan: &mut Plan) -> Vec<(String, String)> {
     let config_loc = path
         .parent()
@@ -161,23 +205,36 @@ fn properties(module: Node<'_, '_>, path: &Path, plan: &mut Plan) -> Vec<(String
         else {
             continue;
         };
-        let mut value = value.replace("${config_loc}", &config_loc);
+        let mut value = expanded(value, &plan.properties);
+        value = value.replace("${config_loc}", &config_loc);
         if value.contains("${") {
             match property.attribute("default") {
                 Some(default) => value = default.to_string(),
                 None => plan.note(format!(
-                    "`{}` of `{}` is `{value}`, which depends on a property that is set where Checkstyle is run; it was taken as written",
+                    "`{}` of `{}` is `{value}`, which depends on a property that is set where Checkstyle is run; it was taken as written (`--property name=value` sets one)",
                     name,
                     check_name(module)
                 )),
             }
         }
-        found.push((name.to_string(), value));
+        // A property that is given again adds to the value it has: Checkstyle
+        // joins the two with a comma, which makes one list of them (and of a
+        // number something it refuses to start with).
+        match found
+            .iter_mut()
+            .find(|(known, _): &&mut (String, String)| known == name)
+        {
+            Some((_, whole)) => {
+                whole.push(',');
+                whole.push_str(&value);
+            }
+            None => found.push((name.to_string(), value)),
+        }
     }
     found
 }
 
-fn checkstyle_module(module: Node<'_, '_>, path: &Path, plan: &mut Plan) {
+fn checkstyle_module(module: Node<'_, '_>, path: &Path, read: ReadFile<'_>, plan: &mut Plan) {
     let name = check_name(module);
     let children = || {
         module
@@ -189,12 +246,10 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, plan: &mut Plan) {
             // The properties are read before the modules inside, which
             // some of them apply to.
             let outer_tab_width = plan.tab_width;
+            let outer_severity = plan.severity.clone();
             for (property, value) in properties(module, path, plan) {
                 match property.as_str() {
-                    "severity" if value.eq_ignore_ascii_case("ignore") => plan.note(format!(
-                        "`{name}` has severity `ignore`, which switches its checks off unless they say otherwise; they were converted all the same"
-                    )),
-                    "severity" => {}
+                    "severity" => plan.severity = Some(value.trim().to_ascii_lowercase()),
                     // `LineLength` is a file check under `Checker`, and
                     // measures with its tab width.
                     "tabWidth" if name == "Checker" => match value.trim().parse() {
@@ -203,31 +258,40 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, plan: &mut Plan) {
                             "the value `{value}` of `Checker.tabWidth` is not a number; it was left out"
                         )),
                     },
+                    // Which files are read is for `exclude` and the command
+                    // line to say.
+                    "fileExtensions" => {}
                     _ => plan.note(format!(
                         "the property `{property}` of `{name}` (`{value}`) has no counterpart; it was left out"
                     )),
                 }
             }
             for child in children() {
-                checkstyle_module(child, path, plan);
+                checkstyle_module(child, path, read, plan);
             }
             plan.tab_width = outer_tab_width;
+            plan.severity = outer_severity;
         }
-        // What WeaveJig does without being told: `@SuppressWarnings` and
-        // `CHECKSTYLE:OFF` comments.
-        "SuppressWarningsFilter" | "SuppressWarningsHolder" | "SuppressionCommentFilter" => {
+        // What WeaveJig does without being told: `@SuppressWarnings`.
+        "SuppressWarningsFilter" | "SuppressWarningsHolder" => {
             if !properties(module, path, plan).is_empty() {
                 plan.note(format!(
-                    "`{name}` is built in, but without its properties: only `@SuppressWarnings` and `CHECKSTYLE:OFF` / `CHECKSTYLE:ON` comments suppress"
+                    "`{name}` is built in, but without its properties: `@SuppressWarnings` suppresses by the names of checks only"
                 ));
             }
         }
+        "SuppressionCommentFilter"
+        | "SuppressWithNearbyCommentFilter"
+        | "SuppressWithPlainTextCommentFilter"
+        | "SuppressWithNearbyTextFilter" => comment_filter(module, &name, path, plan),
         "SuppressionFilter" => {
-            let file = properties(module, path, plan)
-                .into_iter()
-                .find(|(name, _)| name == "file");
+            let properties = properties(module, path, plan);
+            let optional = properties
+                .iter()
+                .any(|(name, value)| name == "optional" && value.trim() == "true");
+            let file = properties.into_iter().find(|(name, _)| name == "file");
             if let Some((_, file)) = file {
-                plan.suppression_files.push(file);
+                plan.suppression_files.push((file, optional));
             }
         }
         "BeforeExecutionExclusionFileFilter" => {
@@ -243,12 +307,97 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, plan: &mut Plan) {
         _ if CHECKSTYLE_LAYOUT_CHECKS.contains(&name.as_str()) => {
             plan.layout.insert(name);
         }
+        _ if CHECKSTYLE_OTHER_FILE_CHECKS.contains(&name.as_str()) => {
+            plan.other_files.insert(name);
+        }
         _ => match rule_for_check(&name) {
-            Some(meta) => check(module, meta, path, plan),
+            Some(meta) => check(module, meta, path, read, plan),
             None => {
                 plan.no_rule.insert(name);
             }
         },
+    }
+}
+
+/// A filter that suppresses by what comments say: an entry of
+/// `suppression-comments`.
+fn comment_filter(module: Node<'_, '_>, name: &str, path: &Path, plan: &mut Plan) {
+    let text = matches!(
+        name,
+        "SuppressWithPlainTextCommentFilter" | "SuppressWithNearbyTextFilter"
+    );
+    let near = matches!(
+        name,
+        "SuppressWithNearbyCommentFilter" | "SuppressWithNearbyTextFilter"
+    );
+    // The patterns, with Checkstyle's defaults.
+    let (mut off, mut on) = if text {
+        (
+            "// CHECKSTYLE:OFF".to_string(),
+            "// CHECKSTYLE:ON".to_string(),
+        )
+    } else {
+        ("CHECKSTYLE:OFF".to_string(), "CHECKSTYLE:ON".to_string())
+    };
+    let mut comment = r"SUPPRESS CHECKSTYLE (\w+)".to_string();
+    let mut checks = ".*".to_string();
+    let mut lines = "0".to_string();
+    let mut ids = None;
+    let mut line_comments = true;
+    let mut block_comments = true;
+    for (property, value) in properties(module, path, plan) {
+        match property.as_str() {
+            "offCommentFormat" => off = value,
+            "onCommentFormat" => on = value,
+            "commentFormat" | "nearbyTextPattern" => comment = value,
+            "checkFormat" | "checkPattern" => checks = value,
+            "influenceFormat" | "lineRange" => lines = value,
+            "idFormat" | "idPattern" => ids = Some(value),
+            "checkCPP" => line_comments = value.trim() != "false",
+            "checkC" => block_comments = value.trim() != "false",
+            // What a rule says is its own; a filter cannot go by it.
+            "messageFormat" | "messagePattern" => {
+                plan.note(format!(
+                    "`{name}` suppresses by message (`{value}`), which has no counterpart; it was left out"
+                ));
+                return;
+            }
+            _ => plan.note(format!(
+                "the property `{property}` of `{name}` (`{value}`) has no counterpart; it was left out"
+            )),
+        }
+    }
+    let patterns: &[&String] = if near { &[&comment] } else { &[&off, &on] };
+    if !patterns
+        .iter()
+        .all(|pattern| usable_regex(pattern, name, plan))
+    {
+        return;
+    }
+    let mut entry: Instance = if near {
+        let mut entry = vec![("near", Value::Str(comment))];
+        if lines.trim() != "0" {
+            entry.push(("lines", Value::Str(lines)));
+        }
+        entry
+    } else {
+        vec![("off", Value::Str(off)), ("on", Value::Str(on))]
+    };
+    entry.push(("checks", Value::Str(checks)));
+    if let Some(ids) = ids {
+        entry.push(("ids", Value::Str(ids)));
+    }
+    if !line_comments {
+        entry.push(("line-comments", Value::Bool(false)));
+    }
+    if !block_comments {
+        entry.push(("block-comments", Value::Bool(false)));
+    }
+    if text {
+        entry.push(("text", Value::Bool(true)));
+    }
+    if !plan.comments.contains(&entry) {
+        plan.comments.push(entry);
     }
 }
 
@@ -270,21 +419,44 @@ fn kebab(camel: &str) -> String {
 
 /// Properties whose option has another name than the property's in kebab
 /// case.
-const ALIASES: [(&str, &str, &str); 2] = [
+const ALIASES: [(&str, &str, &str); 3] = [
+    (
+        "VisibilityModifier",
+        "ignoreAnnotationCanonicalNames",
+        "ignore-annotations",
+    ),
     ("IllegalImport", "illegalPkgs", "packages"),
     ("IllegalImport", "illegalClasses", "classes"),
 ];
 
 /// Options that are regular expressions which Checkstyle requires to match
 /// the whole of a name, where WeaveJig looks for a match anywhere.
-const WHOLE_MATCH: [(&str, &str); 2] = [
+const WHOLE_MATCH: [(&str, &str); 3] = [
     ("javadoc-variable", "ignore-name-pattern"),
+    ("mutable-exception", "extended-class-name-format"),
     ("missing-javadoc-method", "ignore-method-names-regex"),
 ];
 
 /// Where a rule's default is deliberately not the check's: what the check
 /// has when the configuration says nothing.
 const CHECKSTYLE_DEFAULTS: [(&str, &str, i64); 1] = [("line-length", "max", 80)];
+
+/// The options that make a rule the check it is converted from, where the
+/// rule mirrors a rule of PMD's by default.
+fn checkstyle_options(check: &str) -> Vec<(&'static str, Value)> {
+    match check {
+        // Checkstyle goes by neither the name of a variable nor
+        // `@SuppressWarnings("unused")`, leaves the resources of a `try`
+        // alone, and takes `x += 1` for a use of `x`.
+        "UnusedLocalVariable" => vec![
+            ("ignored-names", Value::Str(NEVER.to_string())),
+            ("respect-suppress-warnings", Value::Bool(false)),
+            ("check-resources", Value::Bool(false)),
+            ("compound-assignment-is-use", Value::Bool(true)),
+        ],
+        _ => Vec::new(),
+    }
+}
 
 /// Checkstyle's names for kinds of tokens, as the options that take them
 /// call them.
@@ -321,12 +493,273 @@ fn token_name(rule: &str, option: &str, token: &str) -> Option<&'static str> {
         ("cyclomatic-complexity", "tokens", "LAND") => "and",
         ("cyclomatic-complexity", "tokens", "LOR") => "or",
         ("cyclomatic-complexity", "tokens", "LITERAL_WHEN") => "when",
+        ("empty-block", "tokens", "LITERAL_WHILE") => "while",
+        ("empty-block", "tokens", "LITERAL_TRY") => "try",
+        ("empty-block", "tokens", "LITERAL_CATCH") => "catch",
+        ("empty-block", "tokens", "LITERAL_FINALLY") => "finally",
+        ("empty-block", "tokens", "LITERAL_DO") => "do",
+        ("empty-block", "tokens", "LITERAL_IF") => "if",
+        ("empty-block", "tokens", "LITERAL_ELSE") => "else",
+        ("empty-block", "tokens", "LITERAL_FOR") => "for",
+        ("empty-block", "tokens", "INSTANCE_INIT") => "instance-init",
+        ("empty-block", "tokens", "STATIC_INIT") => "static-init",
+        ("empty-block", "tokens", "LITERAL_SWITCH") => "switch",
+        ("empty-block", "tokens", "LITERAL_SYNCHRONIZED") => "synchronized",
+        ("empty-block", "tokens", "LITERAL_CASE") => "case",
+        ("empty-block", "tokens", "LITERAL_DEFAULT") => "default",
+        // Checkstyle takes it, and reports nothing for it.
+        ("empty-block", "tokens", "ARRAY_INIT") => "array-init",
+        ("need-braces", "tokens", "LITERAL_DO") => "do",
+        ("need-braces", "tokens", "LITERAL_ELSE") => "else",
+        ("need-braces", "tokens", "LITERAL_FOR") => "for",
+        ("need-braces", "tokens", "LITERAL_IF") => "if",
+        ("final-parameters" | "redundant-modifier", "tokens", "LITERAL_CATCH") => "catch",
+        ("final-parameters", "tokens", "FOR_EACH_CLAUSE") => "for-each",
+        ("need-braces", "tokens", "LITERAL_WHILE") => "while",
+        ("need-braces", "tokens", "LITERAL_CASE") => "case",
+        ("need-braces", "tokens", "LITERAL_DEFAULT") => "default",
+        ("need-braces", "tokens", "LAMBDA") => "lambda",
+        ("illegal-type", "tokens", "METHOD_CALL") => "method-call",
+        ("illegal-type", "tokens", "METHOD_REF") => "method-ref",
+        ("illegal-type", "tokens", "RECORD_PATTERN_DEF") => "record-pattern",
         ("illegal-type", "member-modifiers", "LITERAL_PUBLIC") => "public",
         ("illegal-type", "member-modifiers", "LITERAL_PROTECTED") => "protected",
         ("illegal-type", "member-modifiers", "LITERAL_PRIVATE") => "private",
         ("illegal-type", "member-modifiers", "LITERAL_STATIC") => "static",
         ("illegal-type", "member-modifiers", "FINAL") => "final",
         ("illegal-type", "member-modifiers", "ABSTRACT") => "abstract",
+        _ => return general_token(rule, token),
+    })
+}
+
+/// The keywords of Java, which `illegal-token` knows by their own names.
+const KEYWORDS: [&str; 51] = [
+    "abstract",
+    "assert",
+    "boolean",
+    "break",
+    "byte",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extends",
+    "false",
+    "final",
+    "finally",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "implements",
+    "import",
+    "instanceof",
+    "int",
+    "interface",
+    "long",
+    "native",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "short",
+    "static",
+    "strictfp",
+    "super",
+    "switch",
+    "synchronized",
+    "this",
+    "throw",
+    "throws",
+    "transient",
+    "true",
+    "try",
+    "void",
+    "volatile",
+];
+
+/// A token that means the same to every rule that takes it: a kind of
+/// declaration, mostly. `illegal-token` takes words and signs instead.
+fn general_token(rule: &str, token: &str) -> Option<&'static str> {
+    if rule == "unnecessary-parentheses" {
+        // The rule takes Checkstyle's names, in lower case.
+        const NAMES: [&str; 48] = [
+            "expr",
+            "ident",
+            "num-double",
+            "num-float",
+            "num-int",
+            "num-long",
+            "string-literal",
+            "literal-null",
+            "literal-false",
+            "literal-true",
+            "assign",
+            "band-assign",
+            "bor-assign",
+            "bsr-assign",
+            "bxor-assign",
+            "div-assign",
+            "minus-assign",
+            "mod-assign",
+            "plus-assign",
+            "sl-assign",
+            "sr-assign",
+            "star-assign",
+            "lambda",
+            "text-block-literal-begin",
+            "land",
+            "lor",
+            "literal-instanceof",
+            "gt",
+            "lt",
+            "ge",
+            "le",
+            "equal",
+            "not-equal",
+            "unary-minus",
+            "unary-plus",
+            "inc",
+            "dec",
+            "lnot",
+            "bnot",
+            "post-inc",
+            "post-dec",
+            "bor",
+            "band",
+            "bxor",
+            "question",
+            "dot",
+            "index-op",
+            "typecast",
+        ];
+        let name = token.to_ascii_lowercase().replace('_', "-");
+        return NAMES.iter().find(|known| **known == name).copied();
+    }
+    if rule == "magic-number" {
+        // The rule takes Checkstyle's names, in lower case.
+        const NAMES: [&str; 34] = [
+            "num-double",
+            "num-float",
+            "num-int",
+            "num-long",
+            "array-init",
+            "assign",
+            "band",
+            "bnot",
+            "bor",
+            "bsr",
+            "bxor",
+            "colon",
+            "div",
+            "elist",
+            "equal",
+            "expr",
+            "ge",
+            "gt",
+            "le",
+            "literal-new",
+            "lt",
+            "method-call",
+            "minus",
+            "mod",
+            "not-equal",
+            "plus",
+            "question",
+            "rparen",
+            "sl",
+            "sr",
+            "star",
+            "typecast",
+            "unary-minus",
+            "unary-plus",
+        ];
+        let name = token.to_ascii_lowercase().replace('_', "-");
+        return NAMES.iter().find(|known| **known == name).copied();
+    }
+    if rule == "multiple-string-literals" {
+        // The rule takes Checkstyle's names, in lower case.
+        const NAMES: [&str; 18] = [
+            "annotation",
+            "plus",
+            "assign",
+            "method-call",
+            "literal-new",
+            "literal-return",
+            "literal-throw",
+            "literal-case",
+            "static-init",
+            "instance-init",
+            "variable-def",
+            "method-def",
+            "ctor-def",
+            "class-def",
+            "enum-constant-def",
+            "lambda",
+            "question",
+            "array-init",
+        ];
+        let name = token.to_ascii_lowercase().replace('_', "-");
+        return NAMES.iter().find(|known| **known == name).copied();
+    }
+    if rule == "non-empty-atclause-description" {
+        return Some(match token {
+            "PARAM_BLOCK_TAG" => "param",
+            "RETURN_BLOCK_TAG" => "return",
+            "THROWS_BLOCK_TAG" => "throws",
+            "EXCEPTION_BLOCK_TAG" => "exception",
+            "DEPRECATED_BLOCK_TAG" => "deprecated",
+            "SINCE_BLOCK_TAG" => "since",
+            _ => return None,
+        });
+    }
+    if rule == "illegal-token" {
+        return Some(match token {
+            "LABELED_STAT" => "label",
+            "POST_INC" => "post-increment",
+            "POST_DEC" => "post-decrement",
+            "INC" => "increment",
+            "DEC" => "decrement",
+            "QUESTION" => "conditional",
+            "LITERAL_WHILE" => "while",
+            _ => {
+                let word = token
+                    .strip_prefix("LITERAL_")
+                    .unwrap_or(token)
+                    .to_ascii_lowercase();
+                return KEYWORDS.iter().find(|keyword| **keyword == word).copied();
+            }
+        });
+    }
+    Some(match token {
+        "CLASS_DEF" => "class",
+        "INTERFACE_DEF" => "interface",
+        "ENUM_DEF" => "enum",
+        "ANNOTATION_DEF" => "annotation",
+        "RECORD_DEF" => "record",
+        "ANNOTATION_FIELD_DEF" => "annotation-field",
+        "ENUM_CONSTANT_DEF" => "enum-constant",
+        "PARAMETER_DEF" => "parameter",
+        "VARIABLE_DEF" => "variable",
+        "METHOD_DEF" => "method",
+        "CTOR_DEF" => "constructor",
+        "COMPACT_CTOR_DEF" => "compact-constructor",
+        "PATTERN_VARIABLE_DEF" => "pattern-variable",
+        "RECORD_COMPONENT_DEF" => "record-component",
+        "RESOURCE" => "resource",
+        "LAMBDA" => "lambda",
+        "PACKAGE_DEF" => "package",
+        "STATIC_INIT" => "static-init",
+        "INSTANCE_INIT" => "instance-init",
         _ => return None,
     })
 }
@@ -339,17 +772,21 @@ fn takes_tokens(rule: &str, option: &str) -> bool {
             | ("illegal-token-text", "tokens")
             | ("cyclomatic-complexity", "tokens")
             | ("illegal-type", "member-modifiers")
-    )
+            | ("need-braces", "tokens")
+            | ("empty-block", "tokens")
+            | ("magic-number", "constant-waiver-parent-token")
+            | ("non-empty-atclause-description", "javadoc-tokens")
+            | ("multiple-string-literals", "ignore-occurrence-context")
+    ) || option == "tokens"
 }
 
-/// Whether a pattern written for Java can be used as it is. Rust's regular
-/// expressions have no look-around and no backreferences.
+/// Whether a pattern written for Java can be used as it is.
 fn usable_regex(pattern: &str, what: &str, plan: &mut Plan) -> bool {
-    match Regex::new(pattern) {
+    match Pattern::new(pattern) {
         Ok(_) => true,
         Err(_) => {
             plan.note(format!(
-                "the pattern `{pattern}` of `{what}` uses syntax WeaveJig's regular expressions do not have (look-around or backreferences, most likely); it was left out"
+                "the pattern `{pattern}` of `{what}` is not a regular expression WeaveJig can read; it was left out"
             ));
             false
         }
@@ -367,33 +804,64 @@ fn list(value: &str) -> Vec<String> {
 
 /// A module that names a check with a rule: selects the rule, and turns
 /// the module's properties into the rule's options.
-fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut Plan) {
+fn check(
+    module: Node<'_, '_>,
+    meta: &'static RuleMeta,
+    path: &Path,
+    read: ReadFile<'_>,
+    plan: &mut Plan,
+) {
     let check = check_name(module);
     let mut instance: Instance = Vec::new();
     // Recorded only once the module is converted, so that a suppression
     // by `id` of a module that was left out does not suppress the rule.
     let mut id = None;
-    if module.children().any(|child| child.has_tag_name("message")) {
-        plan.messages = true;
-    }
+    let mut severity = plan.severity.clone();
     for (property, value) in properties(module, path, plan) {
         match property.as_str() {
-            "severity" if value.eq_ignore_ascii_case("ignore") => {
-                plan.note(format!(
-                    "`{check}` has severity `ignore`, which switches it off; it was left out"
-                ));
-                return;
-            }
             "severity" => {
-                plan.severities = true;
+                severity = Some(value.trim().to_ascii_lowercase());
                 continue;
             }
             "id" => {
                 id = Some(value);
                 continue;
             }
-            // A file check's extensions; WeaveJig checks Java files only.
-            "fileExtensions" => continue,
+            // A header is given as a file, or in a line with `\n` written
+            // out for its line breaks. Either way the rule has its text.
+            "headerFile" if matches!(check.as_str(), "Header" | "RegexpHeader") => {
+                let beside = path.parent().map(|dir| dir.join(&value));
+                let text = read(Path::new(&value)).or_else(|| beside.and_then(|path| read(&path)));
+                let Some(text) = text else {
+                    plan.note(format!(
+                        "the header file `{value}` of `{check}` could not be read; the check was left out"
+                    ));
+                    return;
+                };
+                instance.push(("header", Value::Str(text.replace("\r\n", "\n"))));
+                continue;
+            }
+            "header" if matches!(check.as_str(), "Header" | "RegexpHeader") => {
+                instance.push(("header", Value::Str(value.replace("\\n", "\n"))));
+                continue;
+            }
+            "charset" if matches!(check.as_str(), "Header" | "RegexpHeader") => continue,
+            // A file check's extensions; WeaveJig checks Java files only,
+            // so a check of other files has nothing to do here.
+            "fileExtensions" => {
+                let mut extensions = value
+                    .split(',')
+                    .map(|extension| extension.trim().trim_start_matches('.'))
+                    .filter(|extension| !extension.is_empty())
+                    .peekable();
+                if extensions.peek().is_some() && !extensions.any(|extension| extension == "java") {
+                    plan.note(format!(
+                        "`{check}` is for `{value}` files, which WeaveJig does not check; it was left out"
+                    ));
+                    return;
+                }
+                continue;
+            }
             _ => {}
         }
         let name = ALIASES
@@ -419,6 +887,16 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
                 "false" => Some(Value::Bool(false)),
                 _ => None,
             },
+            // A version of Java may be written the old way: `1.8`.
+            OptionDefault::Int(_) if spec.name == "jdk-version" => {
+                let version = value.trim();
+                version
+                    .strip_prefix("1.")
+                    .unwrap_or(version)
+                    .parse()
+                    .ok()
+                    .map(Value::Int)
+            }
             OptionDefault::Int(_) => value.trim().parse().ok().map(Value::Int),
             OptionDefault::Regex(_) => {
                 let whole = WHOLE_MATCH.contains(&(meta.id, spec.name));
@@ -429,9 +907,9 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
                 };
                 // Without its pattern the check would look for something
                 // else than was meant; better not to run it.
-                if Regex::new(&pattern).is_err() {
+                if Pattern::new(&pattern).is_err() {
                     plan.note(format!(
-                        "the pattern `{pattern}` of `{check}.{property}` uses syntax WeaveJig's regular expressions do not have (look-around or backreferences, most likely); the check was left out"
+                        "the pattern `{pattern}` of `{check}.{property}` is not a regular expression WeaveJig can read; the check was left out"
                     ));
                     return;
                 }
@@ -439,9 +917,13 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
             }
             OptionDefault::Str(_) => Some(Value::Str(match (meta.id, spec.name) {
                 // Names that Checkstyle writes as constants.
-                ("javadoc-content-location", "location") | ("empty-block", "option") => {
-                    value.trim().to_ascii_lowercase().replace('_', "-")
-                }
+                ("javadoc-content-location", "location")
+                | ("newline-at-end-of-file", "line-separator")
+                | ("empty-block", "option")
+                | (
+                    "annotation-use-style",
+                    "element-style" | "closing-parens" | "trailing-array-comma",
+                ) => value.trim().to_ascii_lowercase().replace('_', "-"),
                 (_, "scope" | "exclude-scope") => value.trim().to_ascii_lowercase(),
                 _ => value.clone(),
             })),
@@ -471,9 +953,21 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
             )),
         }
     }
+    let severity = severity.unwrap_or_else(|| "error".to_string());
+    if severity == "ignore" {
+        plan.note(format!(
+            "`{check}` has severity `ignore`, which switches it off; it was left out"
+        ));
+        return;
+    }
     for (rule, option, value) in CHECKSTYLE_DEFAULTS {
         if rule == meta.id && !instance.iter().any(|(name, _)| *name == option) {
             instance.push((option, Value::Int(value)));
+        }
+    }
+    for (option, value) in checkstyle_options(&check) {
+        if !instance.iter().any(|(name, _)| *name == option) {
+            instance.push((option, value));
         }
     }
     if let Some(width) = plan.tab_width
@@ -482,6 +976,30 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
     {
         instance.push(("tab-width", Value::Int(width)));
     }
+    // What every rule can be given. `severity` is here for every module,
+    // and taken out again where it is the configuration's usual one.
+    let own_message = meta.options.iter().any(|spec| spec.name == "message");
+    let messages: Vec<&str> = module
+        .children()
+        .filter(|child| child.has_tag_name("message"))
+        .filter_map(|message| message.attribute("value"))
+        .collect();
+    match messages.as_slice() {
+        [] => {}
+        // One message that stands on its own is what the rule says. One
+        // with places for what was found (`{0}`) cannot be.
+        [message] if !own_message && !message.contains('{') => {
+            instance.push(("message", Value::Str((*message).to_string())));
+        }
+        _ => plan.note(format!(
+            "the custom messages of `{check}` were not converted: `{}` reports in its own words",
+            meta.id
+        )),
+    }
+    if let Some(id) = &id {
+        instance.push(("id", Value::Str(id.clone())));
+    }
+    instance.push(("severity", Value::Str(severity)));
     // A check that is configured twice the same way is one rule.
     let instances = plan.rules.entry(meta.id).or_default();
     if !instances.contains(&instance) {
@@ -493,14 +1011,17 @@ fn check(module: Node<'_, '_>, meta: &'static RuleMeta, path: &Path, plan: &mut 
 }
 
 /// Reads the suppressions file a `SuppressionFilter` names.
-fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Plan) {
+fn suppressions_file(file: &str, optional: bool, path: &Path, read: ReadFile<'_>, plan: &mut Plan) {
     // As written, which is relative to where Checkstyle runs, or next to
     // the configuration.
     let beside = path.parent().map(|dir| dir.join(file));
     let Some(text) = read(Path::new(file)).or_else(|| beside.and_then(|path| read(&path))) else {
-        plan.note(format!(
-            "the suppressions file `{file}` could not be read; its suppressions are missing"
-        ));
+        // A file the configuration marks `optional` may well not be there.
+        if !optional {
+            plan.note(format!(
+                "the suppressions file `{file}` could not be read; its suppressions are missing"
+            ));
+        }
         return;
     };
     let options = ParsingOptions {
@@ -552,7 +1073,7 @@ fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Pla
         let mirrored: Vec<&'static str> = all_rules()
             .iter()
             .map(|rule| rule.meta())
-            .filter(|meta| meta.checkstyle.is_some())
+            .filter(|meta| meta.checkstyle_check().is_some())
             .map(|meta| meta.id)
             .collect();
         // The rules whose check `checks` matches. The pattern is looked for
@@ -560,7 +1081,7 @@ fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Pla
         // `MissingJavadocMethodCheck` too, as it is by Checkstyle.
         let by_checks: Option<BTreeSet<&'static str>> = match suppress.attribute("checks") {
             Some(checks) => {
-                let Ok(checks) = Regex::new(checks) else {
+                let Ok(checks) = Pattern::new(checks) else {
                     usable_regex(checks, "a suppression's `checks`", plan);
                     continue;
                 };
@@ -569,8 +1090,8 @@ fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Pla
                         .iter()
                         .map(|rule| rule.meta())
                         .filter(|meta| {
-                            meta.checkstyle
-                                .is_some_and(|check| checks.is_match(&class_name(check)))
+                            meta.checkstyle_check()
+                                .is_some_and(|check| checks.is_match(&checkstyle_class_name(check)))
                         })
                         .map(|meta| meta.id)
                         .collect(),
@@ -578,216 +1099,35 @@ fn suppressions_file(file: &str, path: &Path, read: ReadFile<'_>, plan: &mut Pla
             }
             None => None,
         };
-        // The rules of the converted modules with that `id`.
-        let by_id: Option<BTreeSet<&'static str>> = suppress.attribute("id").map(|id| {
+        // The converted modules with that `id`: each is a run of a rule
+        // that carries the id, which a suppression can name.
+        let by_id: Option<Vec<String>> = suppress.attribute("id").map(|id| {
             plan.ids
                 .iter()
-                .filter(|(known, _)| known == id)
-                .map(|(_, rule)| *rule)
+                .filter(|(known, rule)| {
+                    known == id && by_checks.as_ref().is_none_or(|rules| rules.contains(rule))
+                })
+                .map(|(known, _)| known.clone())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
                 .collect()
         });
         // Checkstyle suppresses what matches every part that is given, and
         // everything when no part is.
-        let matched: BTreeSet<&'static str> = match (by_checks, by_id) {
-            (Some(checks), Some(ids)) => checks.intersection(&ids).copied().collect(),
-            (Some(rules), None) | (None, Some(rules)) => rules,
-            (None, None) => mirrored.iter().copied().collect(),
+        let rules: Vec<String> = match (by_checks, by_id) {
+            (_, Some(ids)) => ids,
+            (Some(rules), None) if rules.len() == mirrored.len() => vec!["all".to_string()],
+            (Some(rules), None) => rules.iter().map(|rule| (*rule).to_string()).collect(),
+            (None, None) => vec!["all".to_string()],
         };
-        if matched.is_empty() {
+        if rules.is_empty() {
             plan.note(format!(
                 "the suppression of `{what}` in `{files}` matches no rule WeaveJig has; it was left out"
             ));
             continue;
         }
-        let rules = if matched.len() == mirrored.len() {
-            vec!["all".to_string()]
-        } else {
-            matched.iter().map(|rule| (*rule).to_string()).collect()
-        };
         plan.suppressions.push((files.to_string(), rules));
     }
-}
-
-/// The packages of Checkstyle's checks that rules mirror, under
-/// `com.puppycrawl.tools.checkstyle.checks`. A test makes sure that each
-/// mirrored check is here.
-const CHECKSTYLE_PACKAGES: [(&str, &[&str]); 13] = [
-    (
-        "",
-        &[
-            "ArrayTypeStyle",
-            "AvoidEscapedUnicodeCharacters",
-            "FinalParameters",
-            "MultilineCommentLeadingAsteriskPresence",
-            "NewlineAtEndOfFile",
-            "OuterTypeFilename",
-            "TodoComment",
-            "UpperEll",
-        ],
-    ),
-    ("annotation", &["MissingDeprecated", "MissingOverride"]),
-    (
-        "blocks",
-        &[
-            "AvoidNestedBlocks",
-            "EmptyBlock",
-            "EmptyCatchBlock",
-            "NeedBraces",
-        ],
-    ),
-    (
-        "coding",
-        &[
-            "AvoidInlineConditionals",
-            "ConstructorsDeclarationGrouping",
-            "CovariantEquals",
-            "DeclarationOrder",
-            "DefaultComesLast",
-            "EmptyStatement",
-            "EqualsAvoidNull",
-            "EqualsHashCode",
-            "ExplicitInitialization",
-            "FallThrough",
-            "HiddenField",
-            "IllegalInstantiation",
-            "IllegalTokenText",
-            "IllegalType",
-            "InnerAssignment",
-            "MagicNumber",
-            "MissingSwitchDefault",
-            "MultipleVariableDeclarations",
-            "NestedForDepth",
-            "NestedIfDepth",
-            "NestedTryDepth",
-            "NoClone",
-            "NoFinalizer",
-            "OneStatementPerLine",
-            "OverloadMethodsDeclarationOrder",
-            "PackageDeclaration",
-            "ReturnCount",
-            "SimplifyBooleanExpression",
-            "SimplifyBooleanReturn",
-            "StringLiteralEquality",
-            "SuperClone",
-            "SuperFinalize",
-            "UnnecessaryParentheses",
-        ],
-    ),
-    (
-        "design",
-        &[
-            "DesignForExtension",
-            "FinalClass",
-            "HideUtilityClassConstructor",
-            "InterfaceIsType",
-            "OneTopLevelClass",
-            "ThrowsCount",
-            "VisibilityModifier",
-        ],
-    ),
-    (
-        "imports",
-        &[
-            "AvoidStarImport",
-            "AvoidStaticImport",
-            "IllegalImport",
-            "RedundantImport",
-            "UnusedImports",
-        ],
-    ),
-    (
-        "javadoc",
-        &[
-            "AtclauseOrder",
-            "InvalidJavadocPosition",
-            "JavadocContentLocation",
-            "JavadocLeadingAsteriskAlign",
-            "JavadocMethod",
-            "JavadocMissingLeadingAsterisk",
-            "JavadocMissingWhitespaceAfterAsterisk",
-            "JavadocPackage",
-            "JavadocParagraph",
-            "JavadocTagContinuationIndentation",
-            "JavadocType",
-            "JavadocVariable",
-            "MissingJavadocMethod",
-            "MissingJavadocType",
-            "NonEmptyAtclauseDescription",
-            "RequireEmptyLineBeforeBlockTagGroup",
-            "SingleLineJavadoc",
-            "SummaryJavadoc",
-        ],
-    ),
-    (
-        "metrics",
-        &[
-            "BooleanExpressionComplexity",
-            "ClassDataAbstractionCoupling",
-            "ClassFanOutComplexity",
-            "CyclomaticComplexity",
-            "JavaNCSS",
-            "NPathComplexity",
-        ],
-    ),
-    ("modifier", &["ModifierOrder", "RedundantModifier"]),
-    (
-        "naming",
-        &[
-            "AbbreviationAsWordInName",
-            "CatchParameterName",
-            "ClassTypeParameterName",
-            "ConstantName",
-            "GoogleMethodName",
-            "GoogleNonConstantFieldName",
-            "InterfaceTypeParameterName",
-            "LambdaParameterName",
-            "LocalFinalVariableName",
-            "LocalVariableName",
-            "MemberName",
-            "MethodName",
-            "MethodTypeParameterName",
-            "PackageName",
-            "ParameterName",
-            "PatternVariableName",
-            "RecordComponentName",
-            "RecordTypeParameterName",
-            "StaticVariableName",
-            "TypeName",
-        ],
-    ),
-    ("regexp", &["RegexpSingleline", "RegexpSinglelineJava"]),
-    (
-        "sizes",
-        &[
-            "AnonInnerLength",
-            "ExecutableStatementCount",
-            "FileLength",
-            "LambdaBodyLength",
-            "LineLength",
-            "MethodCount",
-            "MethodLength",
-            "OuterTypeNumber",
-            "ParameterNumber",
-            "RecordComponentNumber",
-        ],
-    ),
-    ("whitespace", &["FileTabCharacter"]),
-];
-
-/// What a suppression's `checks` pattern is matched against: the full name
-/// of the check's class, as Checkstyle has it.
-fn class_name(check: &str) -> String {
-    let package = CHECKSTYLE_PACKAGES
-        .iter()
-        .find(|(_, checks)| checks.contains(&check))
-        .map_or(String::new(), |(package, _)| {
-            if package.is_empty() {
-                String::new()
-            } else {
-                format!("{package}.")
-            }
-        });
-    format!("com.puppycrawl.tools.checkstyle.checks.{package}{check}Check")
 }
 
 // --- PMD ----------------------------------------------------------------------
@@ -1007,9 +1347,9 @@ fn pmd_select(
                     } else {
                         format!("^(?:{value})$")
                     };
-                    if Regex::new(&pattern).is_err() {
+                    if Pattern::new(&pattern).is_err() {
                         plan.note(format!(
-                            "the pattern `{value}` of `{name}.{property}` uses syntax WeaveJig's regular expressions do not have (look-around or backreferences, most likely); the rule was left out"
+                            "the pattern `{value}` of `{name}.{property}` is not a regular expression WeaveJig can read; the rule was left out"
                         ));
                         return;
                     }
@@ -1195,6 +1535,35 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
     }
     toml.push_str("]\n");
 
+    // Checkstyle fails for errors only, and every check reports errors
+    // unless it is told otherwise. Where they all do, nothing needs saying:
+    // any diagnostic fails. Otherwise the severity most of them have is the
+    // configuration's, and the others keep theirs.
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for instance in plan.rules.values().flatten() {
+        if let Some((_, Value::Str(severity))) =
+            instance.iter().find(|(name, _)| *name == "severity")
+        {
+            *counts.entry(severity.clone()).or_default() += 1;
+        }
+    }
+    let usual = counts
+        .iter()
+        .max_by_key(|(severity, count)| (**count, severity.as_str() == "error"))
+        .map_or_else(|| "error".to_string(), |(severity, _)| severity.clone());
+    let uniform = counts.len() <= 1 && usual == "error";
+    for instance in plan.rules.values_mut().flatten() {
+        instance.retain(|(name, value)| {
+            *name != "severity" || !matches!(value, Value::Str(severity) if *severity == usual)
+        });
+    }
+    if !uniform {
+        toml.push_str(&format!(
+            "severity = {}\nfail-on = 'error'\n",
+            toml_string(&usual)
+        ));
+    }
+
     for (rule, instances) in &plan.rules {
         // A rule that runs once with no options needs no table.
         if instances.iter().all(Vec::is_empty) && instances.len() <= 1 {
@@ -1219,6 +1588,12 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
             toml_list(rules)
         ));
     }
+    for entry in &plan.comments {
+        toml.push_str("\n[[lint.suppression-comments]]\n");
+        for (name, value) in entry {
+            toml.push_str(&format!("{name} = {}\n", toml_value(value)));
+        }
+    }
 
     let mut notes = Vec::new();
     if !plan.layout.is_empty() {
@@ -1226,6 +1601,13 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         notes.push(format!(
             "left to the formatter, which settles layout: {}",
             layout.join(", ")
+        ));
+    }
+    if !plan.other_files.is_empty() {
+        let other: Vec<&str> = plan.other_files.iter().map(String::as_str).collect();
+        notes.push(format!(
+            "left out, being about files that are not Java: {}",
+            other.join(", ")
         ));
     }
     if !plan.no_rule.is_empty() {
@@ -1238,12 +1620,6 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
             "no rule for, since they need the types of the whole program, which WeaveJig does not read: {}",
             missing.join(", ")
         ));
-    }
-    if plan.severities {
-        plan.note("severities were not converted: every rule reports warnings");
-    }
-    if plan.messages {
-        plan.note("custom messages (`<message>`) were not converted");
     }
     notes.append(&mut plan.notes);
     Migration {
@@ -1321,7 +1697,7 @@ mod tests {
     <module name="WhitespaceAround"/>
     <module name="Indentation"/>
     <module name="JavadocStyle"/>
-    <module name="FinalLocalVariable">
+    <module name="RequireThis">
       <property name="severity" value="ignore"/>
     </module>
     <module name="UpperEll">
@@ -1352,6 +1728,7 @@ mod tests {
 [lint]
 select = [
   'atclause-order',
+  'constant-name',
   'illegal-import',
   'javadoc-method',
   'javadoc-variable',
@@ -1359,9 +1736,14 @@ select = [
   'regexp-singleline',
   'regexp-singleline-java',
 ]
+severity = 'error'
+fail-on = 'error'
 
 [lint.rules.atclause-order]
 target = ['class', 'method', 'constructor']
+
+[lint.rules.constant-name]
+format = '^(?!^LOGGER$).*$'
 
 [lint.rules.illegal-import]
 packages = ['sun', 'org.jetbrains.annotations']
@@ -1382,10 +1764,12 @@ message = 'Line has trailing spaces.'
 
 [[lint.rules.regexp-singleline]]
 format = '@author'
+severity = 'warning'
 
 [lint.rules.regexp-singleline-java]
 format = 'String\.format'
 ignore-comments = true
+id = 'noFormat'
 
 [[lint.suppressions]]
 files = '.*[/\\]test[/\\].*'
@@ -1401,28 +1785,23 @@ rules = ['upper-ell']
 
 [[lint.suppressions]]
 files = 'Legacy'
-rules = ['regexp-singleline-java']
+rules = ['noFormat']
 "#;
         assert_eq!(migration.toml, expected);
         let notes = migration.notes.join("\n");
         assert!(notes.contains(
             "left to the formatter, which settles layout: Indentation, WhitespaceAround"
         ));
-        assert!(notes.contains("no rule yet for: FinalLocalVariable, JavadocStyle"));
-        assert_eq!(
-            migration.without_rule,
-            ["FinalLocalVariable", "JavadocStyle"]
-        );
+        assert!(notes.contains("no rule yet for: JavadocStyle, RequireThis"));
+        assert_eq!(migration.without_rule, ["JavadocStyle", "RequireThis"]);
         assert!(notes.contains("`SuppressionXpathFilter` has no counterpart"));
-        assert!(notes.contains("`^(?!^LOGGER$).*$` of `ConstantName.format`"));
         assert!(notes.contains("`UpperEll` has severity `ignore`"));
         assert!(notes.contains("for some lines only"));
-        assert!(notes.contains("severities were not converted"));
 
         // What comes out is a configuration WeaveJig reads.
         let config = Config::parse(&migration.toml).unwrap();
         let rules = config.rules(&SelectionOverrides::default()).unwrap();
-        assert_eq!(rules.len(), 8);
+        assert_eq!(rules.len(), 9);
         config.per_file_ignores(Path::new(".")).unwrap();
     }
 
@@ -1510,17 +1889,25 @@ rules = ['regexp-singleline-java']
     }
 
     #[test]
-    fn every_mirrored_check_has_a_package() {
-        for meta in all_rules().iter().map(|rule| rule.meta()) {
-            if let Some(check) = meta.checkstyle {
-                assert!(
-                    CHECKSTYLE_PACKAGES
-                        .iter()
-                        .any(|(_, checks)| checks.contains(&check)),
-                    "add `{check}` to CHECKSTYLE_PACKAGES"
-                );
-            }
-        }
+    fn a_property_given_twice_is_one_list() {
+        let migration = run(
+            r#"<module name="Checker"><module name="TreeWalker">
+              <module name="IllegalImport">
+                <property name="illegalPkgs" value="java.sql"/>
+                <property name="illegalPkgs" value="java.awt, sun"/>
+              </module>
+            </module></module>"#,
+            &[],
+        );
+        assert!(
+            migration
+                .toml
+                .contains("packages = ['java.sql', 'java.awt', 'sun']"),
+            "{}",
+            migration.toml
+        );
+        // And the result is a configuration: no key is there twice.
+        Config::parse(&migration.toml).unwrap();
     }
 
     #[test]
@@ -1547,6 +1934,7 @@ rules = ['regexp-singleline-java']
   <rule ref="category/java/bestpractices.xml/NoSuchRule"/>
   <rule ref="category/java/errorprone.xml/CloseResource"/>
   <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
+  <rule ref="category/java/codestyle.xml/ModifierOrder"/>
   <rule ref="category/java/design.xml/UseUtilityClass"/>
   <rule ref="category/java/documentation.xml/UncommentedEmptyConstructor">
     <properties><property name="ignoreExplicitConstructorInvocation" value="true"/></properties>
@@ -1576,9 +1964,9 @@ rules = ['regexp-singleline-java']
         assert!(!toml.contains("fall-through"));
         // A rule under the name it had before PMD 7.
         assert!(toml.contains("  'instantiable-utility-class',\n"));
-        // Rules that stand in for one WeaveJig does not have.
-        assert!(toml.contains("  'unused-imports',\n"));
-        assert!(toml.contains("  'redundant-import',\n"));
+        assert!(toml.contains("  'unnecessary-import',\n"));
+        // A rule that stands in for one WeaveJig does not have.
+        assert!(toml.contains("  'modifier-order',\n"));
         // Properties become options: by name, anchored where PMD matches
         // the whole name, and in WeaveJig's spelling of the values.
         assert!(toml.contains("[lint.rules.assignment-in-operand]\nallow-while = true\n"));
@@ -1595,7 +1983,7 @@ rules = ['regexp-singleline-java']
         assert!(notes.contains("no rule yet for: PMD NoSuchRule"));
         assert!(notes.contains("need the types of the whole program"));
         assert!(notes.contains("PMD CloseResource"));
-        assert!(notes.contains("PMD's `UnnecessaryImport` has no rule of its own"));
+        assert!(notes.contains("PMD's `ModifierOrder` has no rule of its own"));
         assert!(notes.contains("`rulesets/java/quickstart.xml` is not to a category"));
         assert!(notes.contains(
             "no option for the property `ignoreExplicitConstructorInvocation` of `UncommentedEmptyConstructor`"

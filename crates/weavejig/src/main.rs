@@ -113,6 +113,10 @@ struct MigrateArgs {
     /// Replace the output file if it exists
     #[arg(long, requires = "output")]
     force: bool,
+
+    /// A property the configurations refer to as `${NAME}`, as the build sets it for Checkstyle; may be given several times
+    #[arg(long = "property", value_name = "NAME=VALUE")]
+    properties: Vec<String>,
 }
 
 #[derive(Args)]
@@ -224,6 +228,9 @@ fn check(args: CheckArgs, loaded: &config::Loaded) -> Result<u8> {
         extend_select: &args.extend_select,
         ignore: &args.ignore,
     })?;
+    // Files that rules are told to read are named from where the
+    // configuration is.
+    let rules = rules.with_base_dir(&loaded.root);
     let per_file_ignores = loaded.config.per_file_ignores(&loaded.root)?;
 
     // Files that could not be read or written. Each is reported and the
@@ -236,9 +243,9 @@ fn check(args: CheckArgs, loaded: &config::Loaded) -> Result<u8> {
             // With `--fix`, standard output carries the fixed source, so the
             // report goes to standard error.
             print!("{}", fixed_text.as_deref().unwrap_or(&text));
-            let report = report(vec![checked]);
+            let report = report(vec![checked], loaded.config.fail_on());
             eprint!("{}", render(&report, args.output_format)?);
-            return Ok(if report.summary.diagnostics > 0 {
+            return Ok(if report.summary.failing > 0 {
                 EXIT_FINDINGS
             } else {
                 EXIT_OK
@@ -281,20 +288,20 @@ fn check(args: CheckArgs, loaded: &config::Loaded) -> Result<u8> {
         results
     };
 
-    let report = report(results);
+    let report = report(results, loaded.config.fail_on());
     print!("{}", render(&report, args.output_format)?);
     if failed > 0 {
         eprintln!("{} could not be checked.", count(failed, "file"));
         return Ok(EXIT_ERROR);
     }
-    Ok(if report.summary.diagnostics > 0 {
+    Ok(if report.summary.failing > 0 {
         EXIT_FINDINGS
     } else {
         EXIT_OK
     })
 }
 
-fn report(results: Vec<Checked>) -> Report {
+fn report(results: Vec<Checked>, fail_on: weavejig_linter::Severity) -> Report {
     let mut summary = Summary {
         files_checked: results.len(),
         ..Summary::default()
@@ -307,6 +314,22 @@ fn report(results: Vec<Checked>) -> Report {
     }
     summary.diagnostics = diagnostics.len();
     summary.fixable = diagnostics.iter().filter(|d| d.fix.is_some()).count();
+    let least = match fail_on {
+        weavejig_linter::Severity::Info => 0,
+        weavejig_linter::Severity::Warning => 1,
+        weavejig_linter::Severity::Error => 2,
+    };
+    summary.failing = diagnostics
+        .iter()
+        .filter(|d| {
+            let rank = match d.severity {
+                output::Severity::Info => 0,
+                output::Severity::Warning => 1,
+                output::Severity::Error => 2,
+            };
+            rank >= least
+        })
+        .count();
     Report {
         version: output::FORMAT_VERSION,
         diagnostics,
@@ -443,7 +466,15 @@ fn migrate_command(args: MigrateArgs) -> Result<u8> {
     for path in &args.files {
         inputs.push((path.clone(), read_source(path)?));
     }
-    let migration = migrate::migrate(&inputs, &|path| fs::read_to_string(path).ok())?;
+    let mut properties = Vec::with_capacity(args.properties.len());
+    for property in &args.properties {
+        let Some((name, value)) = property.split_once('=') else {
+            anyhow::bail!("`--property {property}` should be `NAME=VALUE`");
+        };
+        properties.push((name.trim().to_string(), value.to_string()));
+    }
+    let migration =
+        migrate::migrate_with(&inputs, &properties, &|path| fs::read_to_string(path).ok())?;
     match &args.output {
         Some(output) => {
             if output.exists() && !args.force {
@@ -497,7 +528,7 @@ fn rules(args: RulesArgs) -> Result<u8> {
                         "summary": meta.summary,
                         "fixable": meta.fixable,
                         "default": meta.default,
-                        "checkstyle": meta.checkstyle,
+                        "checkstyle": meta.checkstyle_check(),
                         "pmd": meta.pmd.map(|rule| rule.name),
                         "options": options,
                     })

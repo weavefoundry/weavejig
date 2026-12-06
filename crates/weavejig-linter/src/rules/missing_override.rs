@@ -1,7 +1,8 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use crate::ast;
 use crate::javadoc;
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
 /// A method documented with `{@inheritDoc}` overrides something, so it
@@ -12,14 +13,19 @@ static META: RuleMeta = RuleMeta::new(
     "missing-override",
     "methods documented with `{@inheritDoc}` should be annotated `@Override`",
 )
-.checkstyle("MissingOverride");
+.checkstyle("MissingOverride")
+.options(&[OptionSpec {
+    name: "java-five-compatibility",
+    default: OptionDefault::Bool(false),
+    help: "as for Java 5, where `@Override` could not be put on a method that implements an interface's: leave alone the methods of anonymous classes and of types that extend or implement something",
+}]);
 
 impl Rule for MissingOverride {
     fn meta(&self) -> &'static RuleMeta {
         &META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() != METHOD_DECL || ast::has_annotation(node, "Override") {
             return;
         }
@@ -32,6 +38,17 @@ impl Rule for MissingOverride {
         // itself is the mistake.
         let message = if ast::has_modifier(node, STATIC_KW) || ast::has_modifier(node, PRIVATE_KW) {
             "`{@inheritDoc}` is used on a method that cannot override anything"
+        } else if ctx.options.bool("java-five-compatibility")
+            && node
+                .parent()
+                .and_then(|body| body.parent())
+                .is_none_or(|owner| {
+                    !owner.kind().is_type_decl()
+                        || child_node(&owner, EXTENDS_CLAUSE).is_some()
+                        || child_node(&owner, IMPLEMENTS_CLAUSE).is_some()
+                })
+        {
+            return;
         } else {
             "method documented with `{@inheritDoc}` should be annotated `@Override`"
         };

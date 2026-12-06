@@ -1,8 +1,6 @@
-use regex::Regex;
-
 use crate::javadoc::{HtmlKind, Javadoc, is_void_element};
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta};
+use crate::{Context, Diagnostic, Pattern, Rule, RuleMeta};
 
 /// A Javadoc comment starts with a summary: one sentence, ending in a
 /// period, that says what is documented. Javadoc shows it in overviews, on
@@ -178,7 +176,48 @@ fn inline_name<'a>(doc: &Javadoc<'a>, at: usize) -> &'a str {
 }
 
 impl SummaryJavadoc {
-    fn check(doc: &Javadoc<'_>, forbidden: Option<&Regex>, period: &str) -> Option<Diagnostic> {
+    /// What the `{@return ...}` tags of a comment say, when it has any:
+    /// each is a summary of its own, wherever it is, and the rest of the
+    /// comment is then not looked at. It reads as `Returns ...`.
+    fn inline_returns(doc: &Javadoc<'_>, forbidden: Option<&Pattern>) -> Option<Vec<Diagnostic>> {
+        let mut found = Vec::new();
+        let mut any = false;
+        for (open, close) in &doc.inline {
+            if inline_name(doc, *open) != "return" {
+                continue;
+            }
+            any = true;
+            let name_end = open + "{@return".len();
+            let inside = doc.text_between(name_end, *close);
+            let said = inside.split_whitespace().collect::<Vec<_>>().join(" ");
+            let here = doc.range(*open, name_end);
+            if said.is_empty() {
+                found.push(Diagnostic::new(
+                    &META,
+                    here,
+                    "the `{@return}` tag of the Javadoc comment says nothing",
+                ));
+            } else if forbidden
+                .is_some_and(|forbidden| forbidden.is_match(&format!("Returns {said}")))
+            {
+                found.push(Diagnostic::new(
+                    &META,
+                    here,
+                    "the summary of the Javadoc comment is written in a way the `forbidden-summary-fragments` option rules out",
+                ));
+            }
+        }
+        any.then_some(found)
+    }
+
+    /// `summary_tag_only`: the comment has a `{@return ...}`, which leaves
+    /// only a `{@summary ...}` it starts with to look at.
+    fn check(
+        doc: &Javadoc<'_>,
+        forbidden: Option<&Pattern>,
+        period: &str,
+        summary_tag_only: bool,
+    ) -> Option<Diagnostic> {
         let start = doc.lines.first().map_or(0, |line| line.content);
         let end = doc.description_end();
         let top = pieces(doc, start, end);
@@ -191,6 +230,9 @@ impl SummaryJavadoc {
         });
         let here = doc.range(0, 3);
         let Some(first) = first else {
+            if summary_tag_only {
+                return None;
+            }
             return Some(Diagnostic::new(
                 &META,
                 here,
@@ -204,6 +246,9 @@ impl SummaryJavadoc {
                 "summary" => return Self::summary_tag(doc, open, close, forbidden, period),
                 _ => {}
             }
+        }
+        if summary_tag_only {
+            return None;
         }
 
         // The texts that count: all of an element the comment starts with,
@@ -260,7 +305,7 @@ impl SummaryJavadoc {
         doc: &Javadoc<'_>,
         open: usize,
         close: usize,
-        forbidden: Option<&Regex>,
+        forbidden: Option<&Pattern>,
         period: &str,
     ) -> Option<Diagnostic> {
         let inside = doc.text_between(open + "{@summary".len(), close.saturating_sub(1));
@@ -305,7 +350,10 @@ impl Rule for SummaryJavadoc {
             if doc.malformed {
                 continue;
             }
-            out.extend(Self::check(&doc, forbidden, period));
+            let returns = Self::inline_returns(&doc, forbidden);
+            let has_returns = returns.is_some();
+            out.extend(returns.into_iter().flatten());
+            out.extend(Self::check(&doc, forbidden, period, has_returns));
         }
     }
 }

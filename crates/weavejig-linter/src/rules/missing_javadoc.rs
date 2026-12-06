@@ -41,6 +41,16 @@ static METHOD_META: RuleMeta = RuleMeta::new(
 .opt_in()
 .options(&[
     OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&[
+            "method",
+            "constructor",
+            "annotation-field",
+            "compact-constructor",
+        ]),
+        help: "what is checked: `method`, `constructor`, `annotation-field`, `compact-constructor`",
+    },
+    OptionSpec {
         name: "scope",
         default: OptionDefault::Str("public"),
         help: SCOPE_HELP,
@@ -130,7 +140,10 @@ impl Rule for MissingJavadocMethod {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) || ast::javadoc(node).is_some() {
+        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
+            || ast::javadoc(node).is_some()
+            || !ast::in_tokens(ctx.options.list("tokens"), node)
+        {
             return;
         }
         // A method is excluded when it, or a type around it, is declared
@@ -174,6 +187,11 @@ static TYPE_META: RuleMeta = RuleMeta::new(
 .opt_in()
 .options(&[
     OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&["class", "interface", "enum", "annotation", "record"]),
+        help: "the kinds of type that are checked",
+    },
+    OptionSpec {
         name: "scope",
         default: OptionDefault::Str("public"),
         help: SCOPE_HELP,
@@ -196,7 +214,10 @@ impl Rule for MissingJavadocType {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !node.kind().is_type_decl() || ast::javadoc(node).is_some() {
+        if !node.kind().is_type_decl()
+            || ast::javadoc(node).is_some()
+            || !ast::in_tokens(ctx.options.list("tokens"), node)
+        {
             return;
         }
         // A type is excluded when it and the types around it are all at
@@ -225,6 +246,11 @@ static VARIABLE_META: RuleMeta = RuleMeta::new(
 .opt_in()
 .options(&[
     OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&["enum-constant", "variable"]),
+        help: "what is checked besides fields: `enum-constant`",
+    },
+    OptionSpec {
         name: "access-modifiers",
         default: OptionDefault::List(&["public", "protected", "package", "private"]),
         help: "which fields need a comment, by how they are declared",
@@ -245,6 +271,9 @@ impl Rule for JavadocVariable {
         if !matches!(node.kind(), FIELD_DECL | ENUM_CONSTANT)
             || ast::javadoc(node).is_some()
             || ast::is_local(node)
+            // Fields are checked whatever `tokens` says, as Checkstyle
+            // has it.
+            || (node.kind() == ENUM_CONSTANT && !ast::in_tokens(ctx.options.list("tokens"), node))
         {
             return;
         }

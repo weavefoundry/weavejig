@@ -5,7 +5,7 @@
 //! with a default. Configuration may override them; the result is an
 //! [`Options`], which the rule reads through its [`Context`](crate::Context).
 
-use regex::Regex;
+use crate::pattern::Pattern;
 
 /// One option of a rule.
 #[derive(Debug)]
@@ -79,7 +79,7 @@ enum Value {
     Bool(bool),
     Int(i64),
     Str(String),
-    Regex(Regex),
+    Regex(Pattern),
     List(Vec<String>),
 }
 
@@ -154,11 +154,15 @@ impl std::fmt::Display for OptionError {
 
 impl std::error::Error for OptionError {}
 
-fn compile(rule: &'static str, option: &'static str, pattern: &str) -> Result<Regex, OptionError> {
-    Regex::new(pattern).map_err(|error| OptionError::BadRegex {
+fn compile(
+    rule: &'static str,
+    option: &'static str,
+    pattern: &str,
+) -> Result<Pattern, OptionError> {
+    Pattern::new(pattern).map_err(|error| OptionError::BadRegex {
         rule,
         option,
-        error: error.to_string(),
+        error,
     })
 }
 
@@ -269,7 +273,7 @@ impl Options {
         }
     }
 
-    pub fn regex(&self, name: &str) -> Option<&Regex> {
+    pub fn regex(&self, name: &str) -> Option<&Pattern> {
         match self.get(name) {
             Some(Value::Regex(regex)) => Some(regex),
             _ => None,

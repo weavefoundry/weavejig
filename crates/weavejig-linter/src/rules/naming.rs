@@ -24,26 +24,48 @@ impl Rule for NameRule {
         let names = (self.names)(node);
         // Rules about fields, methods and types can leave out those of one
         // visibility or another.
-        let scoped = self.meta.options.len() > 1;
-        if names.is_empty() || (scoped && !applies_to(ctx, node)) {
+        let has = |option: &str| self.meta.options.iter().any(|spec| spec.name == option);
+        if names.is_empty()
+            || (has("apply-to-public") && !applies_to(ctx, node))
+            || (has("tokens") && !ast::in_tokens(ctx.options.list("tokens"), node))
+        {
             return;
         }
-        for name in names {
-            if !ctx.options.matches("format", name.text()) {
-                out.push(Diagnostic::new(
-                    self.meta,
-                    name.text_range(),
-                    format!(
-                        "{} name `{}` should match `{}`",
-                        self.what,
-                        name.text(),
-                        ctx.options
-                            .regex("format")
-                            .map_or("", |regex| regex.as_str())
-                    ),
-                ));
-            }
+        report(self.meta, self.what, names, ctx, out);
+    }
+}
+
+/// Reports the names that do not match the rule's `format`.
+fn report(
+    meta: &'static RuleMeta,
+    what: &str,
+    names: Vec<SyntaxToken>,
+    ctx: &Context<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    for name in names {
+        if !ctx.options.matches("format", name.text()) {
+            out.push(Diagnostic::new(
+                meta,
+                name.text_range(),
+                format!(
+                    "{} name `{}` should match `{}`",
+                    what,
+                    name.text(),
+                    ctx.options
+                        .regex("format")
+                        .map_or("", |regex| regex.as_str())
+                ),
+            ));
         }
+    }
+}
+
+const fn tokens(default: &'static [&'static str], help: &'static str) -> OptionSpec {
+    OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(default),
+        help,
     }
 }
 
@@ -82,9 +104,9 @@ const fn format_by_scope(default: &'static str) -> [OptionSpec; 5] {
 }
 
 /// Whether the `apply-to-...` options include a declaration, by how it is
-/// declared. The fields and methods of an interface are public; a type
-/// nested in one counts by the modifier it is written with, as Checkstyle
-/// has it.
+/// declared. The fields and methods of an interface are public; a class,
+/// enum or record counts by the modifier it is written with even when it is
+/// nested in one, as Checkstyle has it.
 fn applies_to(ctx: &Context<'_>, node: &SyntaxNode) -> bool {
     let has = |kind| ast::has_modifier(node, kind);
     let scope = if !node.kind().is_type_decl() {
@@ -95,6 +117,10 @@ fn applies_to(ctx: &Context<'_>, node: &SyntaxNode) -> bool {
         ast::Scope::Protected
     } else if has(PRIVATE_KW) {
         ast::Scope::Private
+    } else if matches!(node.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL) {
+        // Checkstyle has an interface or annotation type that says nothing
+        // as public, wherever it is declared.
+        ast::Scope::Public
     } else {
         ast::Scope::Package
     };
@@ -198,27 +224,69 @@ pub(crate) static MEMBER_NAME: NameRule = NameRule {
     names: |node| fields(node, false, false),
 };
 
-static LOCAL_VARIABLE_NAME_OPTIONS: [OptionSpec; 1] = format(CAMEL_OR_UNNAMED);
+static LOCAL_VARIABLE_NAME_OPTIONS: [OptionSpec; 2] = [
+    OptionSpec {
+        name: "format",
+        default: OptionDefault::Regex(CAMEL_OR_UNNAMED),
+        help: "what the name must match",
+    },
+    OptionSpec {
+        name: "allow-one-char-var-in-for-loop",
+        default: OptionDefault::Bool(false),
+        help: "whether the variable of a `for` loop may have a name of one character whatever `format` says",
+    },
+];
 static LOCAL_VARIABLE_NAME_META: RuleMeta = RuleMeta::new(
     "local-variable-name",
     "local variables should be named in camel case",
 )
 .checkstyle("LocalVariableName")
 .options(&LOCAL_VARIABLE_NAME_OPTIONS);
-// registry: local-variable-name => LOCAL_VARIABLE_NAME
-pub(crate) static LOCAL_VARIABLE_NAME: NameRule = NameRule {
-    meta: &LOCAL_VARIABLE_NAME_META,
-    what: "local variable",
-    names: |node| {
-        if node.kind() == LOCAL_VAR_DECL && !ast::has_modifier(node, FINAL_KW) {
-            declarators(node)
-        } else {
-            Vec::new()
-        }
-    },
-};
 
-static LOCAL_FINAL_VARIABLE_NAME_OPTIONS: [OptionSpec; 1] = format(CAMEL_OR_UNNAMED);
+pub(crate) struct LocalVariableName;
+
+// registry: local-variable-name => LOCAL_VARIABLE_NAME
+pub(crate) static LOCAL_VARIABLE_NAME: LocalVariableName = LocalVariableName;
+
+impl Rule for LocalVariableName {
+    fn meta(&self) -> &'static RuleMeta {
+        &LOCAL_VARIABLE_NAME_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != LOCAL_VAR_DECL {
+            return;
+        }
+        let in_for = node
+            .parent()
+            .is_some_and(|parent| matches!(parent.kind(), FOR_STMT | FOREACH_STMT));
+        let names = if in_for && ctx.options.bool("allow-one-char-var-in-for-loop") {
+            // As Checkstyle has it: with the option, a loop's variable is
+            // checked when its name is longer, final or not.
+            declarators(node)
+                .into_iter()
+                .filter(|name| name.text().chars().count() != 1)
+                .collect()
+        } else if ast::has_modifier(node, FINAL_KW) {
+            return;
+        } else {
+            declarators(node)
+        };
+        report(&LOCAL_VARIABLE_NAME_META, "local variable", names, ctx, out);
+    }
+}
+
+static LOCAL_FINAL_VARIABLE_NAME_OPTIONS: [OptionSpec; 2] = [
+    OptionSpec {
+        name: "format",
+        default: OptionDefault::Regex(CAMEL_OR_UNNAMED),
+        help: "what the name must match",
+    },
+    tokens(
+        &["variable", "parameter", "resource"],
+        "what is checked: `variable`, `parameter` (of a `catch`), `resource`",
+    ),
+];
 static LOCAL_FINAL_VARIABLE_NAME_META: RuleMeta = RuleMeta::new(
     "local-final-variable-name",
     "final local variables, and the resources of a `try`, should be named in camel case",
@@ -268,23 +336,79 @@ fn param_of(node: &SyntaxNode, owner: fn(&SyntaxNode) -> bool) -> Vec<SyntaxToke
     }
 }
 
-static PARAMETER_NAME_OPTIONS: [OptionSpec; 1] = format(CAMEL);
+static PARAMETER_NAME_OPTIONS: [OptionSpec; 3] = [
+    OptionSpec {
+        name: "format",
+        default: OptionDefault::Regex(CAMEL),
+        help: "what the name must match",
+    },
+    OptionSpec {
+        name: "access-modifiers",
+        default: OptionDefault::List(&["public", "protected", "package", "private"]),
+        help: "the visibilities of the methods whose parameters are checked",
+    },
+    OptionSpec {
+        name: "ignore-overridden",
+        default: OptionDefault::Bool(false),
+        help: "whether the parameters of methods marked `@Override` are let be",
+    },
+];
 static PARAMETER_NAME_META: RuleMeta = RuleMeta::new(
     "parameter-name",
     "parameters of methods and constructors should be named in camel case",
 )
 .checkstyle("ParameterName")
 .options(&PARAMETER_NAME_OPTIONS);
+
+pub(crate) struct ParameterName;
+
 // registry: parameter-name => PARAMETER_NAME
-pub(crate) static PARAMETER_NAME: NameRule = NameRule {
-    meta: &PARAMETER_NAME_META,
-    what: "parameter",
-    names: |node| {
-        param_of(node, |owner| {
+pub(crate) static PARAMETER_NAME: ParameterName = ParameterName;
+
+impl Rule for ParameterName {
+    fn meta(&self) -> &'static RuleMeta {
+        &PARAMETER_NAME_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let names = param_of(node, |owner| {
             matches!(owner.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
-        })
-    },
-};
+        });
+        let Some(method) = node.parent().and_then(|list| list.parent()) else {
+            return;
+        };
+        if names.is_empty() {
+            return;
+        }
+        // Written as `@Override`, and first: Checkstyle does not know the
+        // qualified name, and looks no further than the first modifier.
+        let overridden = || {
+            ast::modifiers(&method)
+                .and_then(|modifiers| {
+                    modifiers
+                        .children_with_tokens()
+                        .find(|element| !element.kind().is_trivia())
+                })
+                .and_then(|first| first.into_node())
+                .is_some_and(|first| {
+                    first.kind() == ANNOTATION && ast::annotation_name(&first) == "Override"
+                })
+        };
+        if ctx.options.bool("ignore-overridden") && overridden() {
+            return;
+        }
+        let access = ast::declared_scope(&method).name();
+        if !ctx
+            .options
+            .list("access-modifiers")
+            .iter()
+            .any(|wanted| wanted == access)
+        {
+            return;
+        }
+        report(&PARAMETER_NAME_META, "parameter", names, ctx, out);
+    }
+}
 
 static CATCH_PARAMETER_NAME_OPTIONS: [OptionSpec; 1] = format("^(e|t|ex|[a-z][a-z][a-zA-Z]+|_)$");
 static CATCH_PARAMETER_NAME_META: RuleMeta = RuleMeta::new(
@@ -348,7 +472,20 @@ pub(crate) static PATTERN_VARIABLE_NAME: NameRule = NameRule {
 
 // --- Types and packages -------------------------------------------------------
 
-static TYPE_NAME_OPTIONS: [OptionSpec; 5] = format_by_scope("^[A-Z][a-zA-Z0-9]*$");
+static TYPE_NAME_OPTIONS: [OptionSpec; 6] = {
+    let [format, public, protected, package, private] = format_by_scope("^[A-Z][a-zA-Z0-9]*$");
+    [
+        format,
+        public,
+        protected,
+        package,
+        private,
+        tokens(
+            &["class", "interface", "enum", "annotation", "record"],
+            "the kinds of type that are checked",
+        ),
+    ]
+};
 static TYPE_NAME_META: RuleMeta = RuleMeta::new(
     "type-name",
     "classes, interfaces, enums, records and annotation types should be named in upper camel case",
@@ -530,14 +667,14 @@ impl Rule for MethodName {
         if node.kind() != METHOD_DECL
             || ast::has_annotation(node, "Override")
             || ast::owner(node).is_some_and(|owner| owner.kind() == ANNOTATION_TYPE_DECL)
-            || !applies_to(ctx, node)
         {
             return;
         }
         let Some(name) = ast::name(node) else {
             return;
         };
-        if !ctx.options.matches("format", name.text()) {
+        // The `apply-to-...` options are about the format only.
+        if applies_to(ctx, node) && !ctx.options.matches("format", name.text()) {
             out.push(Diagnostic::new(
                 &METHOD_NAME_META,
                 name.text_range(),
@@ -567,7 +704,23 @@ impl Rule for MethodName {
 /// `XMLHTTPRequest` against `XmlHttpRequest`.
 pub(crate) struct AbbreviationAsWordInName;
 
-static ABBREVIATION_OPTIONS: [OptionSpec; 6] = [
+static ABBREVIATION_OPTIONS: [OptionSpec; 7] = [
+    tokens(
+        &[
+            "class",
+            "interface",
+            "enum",
+            "annotation",
+            "annotation-field",
+            "parameter",
+            "variable",
+            "method",
+            "pattern-variable",
+            "record",
+            "record-component",
+        ],
+        "the kinds of declaration that are checked; `enum-constant` is one more",
+    ),
     OptionSpec {
         name: "allowed-abbreviation-length",
         default: OptionDefault::Int(3),
@@ -640,7 +793,11 @@ impl Rule for AbbreviationAsWordInName {
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let options = ctx.options;
+        if !ast::in_tokens(options.list("tokens"), node) {
+            return;
+        }
         let names: Vec<SyntaxToken> = match node.kind() {
+            ENUM_CONSTANT => ast::name(node).into_iter().collect(),
             FIELD_DECL | LOCAL_VAR_DECL => {
                 let interface = node.kind() == FIELD_DECL && in_interface(node);
                 let is_static = interface || ast::has_modifier(node, STATIC_KW);
@@ -681,6 +838,96 @@ impl Rule for AbbreviationAsWordInName {
                         "`{}` has more than {} capital letters in a row",
                         name.text(),
                         allowed + 1
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+// --- Names the language has taken ---------------------------------------------
+
+/// Words that newer versions of the language give a meaning to, such as
+/// `var`, `record` and `yield`, can still name things in some places, and
+/// read as something else when they do. So can names with a `$`, which
+/// compilers make up names with. What may not be a name is for `format`
+/// to say.
+pub(crate) struct IllegalIdentifierName;
+
+static ILLEGAL_IDENTIFIER_NAME_OPTIONS: [OptionSpec; 2] = [
+    OptionSpec {
+        name: "format",
+        default: OptionDefault::Regex(r"^(?!var$|\S*\$)\S+$"),
+        help: "what a name must match",
+    },
+    tokens(
+        &[
+            "class",
+            "interface",
+            "enum",
+            "annotation",
+            "annotation-field",
+            "parameter",
+            "variable",
+            "method",
+            "enum-constant",
+            "pattern-variable",
+            "record",
+            "record-component",
+            "lambda",
+        ],
+        "what is checked; `lambda` is the parameters of lambdas that are written without a type",
+    ),
+];
+static ILLEGAL_IDENTIFIER_NAME_META: RuleMeta = RuleMeta::new(
+    "illegal-identifier-name",
+    "names should not be words the language has a use for",
+)
+.checkstyle("IllegalIdentifierName")
+.opt_in()
+.options(&ILLEGAL_IDENTIFIER_NAME_OPTIONS);
+
+impl Rule for IllegalIdentifierName {
+    fn meta(&self) -> &'static RuleMeta {
+        &ILLEGAL_IDENTIFIER_NAME_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let kind = match node.kind() {
+            CONSTRUCTOR_DECL | RESOURCE | LAMBDA_EXPR | INITIALIZER_BLOCK => return,
+            PARAM if child_token(node, THIS_KW).is_some() => return,
+            PARAM
+                if ast::declared_type(node).is_none()
+                    && node.ancestors().nth(1).is_some_and(|holder| {
+                        holder.kind() == LAMBDA_EXPR
+                            || node.parent().is_some_and(|list| list.kind() == LAMBDA_EXPR)
+                    }) =>
+            {
+                "lambda"
+            }
+            _ => match ast::declaration_kind(node) {
+                Some(kind) => kind,
+                None => return,
+            },
+        };
+        if !ctx.options.list("tokens").iter().any(|token| token == kind) {
+            return;
+        }
+        let names = match node.kind() {
+            FIELD_DECL | LOCAL_VAR_DECL => declarators(node),
+            _ => ast::name(node).into_iter().collect(),
+        };
+        for name in names {
+            if !ctx.options.matches("format", name.text()) {
+                out.push(Diagnostic::new(
+                    &ILLEGAL_IDENTIFIER_NAME_META,
+                    name.text_range(),
+                    format!(
+                        "the name `{}` should match `{}`",
+                        name.text(),
+                        ctx.options
+                            .regex("format")
+                            .map_or("", |regex| regex.as_str())
                     ),
                 ));
             }

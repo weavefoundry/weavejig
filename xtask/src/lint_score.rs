@@ -208,10 +208,10 @@ fn compare(
 /// A comparison, and over how many files it was made.
 struct Comparison {
     score: Score,
-    /// Files both tools could process.
-    files: usize,
+    /// Files both tools could process, by their index in the sources.
+    files: BTreeSet<usize>,
     /// Those on which the two do not report the same.
-    differing: usize,
+    differing: BTreeSet<usize>,
 }
 
 /// As [`compare`], for a part of the scores named `part`, and leaving out
@@ -362,8 +362,13 @@ fn compare_with(
     score.rules = rules;
     Comparison {
         score,
-        files: ours_per_file.iter().flatten().count(),
-        differing: differing.len(),
+        files: ours_per_file
+            .iter()
+            .enumerate()
+            .filter(|(_, ours)| ours.is_some())
+            .map(|(i, _)| i)
+            .collect(),
+        differing,
     }
 }
 
@@ -458,17 +463,7 @@ fn parse_checkstyle_xml(xml: &str, report: &mut CheckstyleReport) {
     }
 }
 
-/// Checks that are children of `Checker` rather than of `TreeWalker`: they
-/// work on the file's text, not its syntax tree.
-const FILE_CHECKS: [&str; 7] = [
-    "FileLength",
-    "FileTabCharacter",
-    "JavadocPackage",
-    "LineLength",
-    "NewlineAtEndOfFile",
-    "RegexpMultiline",
-    "RegexpSingleline",
-];
+use weavejig_linter::CHECKSTYLE_FILE_CHECKS as FILE_CHECKS;
 
 /// Properties that make a Checkstyle check behave as the WeaveJig rule that
 /// mirrors it does by default, where WeaveJig's default is deliberately not
@@ -776,7 +771,7 @@ pub fn coverage(
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
-    let mirrored_checks = mirrored(|meta| meta.checkstyle);
+    let mirrored_checks = mirrored(|meta| meta.checkstyle_check());
     let (mut mirrored, mut layout, mut other) = (0, 0, 0);
     let mut missing: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, check, _) in &report.violations {
@@ -806,6 +801,241 @@ pub fn coverage(
     ))
 }
 
+/// A sample of about `about` of the sources: every nth directory, in path
+/// order, so the same files on every run. Directories are taken whole
+/// because some checks are about one: a package without documentation is
+/// reported at the first file of its directory, which a sample of files
+/// would mostly leave out.
+fn whole_directories<'a>(sources: impl Iterator<Item = &'a Source>, about: usize) -> Vec<Source> {
+    let mut directories: Vec<Vec<&Source>> = Vec::new();
+    let mut total = 0usize;
+    for source in sources {
+        total += 1;
+        match directories.last_mut() {
+            Some(files) if files[0].path.parent() == source.path.parent() => files.push(source),
+            _ => directories.push(vec![source]),
+        }
+    }
+    let step = total.div_ceil(about.max(1)).max(1);
+    directories
+        .into_iter()
+        .step_by(step)
+        .flatten()
+        .map(|source| Source {
+            path: source.path.clone(),
+            text: source.text.clone(),
+        })
+        .collect()
+}
+
+// --- Options --------------------------------------------------------------------
+
+/// About how many files the settings of checks are tried on.
+const OPTIONS_SAMPLE: usize = 2500;
+
+/// A module of a Checkstyle configuration: a check with properties.
+fn module_xml(check: &str, properties: &[(&str, &str)]) -> String {
+    let mut xml = format!("<module name=\"{check}\">");
+    for (name, value) in properties {
+        xml.push_str(&format!(
+            "<property name=\"{name}\" value=\"{}\"/>",
+            xml_escape(value)
+        ));
+    }
+    xml.push_str("</module>");
+    xml
+}
+
+/// A configuration of the modules given, each where it belongs: under
+/// `Checker` or under `TreeWalker`.
+fn modules_config(modules: &[(&str, String)]) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\"?>\n<!DOCTYPE module PUBLIC\n  \
+         \"-//Checkstyle//DTD Checkstyle Configuration 1.3//EN\"\n  \
+         \"https://checkstyle.org/dtds/configuration_1_3.dtd\">\n\
+         <module name=\"Checker\">\n  \
+         <property name=\"haltOnException\" value=\"false\"/>\n",
+    );
+    for (check, module) in modules {
+        if FILE_CHECKS.contains(check) {
+            xml.push_str(&format!("  {module}\n"));
+        }
+    }
+    xml.push_str("  <module name=\"TreeWalker\">\n");
+    for (check, module) in modules {
+        if !FILE_CHECKS.contains(check) {
+            xml.push_str(&format!("    {module}\n"));
+        }
+    }
+    xml.push_str("  </module>\n</module>\n");
+    xml
+}
+
+/// How a setting is named in the table of rules and in disagreements.
+fn variant_label(check: &str, properties: &[(&str, &str)]) -> String {
+    let settings: Vec<String> = properties
+        .iter()
+        .map(|(name, value)| {
+            let short: String = value.chars().take(24).collect();
+            let more = if short.len() < value.len() { "…" } else { "" };
+            format!("{name}={short}{more}")
+        })
+        .collect();
+    format!("{check} {}", settings.join(" "))
+}
+
+/// How well rules follow their options: each setting in
+/// [`variants::CHECKSTYLE`](crate::variants::CHECKSTYLE) is run by
+/// Checkstyle over a sample of the corpus, and compared with the rule
+/// configured by what `weavejig migrate` makes of the same module. So it
+/// scores the conversion of each property and what the rule does with it.
+pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> Result<Score> {
+    const PART: &str = "Options";
+    let reference = manifest.reference("checkstyle")?;
+    let name = format!("Checkstyle {}, options set", reference.version);
+    let jar = reference.jar_path();
+    if !jar.is_file() {
+        return Ok(Score::unavailable(
+            PART,
+            name,
+            "not downloaded; run `cargo xtask fetch references`",
+        ));
+    }
+    let jdk = match java::locate(reference.min_jdk) {
+        Ok(jdk) => jdk,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
+    let sources = whole_directories(sources.iter(), OPTIONS_SAMPLE);
+    let rule_for_check = mirrored(|meta| meta.checkstyle_check());
+    // With `--rule`, only that rule's settings: one rule is being worked on.
+    let variants: Vec<&crate::variants::Variant> = crate::variants::CHECKSTYLE
+        .iter()
+        .filter(|(check, _)| {
+            rule_for_check
+                .get(check)
+                .is_some_and(|meta| settings.only_rule.is_none_or(|only| only == meta.id))
+        })
+        .collect();
+
+    // Checkstyle's side. A report names the check a diagnostic is from and
+    // not the module, so the settings of one check go into separate runs:
+    // each run has one setting of every check that still lacks a report.
+    let tool = format!("Checkstyle {}", reference.version);
+    let digest = sources_digest(&sources);
+    let key = |variant: &crate::variants::Variant| {
+        cache_key_for(&tool, &module_xml(variant.0, variant.1), &digest)
+    };
+    let mut reports: Vec<Option<Report>> = variants
+        .iter()
+        .map(|variant| {
+            settings
+                .use_cache
+                .then(|| read_cache(&cache_path(&key(variant))))
+                .flatten()
+        })
+        .collect();
+    loop {
+        let mut round: Vec<usize> = Vec::new();
+        for (i, variant) in variants.iter().enumerate() {
+            if reports[i].is_none() && !round.iter().any(|j| variants[*j].0 == variant.0) {
+                round.push(i);
+            }
+        }
+        if round.is_empty() {
+            break;
+        }
+        let modules: Vec<(&str, String)> = round
+            .iter()
+            .map(|i| (variants[*i].0, module_xml(variants[*i].0, variants[*i].1)))
+            .collect();
+        let config = modules_config(&modules);
+        let report = match run_checkstyle(&sources, &jar, &jdk, CheckstyleConfig::Xml(&config))? {
+            Ok(report) => report,
+            Err(why) => return Ok(Score::unavailable(PART, name, why)),
+        };
+        for i in round {
+            let part = Report {
+                violations: report
+                    .violations
+                    .iter()
+                    .filter(|(_, check, _)| check == variants[i].0)
+                    .cloned()
+                    .collect(),
+                failed: report.failed.clone(),
+            };
+            write_cache(&cache_path(&key(variants[i])), &part)?;
+            reports[i] = Some(part);
+        }
+    }
+
+    // WeaveJig's side: each module, converted.
+    let mut rules_scores = Vec::new();
+    let mut mismatches = Vec::new();
+    for (variant, report) in variants.iter().zip(&reports) {
+        let (check, properties) = **variant;
+        let report = report.as_ref().expect("every setting has a report by now");
+        let meta = rule_for_check[check];
+        let label: &'static str = Box::leak(variant_label(check, properties).into_boxed_str());
+        let config = modules_config(&[(check, module_xml(check, properties))]);
+        let migration =
+            weavejig::migrate::migrate(&[(PathBuf::from("config.xml"), config)], &|_| None)?;
+        let converted = Config::parse(&migration.toml)
+            .ok()
+            .and_then(|config| config.rules(&SelectionOverrides::default()).ok());
+        let Some(rules) = converted else {
+            mismatches.push(format!(
+                "[{label}] what `weavejig migrate` makes of this is not a configuration"
+            ));
+            rules_scores.push(RuleScore {
+                rule: meta.id,
+                mirrors: label,
+                matched: 0,
+                missed: report.violations.len(),
+                extra: 0,
+            });
+            continue;
+        };
+        let rule_for: HashMap<&'static str, &'static RuleMeta> = HashMap::from([(check, meta)]);
+        let compared = compare_with(
+            PART,
+            &sources,
+            name.clone(),
+            report,
+            &rule_for,
+            &rules.with_suppression_names(SuppressionNames::NONE),
+            None,
+            LineMatch::Start,
+            settings,
+        );
+        for mut score in compared.score.rules {
+            score.mirrors = label;
+            rules_scores.push(score);
+        }
+        mismatches.extend(
+            compared
+                .score
+                .mismatches
+                .into_iter()
+                .map(|mismatch| format!("[{label}] {mismatch}")),
+        );
+    }
+
+    let (matched, missed, extra) = rules_scores.iter().fold((0, 0, 0), |(a, b, c), rule| {
+        (a + rule.matched, b + rule.missed, c + rule.extra)
+    });
+    let total = matched + missed + extra;
+    let checks: BTreeSet<&str> = variants.iter().map(|variant| variant.0).collect();
+    let detail = format!(
+        "{matched}/{total} diagnostics match over {} settings of {} rules in {} files ({missed} missed, {extra} extra)",
+        variants.len(),
+        checks.len(),
+        sources.len(),
+    );
+    let mut score = Score::measured(PART, name, matched, total, detail, mismatches);
+    score.rules = rules_scores;
+    Ok(score)
+}
+
 // --- Taking over a project's configuration --------------------------------------
 
 /// What is between `start` and the next `end` in `text`.
@@ -815,13 +1045,29 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
     Some(&text[from..from + len])
 }
 
-/// `xml` without the modules named `name`. They are checks, which have no
-/// modules inside them.
-fn without_module(xml: &str, name: &str) -> String {
-    let open = format!("<module name=\"{name}\"");
+/// The name a module is given by, without its package and the `Check`
+/// suffix a name may be written with.
+fn short_check_name(name: &str) -> &str {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    name.strip_suffix("Check").unwrap_or(name)
+}
+
+/// `xml` without the modules whose name `gone` holds for. They are checks,
+/// which have no modules inside them.
+fn without_modules(xml: &str, gone: impl Fn(&str) -> bool) -> String {
+    let open = "<module name=\"";
     let mut out = String::new();
     let mut rest = xml;
-    while let Some(at) = rest.find(&open) {
+    while let Some(at) = rest.find(open) {
+        let name_start = at + open.len();
+        let name_end = rest[name_start..]
+            .find('"')
+            .map_or(rest.len(), |end| name_start + end);
+        if !gone(&rest[name_start..name_end]) {
+            out.push_str(&rest[..name_end]);
+            rest = &rest[name_end..];
+            continue;
+        }
         out.push_str(&rest[..at]);
         let tag_end = rest[at..].find('>').map_or(rest.len(), |end| at + end + 1);
         rest = if rest[..tag_end].ends_with("/>") {
@@ -836,6 +1082,11 @@ fn without_module(xml: &str, name: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `xml` without the modules named `name`.
+fn without_module(xml: &str, name: &str) -> String {
+    without_modules(xml, |module| module == name)
 }
 
 /// `xml` without the property `property` of the modules named `name`.
@@ -862,6 +1113,34 @@ fn without_property(xml: &str, name: &str, property: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The properties Maven's Checkstyle plugin gives a configuration: where
+/// the header and the suppressions are, as the project's `pom.xml` has
+/// them. A project built another way says its own in `scoring.toml`.
+fn maven_properties(root: &Path) -> Vec<(String, String)> {
+    let Ok(pom) = fs::read_to_string(root.join("pom.xml")) else {
+        return Vec::new();
+    };
+    let here = root.display().to_string();
+    [
+        ("headerLocation", "checkstyle.header.file"),
+        ("suppressionsLocation", "checkstyle.suppressions.file"),
+    ]
+    .into_iter()
+    .filter_map(|(tag, property)| {
+        let value = between(&pom, &format!("<{tag}>"), &format!("</{tag}>"))?.trim();
+        let mut value = value.to_string();
+        for base in [
+            "${basedir}",
+            "${project.basedir}",
+            "${maven.multiModuleProjectDirectory}",
+        ] {
+            value = value.replace(base, &here);
+        }
+        (!value.contains("${")).then(|| (property.to_string(), value))
+    })
+    .collect()
 }
 
 /// A project's configuration may be for another version of Checkstyle than
@@ -906,10 +1185,15 @@ fn accepted_config(
         if let Some(module) = between(&said, "Unable to instantiate '", "'") {
             removed.push(module.to_string());
             xml = without_module(&xml, module);
-        } else if let Some(property) = between(&said, " - Property '", "' does not exist") {
-            let before = &said[..said.find(" - Property '").unwrap_or(0)];
+        } else if let Some(property) = between(&said, "Property '", "' does not exist") {
+            // The module is the last one named before it: on the same line
+            // or, each cause having its own, on one above.
+            let before = &said[..said.find("Property '").unwrap_or(0)];
             let module = before
                 .rsplit("cannot initialize module ")
+                .next()
+                .unwrap_or("")
+                .split(|c: char| c.is_whitespace() || c == '-')
                 .next()
                 .unwrap_or("");
             removed.push(format!("{module}.{property}"));
@@ -930,22 +1214,166 @@ fn accepted_config(
     Ok(outcome)
 }
 
+/// Which code a configuration is taken over on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    /// The codebase the configuration is from. It passes its own checks,
+    /// more or less, so this mostly says that WeaveJig reports nothing
+    /// where the reference reports nothing.
+    Own,
+    /// A sample of the other codebases of the set, which were not written
+    /// to pass these checks: here there is plenty to report, with the
+    /// options the configuration sets.
+    Others,
+}
+
+/// About how many files a configuration is run over on other code.
+const OTHERS_SAMPLE: usize = 3000;
+
+/// The sources a takeover of the configuration of the codebase in `root`
+/// is scored on.
+fn takeover_sources(sources: &[Source], root: &Path, over: Over) -> Vec<Source> {
+    let copy = |source: &Source| Source {
+        path: source.path.clone(),
+        text: source.text.clone(),
+    };
+    match over {
+        Over::Own => sources
+            .iter()
+            .filter(|source| source.path.starts_with(root))
+            .map(copy)
+            .collect(),
+        Over::Others => {
+            let others: Vec<&Source> = sources
+                .iter()
+                .filter(|source| !source.path.starts_with(root))
+                .collect();
+            whole_directories(others.into_iter(), OTHERS_SAMPLE)
+        }
+    }
+}
+
+fn takeover_name(tool: &str, codebase: &Codebase, over: Over) -> String {
+    match over {
+        Over::Own => format!("{tool} as {} configures it", codebase.name),
+        Over::Others => format!("{tool} as {} configures it, on other code", codebase.name),
+    }
+}
+
+/// What a takeover found, for [`takeover_score`].
+struct Taken {
+    compared: Comparison,
+    /// How many rules were compared.
+    rules: usize,
+    /// What the reference reported from checks without a rule that are not
+    /// about layout: the file, and the check.
+    uncovered: Vec<(usize, String)>,
+    /// The checks of the configuration that have no rule.
+    without_rule: Vec<String>,
+    /// What to say when every check has one.
+    all_covered: &'static str,
+    /// Further remarks for the detail.
+    remarks: Vec<String>,
+}
+
+/// The score of a takeover. On the configuration's own code it is over
+/// files: the share on which WeaveJig reports exactly what the reference
+/// reports, which is mostly nothing. On other code it is over diagnostics.
+/// Either way, what the reference reports from a check without a rule
+/// counts against WeaveJig: it is something the reference says and
+/// WeaveJig does not.
+fn takeover_score(part: &'static str, name: String, over: Over, taken: Taken) -> Score {
+    let Taken {
+        compared,
+        rules,
+        uncovered,
+        without_rule,
+        all_covered,
+        remarks,
+    } = taken;
+    let (matched, missed, extra) = compared
+        .score
+        .rules
+        .iter()
+        .fold((0, 0, 0), |(a, b, c), rule| {
+            (a + rule.matched, b + rule.missed, c + rule.extra)
+        });
+    let uncovered: Vec<&(usize, String)> = uncovered
+        .iter()
+        .filter(|(file, _)| compared.files.contains(file))
+        .collect();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, check) in &uncovered {
+        *counts.entry(check.as_str()).or_default() += 1;
+    }
+    let checks: BTreeSet<&str> = without_rule
+        .iter()
+        .map(String::as_str)
+        .chain(counts.keys().copied())
+        .collect();
+    let checks: Vec<String> = checks
+        .into_iter()
+        .map(|check| match counts.get(check) {
+            Some(count) => format!("{check} ({count})"),
+            None => check.to_string(),
+        })
+        .collect();
+    let checks = if checks.is_empty() {
+        all_covered.to_string()
+    } else {
+        format!("no rule for {}", checks.join(", "))
+    };
+    let (numerator, denominator, mut detail) = match over {
+        Over::Own => {
+            let mut differing = compared.differing.clone();
+            differing.extend(uncovered.iter().map(|(file, _)| *file));
+            let files = compared.files.len();
+            let same = files - differing.len();
+            let detail = format!(
+                "{same}/{files} files get the same diagnostics from {rules} rules ({matched} match, {missed} missed, {extra} extra); {checks}"
+            );
+            (same, files, detail)
+        }
+        Over::Others => {
+            let total = matched + missed + extra + uncovered.len();
+            let detail = format!(
+                "{matched}/{total} diagnostics match over {rules} rules in {} files ({missed} missed, {extra} extra, {} from checks without a rule); {checks}",
+                compared.files.len(),
+                uncovered.len(),
+            );
+            (matched, total, detail)
+        }
+    };
+    for remark in remarks {
+        detail.push_str("; ");
+        detail.push_str(&remark);
+    }
+    let mut score = Score::measured(
+        part,
+        name,
+        numerator,
+        denominator,
+        detail,
+        compared.score.mismatches,
+    );
+    score.rules = compared.score.rules;
+    score
+}
+
 /// How well WeaveJig takes over a codebase's own Checkstyle configuration:
-/// `weavejig migrate` converts it, and what WeaveJig then reports for the
-/// codebase is compared with what Checkstyle reports with the original, by
-/// rule and line.
-///
-/// The score is over the checks that have a rule. The detail says how much
-/// of what Checkstyle reports comes from checks that have none.
+/// `weavejig migrate` converts it, and what WeaveJig then reports is
+/// compared with what Checkstyle reports with the original, by rule and
+/// line: for the codebase itself, or for a sample of the others.
 pub fn takeover(
     codebase: &Codebase,
     config: &str,
     sources: &[Source],
     manifest: &Manifest,
     settings: &Settings<'_>,
+    over: Over,
 ) -> Result<Score> {
     const PART: &str = "Takeover";
-    let name = format!("Checkstyle as {} configures it", codebase.name);
+    let name = takeover_name("Checkstyle", codebase, over);
     let reference = manifest.reference("checkstyle")?;
     let jar = reference.jar_path();
     if !jar.is_file() {
@@ -969,46 +1397,68 @@ pub fn takeover(
             format!("{config} is not in the checkout"),
         ));
     };
-    let sources: Vec<Source> = sources
-        .iter()
-        .filter(|source| source.path.starts_with(&root))
-        .map(|source| Source {
-            path: source.path.clone(),
-            text: source.text.clone(),
-        })
-        .collect();
+    let sources = takeover_sources(sources, &root, over);
+
+    // What the project's build tells Checkstyle, both sides are told.
+    let config_dir = config_path.parent().unwrap_or(&root);
+    let mut given = vec![
+        ("config_loc".to_string(), config_dir.display().to_string()),
+        ("basedir".to_string(), root.display().to_string()),
+    ];
+    for (name, value) in maven_properties(&root)
+        .into_iter()
+        .chain(codebase.checkstyle_properties.clone())
+    {
+        given.retain(|(known, _)| *known != name);
+        given.push((name, value));
+    }
+    // A cache of what passed last time is the build's business.
+    let xml = without_property(&xml, "Checker", "cacheFile");
 
     // WeaveJig's side: the configuration, converted.
-    let migration = weavejig::migrate::migrate(&[(config_path.clone(), xml.clone())], &|path| {
-        fs::read_to_string(root.join(path)).ok()
-    })?;
+    let migration =
+        weavejig::migrate::migrate_with(&[(config_path.clone(), xml.clone())], &given, &|path| {
+            fs::read_to_string(root.join(path)).ok()
+        })?;
     let converted = Config::parse(&migration.toml)
         .with_context(|| format!("the configuration migrated from {config} is not valid"))?;
     // The filters that make Checkstyle honour suppressions in the source
-    // are part of a configuration; WeaveJig honours them only if it has them.
-    let names =
-        if xml.contains("SuppressWarningsFilter") || xml.contains("SuppressionCommentFilter") {
-            SuppressionNames::CHECKSTYLE
-        } else {
-            SuppressionNames::NONE
-        };
-    let rules = converted
+    // are part of a configuration; WeaveJig honours them only if it has
+    // them. The comments that suppress are converted with it, and without
+    // any there are none.
+    let names = if xml.contains("SuppressWarningsFilter") {
+        SuppressionNames::CHECKSTYLE
+    } else {
+        SuppressionNames::NONE
+    };
+    let mut rules = converted
         .rules(&SelectionOverrides::default())?
-        .with_suppression_names(names);
+        .with_suppression_names(names)
+        // The files a configuration names are in the checkout.
+        .with_base_dir(&root);
+    if rules.comment_filters().is_none() {
+        rules = rules.with_comment_filters(Vec::new());
+    }
     let ignores = converted.per_file_ignores(&root)?;
 
     // Checkstyle's side: the configuration as the project has it, less what
     // the reference version no longer knows.
-    let config_dir = config_path.parent().unwrap_or(&root);
-    let properties = format!(
-        "config_loc={}\nbasedir={}\n",
-        config_dir.display(),
-        root.display()
-    );
-    let (accepted, removed) = match accepted_config(&xml, &root, &properties, &jar, &jdk)? {
+    let properties: String = given
+        .iter()
+        .map(|(name, value)| format!("{name}={}\n", value.replace('\\', "\\\\")))
+        .collect();
+    let (mut accepted, removed) = match accepted_config(&xml, &root, &properties, &jar, &jdk)? {
         Ok(accepted) => accepted,
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
+    // Code in another style breaks a project's layout checks on every
+    // line. Those are the formatter's, and are not compared: leave them
+    // out rather than have Checkstyle write them all down.
+    if over == Over::Others {
+        accepted = without_modules(&accepted, |module| {
+            LAYOUT_CHECKS.contains(&short_check_name(module))
+        });
+    }
     let tool = format!("Checkstyle {} in {}", reference.version, root.display());
     let key = cache_key(&tool, &accepted, &sources);
     let report = match cached(&key, settings, || {
@@ -1027,21 +1477,21 @@ pub fn takeover(
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
-    let rule_for: HashMap<&'static str, &'static RuleMeta> = mirrored(|meta| meta.checkstyle)
-        .into_iter()
-        .filter(|(_, meta)| rules.meta(meta.id).is_some())
-        .collect();
-    let (mut layout, mut uncovered) = (0, 0);
-    let mut without_rule: BTreeMap<&str, usize> = BTreeMap::new();
-    for (_, check, _) in &report.violations {
+    let rule_for: HashMap<&'static str, &'static RuleMeta> =
+        mirrored(|meta| meta.checkstyle_check())
+            .into_iter()
+            .filter(|(_, meta)| rules.meta(meta.id).is_some())
+            .collect();
+    let mut layout = 0;
+    let mut uncovered = Vec::new();
+    for (file, check, _) in &report.violations {
         if rule_for.contains_key(check.as_str()) {
             continue;
         }
         if LAYOUT_CHECKS.contains(&check.as_str()) {
             layout += 1;
         } else {
-            uncovered += 1;
-            *without_rule.entry(check).or_default() += 1;
+            uncovered.push((*file, check.clone()));
         }
     }
     let compared = compare_with(
@@ -1055,57 +1505,35 @@ pub fn takeover(
         LineMatch::Start,
         settings,
     );
-    // A project passes its own checks, more or less, so there are few
-    // diagnostics to agree on. What counts is the files: on how many of
-    // them WeaveJig says what Checkstyle says, which is mostly nothing.
-    let (matched, missed, extra) = compared
-        .score
-        .rules
-        .iter()
-        .fold((0, 0, 0), |(a, b, c), rule| {
-            (a + rule.matched, b + rule.missed, c + rule.extra)
-        });
-    // The checks of the configuration that have no rule, with how often
-    // Checkstyle reports them here.
-    let checks: Vec<String> = migration
-        .without_rule
-        .iter()
-        .filter(|check| !removed.contains(check))
-        .map(|check| match without_rule.get(check.as_str()) {
-            Some(count) => format!("{check} ({count})"),
-            None => check.clone(),
-        })
-        .collect();
-    let mut detail = format!(
-        "{}/{} files get the same diagnostics from {} rules ({matched} match, {missed} missed, {extra} extra); \
-         {}; {layout} diagnostics are about layout",
-        compared.files - compared.differing,
-        compared.files,
-        rule_for.len(),
-        if checks.is_empty() {
-            "every check of the configuration has a rule".to_string()
-        } else {
-            format!("no rule for {}", checks.join(", "))
-        },
-    );
-    debug_assert!(uncovered >= without_rule.values().sum::<usize>());
+    let mut remarks = Vec::new();
+    if over == Over::Own {
+        remarks.push(format!("{layout} diagnostics are about layout"));
+    }
     if !removed.is_empty() {
-        detail.push_str(&format!(
-            "; not in Checkstyle {}: {}",
+        remarks.push(format!(
+            "not in Checkstyle {}: {}",
             reference.version,
             removed.join(", ")
         ));
     }
-    let mut score = Score::measured(
+    Ok(takeover_score(
         PART,
         name,
-        compared.files - compared.differing,
-        compared.files,
-        detail,
-        compared.score.mismatches,
-    );
-    score.rules = compared.score.rules;
-    Ok(score)
+        over,
+        Taken {
+            compared,
+            rules: rule_for.len(),
+            uncovered,
+            without_rule: migration
+                .without_rule
+                .iter()
+                .filter(|check| !removed.contains(check))
+                .cloned()
+                .collect(),
+            all_covered: "every check of the configuration has a rule",
+            remarks,
+        },
+    ))
 }
 
 // --- PMD ----------------------------------------------------------------------
@@ -1220,7 +1648,15 @@ fn run_pmd(
         .arg("-cp")
         .arg(lib.join("*"))
         .arg("net.sourceforge.pmd.cli.PmdCli")
-        .args(["check", "--no-cache", "--no-progress", "-f", "xml", "-R"])
+        .args(["check", "--no-cache", "--no-progress", "-f", "xml"])
+        // A file's violations do not depend on which thread reads it.
+        .arg("--threads")
+        .arg(
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .to_string(),
+        )
+        .arg("-R")
         .arg(&ruleset)
         .arg("--file-list")
         .arg(&list)
@@ -1230,8 +1666,16 @@ fn run_pmd(
         .context("cannot run PMD")?;
     let xml = fs::read_to_string(&out);
     fs::remove_dir_all(&dir).ok();
-    let ran = matches!(output.status.code(), Some(0 | 4 | 5));
-    let Some(xml) = xml.ok().filter(|_| ran) else {
+    // PMD also ends with 1 when a file's names cannot be told apart
+    // without the classpath: it gives up on that file, says so in the
+    // report, and finishes the rest. A report that is all there is one to
+    // read.
+    let ran = |xml: &str| match output.status.code() {
+        Some(0 | 4 | 5) => true,
+        Some(1) => xml.trim_end().ends_with("</pmd>"),
+        _ => false,
+    };
+    let Some(xml) = xml.ok().filter(|xml| ran(xml)) else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let why = stderr
             .lines()
@@ -1443,17 +1887,19 @@ pub fn pmd_coverage(
 }
 
 /// How well WeaveJig takes over a codebase's own PMD ruleset: `weavejig
-/// migrate` converts it, and what WeaveJig then reports for the codebase is
-/// compared with what PMD reports with the original, by rule and line.
+/// migrate` converts it, and what WeaveJig then reports is compared with
+/// what PMD reports with the original, by rule and line: for the codebase
+/// itself, or for a sample of the others.
 pub fn pmd_takeover(
     codebase: &Codebase,
     ruleset: &str,
     sources: &[Source],
     manifest: &Manifest,
     settings: &Settings<'_>,
+    over: Over,
 ) -> Result<Score> {
     const PART: &str = "Takeover";
-    let name = format!("PMD as {} configures it", codebase.name);
+    let name = takeover_name("PMD", codebase, over);
     let reference = manifest.reference("pmd")?;
     let Some(lib) = pmd_lib(&reference.unpacked_dir()) else {
         return Ok(Score::unavailable(
@@ -1475,14 +1921,7 @@ pub fn pmd_takeover(
             format!("{ruleset} is not in the checkout"),
         ));
     };
-    let sources: Vec<Source> = sources
-        .iter()
-        .filter(|source| source.path.starts_with(&root))
-        .map(|source| Source {
-            path: source.path.clone(),
-            text: source.text.clone(),
-        })
-        .collect();
+    let sources = takeover_sources(sources, &root, over);
 
     let migration = weavejig::migrate::migrate(&[(ruleset_path.clone(), xml.clone())], &|path| {
         fs::read_to_string(root.join(path)).ok()
@@ -1509,12 +1948,12 @@ pub fn pmd_takeover(
             .into_iter()
             .filter(|(_, meta)| rules.meta(meta.id).is_some())
             .collect();
-    let mut without_rule: BTreeMap<&str, usize> = BTreeMap::new();
-    for (_, rule, _) in &report.violations {
-        if !rule_for.contains_key(rule.as_str()) {
-            *without_rule.entry(rule).or_default() += 1;
-        }
-    }
+    let uncovered: Vec<(usize, String)> = report
+        .violations
+        .iter()
+        .filter(|(_, rule, _)| !rule_for.contains_key(rule.as_str()))
+        .map(|(file, rule, _)| (*file, rule.clone()))
+        .collect();
     let compared = compare_with(
         PART,
         &sources,
@@ -1526,47 +1965,23 @@ pub fn pmd_takeover(
         LineMatch::Within,
         settings,
     );
-    let (matched, missed, extra) = compared
-        .score
-        .rules
-        .iter()
-        .fold((0, 0, 0), |(a, b, c), rule| {
-            (a + rule.matched, b + rule.missed, c + rule.extra)
-        });
-    // The rules of the ruleset that have no rule here, with how often PMD
-    // reports them.
-    let missing: Vec<String> = without_rule
-        .iter()
-        .map(|(rule, count)| format!("{rule} ({count})"))
-        .chain(
-            migration
+    Ok(takeover_score(
+        PART,
+        name,
+        over,
+        Taken {
+            compared,
+            rules: rule_for.len(),
+            uncovered,
+            without_rule: migration
                 .without_rule
                 .iter()
                 .map(|rule| rule.trim_start_matches("PMD ").to_string())
-                .filter(|rule| !without_rule.contains_key(rule.as_str())),
-        )
-        .collect();
-    let detail = format!(
-        "{}/{} files get the same diagnostics from {} rules ({matched} match, {missed} missed, {extra} extra); {}",
-        compared.files - compared.differing,
-        compared.files,
-        rule_for.len(),
-        if missing.is_empty() {
-            "every rule of the ruleset has a rule".to_string()
-        } else {
-            format!("no rule for {}", missing.join(", "))
+                .collect(),
+            all_covered: "every rule of the ruleset has a rule",
+            remarks: Vec::new(),
         },
-    );
-    let mut score = Score::measured(
-        PART,
-        name,
-        compared.files - compared.differing,
-        compared.files,
-        detail,
-        compared.score.mismatches,
-    );
-    score.rules = compared.score.rules;
-    Ok(score)
+    ))
 }
 
 /// The per-rule table printed under the scores.

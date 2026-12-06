@@ -1,8 +1,7 @@
-use regex::RegexBuilder;
 use weavejig_syntax::{SyntaxKind::*, SyntaxToken};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta};
+use crate::{Context, Diagnostic, Flags, Pattern, Rule, RuleMeta};
 
 /// Reports tokens of chosen kinds whose text matches a pattern: string
 /// literals with an octal escape, say, or numbers written a certain way.
@@ -83,10 +82,13 @@ impl Rule for IllegalTokenText {
         };
         let insensitive;
         let format = if ctx.options.bool("ignore-case") {
-            match RegexBuilder::new(format.as_str())
-                .case_insensitive(true)
-                .build()
-            {
+            match Pattern::with_flags(
+                format.as_str(),
+                Flags {
+                    ignore_case: true,
+                    ..Flags::default()
+                },
+            ) {
                 Ok(regex) => {
                     insensitive = regex;
                     &insensitive

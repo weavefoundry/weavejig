@@ -282,6 +282,16 @@ fn annotated_array_dimensions() {
 }
 
 #[test]
+fn array_initializers_may_end_in_a_comma() {
+    accepts("class C { int[] a = {}, b = {1}, c = {1,}, d = {,}; int[][] e = {{,}, {1,},}; }");
+    accepts("@A({,}) class C { @B(names = {,}) int f; }");
+    // One comma, after the last element or alone.
+    rejects("class C { int[] a = {,,}; }");
+    rejects("class C { int[] a = {1,,}; }");
+    rejects("class C { int[] a = {,1}; }");
+}
+
+#[test]
 fn contextual_keywords_are_identifiers() {
     accepts("class C { int record, var, yield, sealed, permits, when, module, open; }");
     accepts("class C { void m() { var var = 1; record = 2; yield = 3; sealed.permits(); } }");

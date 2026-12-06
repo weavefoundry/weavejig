@@ -10,11 +10,13 @@
 //! that the source itself suppresses (see [`suppress`]).
 
 mod ast;
+mod checkstyle;
 mod classes;
 mod context;
 mod fix;
 mod javadoc;
 mod options;
+mod pattern;
 mod rules;
 mod ruleset;
 mod scope;
@@ -23,20 +25,23 @@ mod usages;
 
 use weavejig_syntax::{LineIndex, NodeOrToken, SyntaxNode, SyntaxToken, TextRange, WalkEvent};
 
+pub use crate::checkstyle::{CHECKSTYLE_FILE_CHECKS, checkstyle_class_name};
 pub use crate::context::{Context, Source};
 pub use crate::fix::{FixOutcome, apply_fixes, fix_all};
 pub use crate::options::{OptionDefault, OptionError, OptionSpec, Options, RawValue};
-pub use crate::ruleset::{ALL_RULES, RuleSet, Selection, SelectionError};
-pub use crate::suppress::SuppressionNames;
+pub use crate::pattern::{Flags, Pattern};
+pub use crate::ruleset::{ALL_RULES, RuleSet, Selection, SelectionError, Settings};
+pub use crate::suppress::{CommentFilter, Covers, Marks, SuppressionNames};
 
 /// Checkstyle's checks about layout: indentation, whitespace, and where
 /// braces and line breaks go. The formatter settles all of that, so the
 /// linter has no rules for them. Sorted.
-pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 26] = [
+pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
     "AnnotationLocation",
     "ArrayBracketNoWhitespace",
     "CommentsIndentation",
     "CustomImportOrder",
+    "EmptyForInitializerPad",
     "EmptyForIteratorPad",
     "EmptyLineSeparator",
     "GenericWhitespace",
@@ -61,20 +66,22 @@ pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 26] = [
     "WhitespaceBeforeEmptyBody",
 ];
 
+/// Checkstyle's checks of files that are not Java: property files, mostly.
+/// WeaveJig reads Java only. Sorted.
+pub const CHECKSTYLE_OTHER_FILE_CHECKS: [&str; 3] =
+    ["OrderedProperties", "Translation", "UniqueProperties"];
+
 /// PMD rules without a rule of their own for which another rule does
 /// nearly the same: what `weavejig migrate` selects in their place. The
 /// rules named do not mirror the PMD rule, and are not scored against it;
 /// each differs from it in ways the rule's documentation gives.
-pub const PMD_NEAR_RULES: [(&str, &[&str]); 2] = [
-    ("ModifierOrder", &["modifier-order"]),
-    ("UnnecessaryImport", &["unused-imports", "redundant-import"]),
-];
+pub const PMD_NEAR_RULES: [(&str, &[&str]); 1] = [("ModifierOrder", &["modifier-order"])];
 
 /// PMD's rules that cannot be decided from one file's syntax: they need the
 /// types of expressions, the members of classes in other files, or how
 /// values flow through a method. Type-aware analysis is not something
 /// WeaveJig does, so the linter has no rules for them. Sorted.
-pub const PMD_TYPE_RULES: [&str; 12] = [
+pub const PMD_TYPE_RULES: [&str; 10] = [
     "AvoidUncheckedExceptionsInSignatures",
     "CloseResource",
     "CompareObjectsWithEquals",
@@ -84,13 +91,42 @@ pub const PMD_TYPE_RULES: [&str; 12] = [
     "MissingOverride",
     "PrematureDeclaration",
     "UnitTestAssertionsShouldIncludeMessage",
-    "UnnecessaryFullyQualifiedName",
     "UnnecessaryInterfaceDeclaration",
-    "UselessOverridingMethod",
 ];
 
 /// The rule id used for lexical and syntax errors.
 pub const SYNTAX_ERROR: &str = "syntax-error";
+
+/// How much a diagnostic matters. A run fails for the diagnostics that are
+/// at least as severe as it was told to fail on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    Info,
+    #[default]
+    Warning,
+    Error,
+}
+
+impl Severity {
+    pub const NAMES: [&'static str; 3] = ["info", "warning", "error"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Info => "info",
+            Severity::Warning => "warning",
+            Severity::Error => "error",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Severity> {
+        match name {
+            "info" => Some(Severity::Info),
+            "warning" => Some(Severity::Warning),
+            "error" => Some(Severity::Error),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -99,6 +135,12 @@ pub struct Diagnostic {
     pub message: String,
     pub range: TextRange,
     pub fix: Option<Fix>,
+    /// As the run's configuration has it for the rule; a syntax error is
+    /// always an error.
+    pub severity: Severity,
+    /// Which entry of the [`RuleSet`] reported this: a rule that runs
+    /// several times is several entries.
+    pub entry: usize,
 }
 
 impl Diagnostic {
@@ -112,6 +154,8 @@ impl Diagnostic {
             message: message.into(),
             range,
             fix: None,
+            severity: Severity::Warning,
+            entry: 0,
         }
     }
 
@@ -175,6 +219,10 @@ pub struct RuleMeta {
     pub summary: &'static str,
     /// The Checkstyle check this rule mirrors, if any.
     pub checkstyle: Option<&'static str>,
+    /// A Checkstyle check the rule does the work of once its options are
+    /// set for it, as `weavejig migrate` sets them: with its defaults the
+    /// rule is not that check.
+    pub checkstyle_configured: Option<&'static str>,
     /// The PMD rule this rule mirrors, if any.
     pub pmd: Option<PmdRule>,
     /// Whether the rule can offer a fix for at least some violations.
@@ -193,6 +241,7 @@ impl RuleMeta {
             id,
             summary,
             checkstyle: None,
+            checkstyle_configured: None,
             pmd: None,
             fixable: false,
             default: true,
@@ -203,6 +252,18 @@ impl RuleMeta {
     pub const fn checkstyle(mut self, check: &'static str) -> RuleMeta {
         self.checkstyle = Some(check);
         self
+    }
+
+    /// See [`RuleMeta::checkstyle_configured`].
+    pub const fn checkstyle_configured(mut self, check: &'static str) -> RuleMeta {
+        self.checkstyle_configured = Some(check);
+        self
+    }
+
+    /// The Checkstyle check a configuration of Checkstyle's is converted
+    /// from: the one the rule mirrors, or the one it can be set up as.
+    pub fn checkstyle_check(&self) -> Option<&'static str> {
+        self.checkstyle.or(self.checkstyle_configured)
     }
 
     /// `category` is the PMD rule category, as in its ruleset file's name:
@@ -273,6 +334,8 @@ pub fn lint<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> Vec<Diagnosti
                 message: error.message.clone(),
                 range: error.range,
                 fix: None,
+                severity: Severity::Error,
+                entry: 0,
             })
             .collect();
     }
@@ -289,14 +352,27 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
     let facts = context::Facts::default();
     let contexts: Vec<(&'static dyn Rule, Context<'_>)> = rules
         .entries()
-        .map(|(rule, options)| (rule, Context::new(source, root, &lines, options, &facts)))
+        .map(|(rule, options)| {
+            let ctx = Context::new(source, root, &lines, options, rules.base_dir(), &facts);
+            (rule, ctx)
+        })
         .collect();
-    for (rule, ctx) in &contexts {
+    // Every diagnostic is marked with the entry that reported it, which
+    // decides its severity and what may suppress it.
+    let mark = |diagnostics: &mut Vec<Diagnostic>, from: usize, entry: usize| {
+        for diagnostic in &mut diagnostics[from..] {
+            diagnostic.entry = entry;
+        }
+    };
+    for (entry, (rule, ctx)) in contexts.iter().enumerate() {
+        let from = diagnostics.len();
         rule.check_file(ctx, &mut diagnostics);
+        mark(&mut diagnostics, from, entry);
     }
-    let token_rules: Vec<&(&'static dyn Rule, Context<'_>)> = contexts
+    let token_rules: Vec<(usize, &(&'static dyn Rule, Context<'_>))> = contexts
         .iter()
-        .filter(|(rule, _)| rule.checks_tokens())
+        .enumerate()
+        .filter(|(_, (rule, _))| rule.checks_tokens())
         .collect();
     for event in root.preorder_with_tokens() {
         let WalkEvent::Enter(element) = event else {
@@ -304,28 +380,45 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
         };
         match element {
             NodeOrToken::Node(node) => {
-                for (rule, ctx) in &contexts {
+                for (entry, (rule, ctx)) in contexts.iter().enumerate() {
+                    let from = diagnostics.len();
                     rule.check_node(&node, ctx, &mut diagnostics);
+                    mark(&mut diagnostics, from, entry);
                 }
             }
             NodeOrToken::Token(token) if !token.kind().is_trivia() => {
-                for (rule, ctx) in &token_rules {
+                for (entry, (rule, ctx)) in &token_rules {
+                    let from = diagnostics.len();
                     rule.check_token(&token, ctx, &mut diagnostics);
+                    mark(&mut diagnostics, from, *entry);
                 }
             }
             NodeOrToken::Token(_) => {}
         }
     }
-    let suppressions =
-        suppress::Suppressions::collect(root, &lines, source.text, rules.suppression_names());
+    let suppressions = suppress::Suppressions::collect(
+        root,
+        &lines,
+        source.text,
+        rules.suppression_names(),
+        rules.comment_filters(),
+    );
     if !suppressions.is_empty() {
         diagnostics.retain(|diagnostic| {
             let Some(meta) = rules.meta(diagnostic.rule) else {
                 return true;
             };
             let line = lines.line_col(source.text, diagnostic.range.start()).line;
-            !suppressions.covers(meta, diagnostic.range.start(), line)
+            let id = rules.settings(diagnostic.entry).id.as_deref();
+            !suppressions.covers(meta, id, diagnostic.range.start(), line)
         });
+    }
+    for diagnostic in &mut diagnostics {
+        let settings = rules.settings(diagnostic.entry);
+        diagnostic.severity = settings.severity.unwrap_or(rules.severity());
+        if let Some(message) = &settings.message {
+            diagnostic.message.clone_from(message);
+        }
     }
     diagnostics.sort_by_key(|d| (d.range.start(), d.range.end(), d.rule));
     diagnostics

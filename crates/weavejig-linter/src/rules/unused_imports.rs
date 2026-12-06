@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, TextSize, prev_significant_token};
+use weavejig_syntax::{
+    SyntaxKind::*, SyntaxNode, TextRange, TextSize, next_significant_token, prev_significant_token,
+};
 
 use crate::ast;
 use crate::javadoc;
@@ -40,7 +42,12 @@ impl Rule for UnusedImports {
         if imports.iter().all(|(_, import)| import.is_wildcard) {
             return;
         }
-        let used = used_names(ctx.root, ctx.options.bool("process-javadoc"));
+        let javadoc = if ctx.options.bool("process-javadoc") {
+            JavadocUse::AsCheckstyleReads
+        } else {
+            JavadocUse::Ignored
+        };
+        let used = used_names(ctx.root, javadoc);
         for (node, import) in imports {
             let Some(name) = import.simple_name() else {
                 continue;
@@ -65,12 +72,22 @@ impl Rule for UnusedImports {
     }
 }
 
+/// Which references in Javadoc comments count as uses of a name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum JavadocUse {
+    Ignored,
+    /// The references Checkstyle finds, in comments it can parse.
+    AsCheckstyleReads,
+    /// The references PMD finds, which looks for them with patterns.
+    AsPmdReads,
+}
+
 /// Every name the file could be using an import for: identifiers that are
 /// not qualified by something before them, and names in Javadoc references.
 ///
 /// A name does not count where it means a type the file itself declares:
 /// inside the scope of `class Entry`, `Entry` is not the imported one.
-fn used_names(root: &SyntaxNode, with_javadoc: bool) -> HashSet<String> {
+pub(super) fn used_names(root: &SyntaxNode, javadoc: JavadocUse) -> HashSet<String> {
     let mut declared: HashMap<String, Vec<TextRange>> = HashMap::new();
     for node in root.descendants().filter(|node| node.kind().is_type_decl()) {
         if let (Some(name), Some(scope)) = (ast::name(&node), node.parent()) {
@@ -108,11 +125,34 @@ fn used_names(root: &SyntaxNode, with_javadoc: bool) -> HashSet<String> {
                 // of a method being declared a use of anything.
                 let qualified = prev_significant_token(&current)
                     .is_some_and(|previous| matches!(previous.kind(), DOT | COLON_COLON));
+                // Checkstyle takes the second name of a type to be an
+                // imported one when type arguments follow it:
+                // `Map.Entry<K, V>` uses an import of `Entry`.
+                let qualified = qualified
+                    && !(javadoc != JavadocUse::AsPmdReads
+                        && parent.kind() == NAMED_TYPE
+                        && parent
+                            .children_with_tokens()
+                            .filter(|child| child.kind() == IDENT)
+                            .nth(1)
+                            .is_some_and(|second| second.text_range() == current.text_range())
+                        && next_significant_token(&current).is_some_and(|next| next.kind() == LT));
                 if !qualified && parent.kind() != METHOD_DECL && !shadowed(current.text(), at) {
                     used.insert(current.text().to_string());
                 }
             }
-            BLOCK_COMMENT if with_javadoc && javadoc::is_javadoc(current.text()) => {
+            // A comment Checkstyle cannot read the parts of names nothing,
+            // as it has it.
+            BLOCK_COMMENT
+                if javadoc == JavadocUse::AsPmdReads && javadoc::is_javadoc(current.text()) =>
+            {
+                pmd_javadoc_references(current.text(), &mut used);
+            }
+            BLOCK_COMMENT
+                if javadoc == JavadocUse::AsCheckstyleReads
+                    && javadoc::is_javadoc(current.text())
+                    && !javadoc::Javadoc::of(&current).malformed =>
+            {
                 let mut names = HashSet::new();
                 javadoc_references(current.text(), &mut names);
                 used.extend(names.into_iter().filter(|name| !shadowed(name, at)));
@@ -123,15 +163,68 @@ fn used_names(root: &SyntaxNode, with_javadoc: bool) -> HashSet<String> {
     used
 }
 
+/// A type and member as PMD looks for them after `@see` and `{@link`:
+/// `package.Class#member(Param, Param)`, every part of it optional. The
+/// first group is the type, the second the parameters.
+const PMD_REFERENCE: &str = r"((?:[A-Za-z][A-Za-z0-9_]*\.)*(?:[A-Za-z][A-Za-z0-9_]*))?(?:#[A-Za-z0-9_]*(?:\(([.A-Za-z0-9_\s,\[\]]*)\))?)?";
+
+static PMD_REFERENCES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        format!(r"@see\s+{PMD_REFERENCE}"),
+        format!(r"\{{@link(?:plain)?\s+{PMD_REFERENCE}[\s\}}]"),
+        r"\{@value\s+([A-Za-z][A-Za-z0-9_]*)[\s#\}]".to_string(),
+        r"@throws\s+([A-Za-z][A-Za-z0-9_]*)".to_string(),
+        r"@exception\s+([A-Za-z][A-Za-z0-9_]*)".to_string(),
+    ]
+    .iter()
+    .map(|pattern| Regex::new(&format!("(?-u){pattern}")).expect("a valid pattern"))
+    .collect()
+});
+
+/// The names a Javadoc comment refers to, as PMD has it: the first part
+/// of the type after `@see`, `{@link`, `{@value`, `@throws` and
+/// `@exception`, and of the parameter types of a member named there.
+fn pmd_javadoc_references(comment: &str, used: &mut HashSet<String>) {
+    let mut add = |name: &str| {
+        let first = name
+            .trim()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or_default();
+        if !first.is_empty() {
+            used.insert(first.to_string());
+        }
+    };
+    // A reference may be broken over lines; the `*` each line starts with
+    // is not part of it.
+    let text: String = comment
+        .lines()
+        .map(|line| line.trim_start().trim_start_matches('*'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for pattern in PMD_REFERENCES.iter() {
+        for found in pattern.captures_iter(&text) {
+            if let Some(ty) = found.get(1) {
+                add(ty.as_str());
+            }
+            if let Some(params) = found.get(2) {
+                params.as_str().split(',').for_each(&mut add);
+            }
+        }
+    }
+}
+
 /// A possibly qualified Java name.
 const NAME_PATTERN: &str = r"[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*";
 
-/// What a Javadoc tag refers to: `{@link Ref}`, `@see Ref`, and so on.
-static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?s)\{@(?:link|linkplain|value)\s+([^}]*)\}|(?m:^)@(?:see|throws|exception)\s+([^\n]*)",
-    )
-    .expect("valid pattern")
+/// What an inline tag refers to: `{@link Ref}` and the like.
+static INLINE_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?s)\{@(?:link|linkplain|value)\s+([^}]*)\}").expect("valid pattern")
+});
+
+/// What a block tag refers to: `@see Ref`, `@throws Ref`.
+static BLOCK_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^@(?:see|throws|exception)\s+([^\n]*)").expect("valid pattern")
 });
 
 /// The types of a referenced member's parameters: `(A, b.C)`.
@@ -148,8 +241,13 @@ fn javadoc_references(comment: &str, used: &mut HashSet<String>) {
     // Without the asterisks that start its lines, so that a reference may
     // run over a line break.
     let text = javadoc::lines(comment).join("\n");
-    for captures in REFERENCE.captures_iter(&text) {
-        let Some(reference) = captures.get(1).or_else(|| captures.get(2)) else {
+    // An inline tag may stand in the text of a block tag: each is looked
+    // for on its own.
+    let references = INLINE_REFERENCE
+        .captures_iter(&text)
+        .chain(BLOCK_REFERENCE.captures_iter(&text));
+    for captures in references {
+        let Some(reference) = captures.get(1) else {
             continue;
         };
         let reference = reference.as_str().trim_start();

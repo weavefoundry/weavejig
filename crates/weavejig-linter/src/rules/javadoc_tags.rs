@@ -1,11 +1,11 @@
 //! Rules about the block tags of Javadoc comments: where they go, in what
 //! order, and how they are written.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::javadoc::{BlockTag, Javadoc};
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
+use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
 
 // --- An empty line before the tags ----------------------------------------------
 
@@ -115,6 +115,24 @@ static ORDER_META: RuleMeta = RuleMeta::new(
     },
 ]);
 
+/// Whether Checkstyle does not find what a comment is on, and so lets it
+/// be: a declaration without modifiers that starts with type parameters
+/// or with a type written with its package or outer class.
+fn is_out_of_reach(target: &SyntaxNode) -> bool {
+    let bare = ast::modifiers(target).is_none_or(|modifiers| modifiers.text_range().is_empty());
+    if !bare || !matches!(target.kind(), METHOD_DECL | CONSTRUCTOR_DECL | FIELD_DECL) {
+        return false;
+    }
+    child_node(target, TYPE_PARAMS).is_some()
+        || ast::declared_type(target).is_some_and(|ty| {
+            let written = ast::compact(&ty);
+            written
+                .split(['<', '['])
+                .next()
+                .is_some_and(|name| name.contains('.'))
+        })
+}
+
 /// What the `target` option calls a kind of declaration.
 fn target_name(node: &SyntaxNode) -> &'static str {
     match node.kind() {
@@ -150,7 +168,7 @@ impl Rule for AtclauseOrder {
         let targets = ctx.options.list("target");
         for (comment, target) in ctx.documenting() {
             let name = target_name(target);
-            if !targets.iter().any(|allowed| allowed.trim() == name) {
+            if !targets.iter().any(|allowed| allowed.trim() == name) || is_out_of_reach(target) {
                 continue;
             }
             let doc = Javadoc::of(comment);
@@ -199,15 +217,42 @@ static NON_EMPTY_META: RuleMeta = RuleMeta::new(
     "Javadoc block tags should have a description",
 )
 .checkstyle("NonEmptyAtclauseDescription")
-.opt_in();
+.opt_in()
+.options(&[OptionSpec {
+    name: "javadoc-tokens",
+    default: OptionDefault::List(&[
+        "param",
+        "return",
+        "throws",
+        "exception",
+        "deprecated",
+        "since",
+    ]),
+    help: "the block tags that need a description",
+}]);
 
 /// Whether a tag has a description. The first word after `@param` and
-/// `@throws` is what they are about, not a description of it.
+/// `@throws` is what they are about, not a description of it; what is
+/// stuck to it that could not be part of a name is one, though, as
+/// Checkstyle reads it: the `:` of `@param key:`.
 fn has_description(doc: &Javadoc<'_>, tag: &BlockTag<'_>) -> bool {
     let body = doc.tag_body(tag);
     let mut words = body.split_whitespace();
-    if matches!(tag.name, "param" | "throws" | "exception") {
-        words.next();
+    let extra: &[char] = if tag.name == "param" {
+        &['<', '>']
+    } else {
+        &['.']
+    };
+    let name_ends = |word: &str| {
+        word.find(|c: char| {
+            !(c.is_ascii_alphanumeric() || c == '_' || c == '$' || extra.contains(&c))
+        })
+    };
+    if matches!(tag.name, "param" | "throws" | "exception")
+        && let Some(word) = words.next()
+        && name_ends(word).is_some_and(|end| end > 0)
+    {
+        return true;
     }
     words.next().is_some()
 }
@@ -224,10 +269,11 @@ impl Rule for NonEmptyAtclauseDescription {
                 continue;
             }
             for tag in &doc.tags {
-                let checked = matches!(
-                    tag.name,
-                    "param" | "return" | "throws" | "exception" | "deprecated" | "since"
-                );
+                let checked = ctx
+                    .options
+                    .list("javadoc-tokens")
+                    .iter()
+                    .any(|wanted| wanted == tag.name);
                 if checked && !has_description(&doc, tag) {
                     out.push(Diagnostic::new(
                         &NON_EMPTY_META,

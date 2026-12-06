@@ -1,10 +1,9 @@
 //! House rules written as regular expressions.
 
-use regex::{Regex, RegexBuilder};
 use weavejig_syntax::{TextRange, TextSize};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta};
+use crate::{Context, Diagnostic, Flags, Pattern, Rule, RuleMeta};
 
 /// The default `format`, which no line can match.
 const NEVER: &str = "$.";
@@ -45,7 +44,7 @@ const fn options(ignore_comments: bool) -> [OptionSpec; 6] {
 }
 
 /// The ranges of the file's comments.
-fn comment_ranges(ctx: &Context<'_>) -> Vec<TextRange> {
+pub(super) fn comment_ranges(ctx: &Context<'_>) -> Vec<TextRange> {
     let mut ranges = Vec::new();
     let mut token = ctx.root.first_token();
     while let Some(current) = token {
@@ -72,12 +71,15 @@ fn check(
     if format.as_str() == NEVER {
         return;
     }
-    let insensitive: Regex;
+    let insensitive: Pattern;
     let format = if ctx.options.bool("ignore-case") {
-        match RegexBuilder::new(format.as_str())
-            .case_insensitive(true)
-            .build()
-        {
+        match Pattern::with_flags(
+            format.as_str(),
+            Flags {
+                ignore_case: true,
+                ..Flags::default()
+            },
+        ) {
             Ok(regex) => {
                 insensitive = regex;
                 &insensitive
@@ -96,10 +98,10 @@ fn check(
     let mut matches = 0;
     for line in 1..=ctx.line_count() {
         let range = ctx.line_range(line);
-        let found = format.find_iter(&ctx.text[range]).find(|found| {
+        let found = format.find_all(&ctx.text[range]).into_iter().find(|found| {
             let at = TextRange::new(
-                range.start() + size(found.start()),
-                range.start() + size(found.end()),
+                range.start() + size(found.start),
+                range.start() + size(found.end),
             );
             comments.is_none_or(|comments| {
                 !comments
@@ -112,7 +114,7 @@ fn check(
         };
         matches += 1;
         if matches > maximum {
-            let start = range.start() + size(found.start());
+            let start = range.start() + size(found.start);
             out.push(Diagnostic::new(
                 meta,
                 TextRange::at(start, size(found.len())),

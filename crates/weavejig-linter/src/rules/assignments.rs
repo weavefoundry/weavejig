@@ -76,13 +76,19 @@ impl Rule for AssignmentInOperand {
         if is_step && ctx.options.bool("allow-increment-decrement") {
             return;
         }
-        let Some(parent) = node.parent() else {
+        // Parentheses around it are part of it, as PMD has it, and where
+        // it is reported.
+        let mut whole = node.clone();
+        while let Some(paren) = whole.parent().filter(|parent| parent.kind() == PAREN_EXPR) {
+            whole = paren;
+        }
+        let Some(parent) = whole.parent() else {
             return;
         };
         // On its own: a statement, a step of a `for`, the body of a lambda.
         match parent.kind() {
             EXPR_STMT | LAMBDA_EXPR => return,
-            FOR_STMT if !is_for_condition(&parent, node) => return,
+            FOR_STMT if !is_for_condition(&parent, &whole) => return,
             _ => {}
         }
         // What it is part of: the nearest statement around it.
@@ -124,7 +130,7 @@ impl Rule for AssignmentInOperand {
         }
         out.push(Diagnostic::new(
             &META,
-            node.text_range(),
+            whole.text_range(),
             format!("`{}` is changed inside a larger expression", target(node)),
         ));
     }

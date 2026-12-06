@@ -1,5 +1,6 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, first_token};
 
+use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
 /// Two statements on one line: the second is easy to miss, and a debugger
@@ -17,7 +18,12 @@ static META: RuleMeta = RuleMeta::new(
     "one-statement-per-line",
     "each statement should be on a line of its own",
 )
-.checkstyle("OneStatementPerLine");
+.checkstyle("OneStatementPerLine")
+.options(&[OptionSpec {
+    name: "treat-try-resources-as-statement",
+    default: OptionDefault::Bool(false),
+    help: "whether the resources a `try` declares are statements, each wanting a line of its own",
+}]);
 
 /// What a `;` or `}` token ends, if it ends a statement: the statement,
 /// and whether it can be the second on a line. The `;` right after the
@@ -105,6 +111,36 @@ impl Rule for OneStatementPerLine {
             }
             previous_end = Some(ctx.line_of(&current));
             previous_token = Some(current.text_range().start());
+        }
+        if ctx.options.bool("treat-try-resources-as-statement") {
+            for list in ctx
+                .root
+                .descendants()
+                .filter(|node| node.kind() == RESOURCE_LIST)
+            {
+                // The resources that declare a variable; one that only
+                // names a variable is no statement.
+                let declared: Vec<SyntaxNode> = list
+                    .children()
+                    .filter(|resource| {
+                        resource.kind() == RESOURCE && crate::ast::declared_type(resource).is_some()
+                    })
+                    .collect();
+                for pair in declared.windows(2) {
+                    let (Some(end), Some(start)) =
+                        (weavejig_syntax::last_token(&pair[0]), first_token(&pair[1]))
+                    else {
+                        continue;
+                    };
+                    if ctx.line_of(&end) == ctx.line_of(&start) {
+                        out.push(Diagnostic::new(
+                            &META,
+                            start.text_range(),
+                            "only one statement per line",
+                        ));
+                    }
+                }
+            }
         }
         for body in ctx
             .root

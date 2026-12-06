@@ -30,6 +30,8 @@ impl Rule for UpperEll {
         let suffix = TextRange::new(range.end() - TextSize::new(1), range.end());
         out.push(Diagnostic {
             rule: META.id,
+            severity: crate::Severity::Warning,
+            entry: 0,
             message: "long literal should use an upper-case `L` suffix".to_string(),
             range,
             fix: Some(Fix {

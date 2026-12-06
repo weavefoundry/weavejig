@@ -455,6 +455,11 @@ pub(super) fn array_init(p: &mut Parser<'_>) {
     }
     let m = p.start();
     p.bump();
+    // `{,}` is an initializer too: no elements, and the comma that may
+    // follow the last of them.
+    if p.at(COMMA) && p.nth(1) == R_BRACE {
+        p.bump();
+    }
     while !p.at(R_BRACE) && !p.at_end() {
         match p.current() {
             L_BRACE => array_init(p),

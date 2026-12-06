@@ -37,6 +37,8 @@ impl Rule for EmptyStatement {
         });
         out.push(Diagnostic {
             rule: META.id,
+            severity: crate::Severity::Warning,
+            entry: 0,
             message: "empty statement".to_string(),
             range: node.text_range(),
             fix: in_list.then(|| Fix {

@@ -15,6 +15,9 @@ static META: RuleMeta = RuleMeta::new(
 .checkstyle("ParameterNumber")
 .opt_in()
 .options(&[
+OptionSpec { name: "tokens", default: OptionDefault::List(&["method", "constructor"]), help: "what is checked: `method`, `constructor`" },
+    OptionSpec { name: "ignore-annotated-by", default: OptionDefault::List(&[]), help: "annotations whose methods and constructors are not checked" },
+
     OptionSpec {
         name: "max",
         default: OptionDefault::Int(7),
@@ -33,7 +36,10 @@ impl Rule for ParameterNumber {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
+        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
+            || !ast::in_tokens(ctx.options.list("tokens"), node)
+            || ast::has_annotation_written(node, ctx.options.list("ignore-annotated-by"))
+        {
             return;
         }
         let count = ast::params(node).len() as i64;

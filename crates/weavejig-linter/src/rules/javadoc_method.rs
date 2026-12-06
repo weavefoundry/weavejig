@@ -22,6 +22,16 @@ static META: RuleMeta = RuleMeta::new(
 .opt_in()
 .options(&[
     OptionSpec {
+        name: "tokens",
+        default: OptionDefault::List(&[
+            "method",
+            "constructor",
+            "annotation-field",
+            "compact-constructor",
+        ]),
+        help: "what is checked: `method`, `constructor`, `annotation-field`, `compact-constructor`",
+    },
+    OptionSpec {
         name: "access-modifiers",
         default: OptionDefault::List(&["public", "protected", "package", "private"]),
         help: "which methods are checked, by how they and the types around them are declared",
@@ -67,6 +77,23 @@ pub(crate) fn inherits_doc(text: &str) -> bool {
 }
 
 /// Whether `list` of access modifiers has the one `scope` is written with.
+/// How visible the type a method is in is, as Checkstyle has it: the
+/// nearest class, interface, enum or annotation type around it counts,
+/// whatever is around that. A record is not one of these, so a method with
+/// only records around it has no such type, and neither has one in an
+/// anonymous class: those are not checked.
+fn scope_around(node: &SyntaxNode) -> Option<Scope> {
+    for ancestor in node.ancestors().skip(1) {
+        match ancestor.kind() {
+            RECORD_DECL => {}
+            kind if kind.is_type_decl() => return Some(ast::declared_scope(&ancestor)),
+            NEW_EXPR if child_node(&ancestor, CLASS_BODY).is_some() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 fn lists(list: &[String], scope: Scope) -> bool {
     list.iter().any(|item| item.trim() == scope.name())
 }
@@ -181,7 +208,9 @@ impl Rule for JavadocMethod {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
+        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
+            || !ast::in_tokens(ctx.options.list("tokens"), node)
+        {
             return;
         }
         let Some(comment) = ast::javadoc(node) else {
@@ -189,8 +218,11 @@ impl Rule for JavadocMethod {
         };
         let access = ctx.options.list("access-modifiers");
         if !lists(access, ast::declared_scope(node))
-            || !ast::surrounding_scope(node).is_none_or(|around| lists(access, around))
-            || ast::has_annotation_written(node, ctx.options.list("allowed-annotations"))
+            || !scope_around(node).is_some_and(|around| lists(access, around))
+            // The elements of an annotation type are checked whatever
+            // they are annotated with.
+            || (ast::declaration_kind(node) != Some("annotation-field")
+                && ast::has_annotation_written(node, ctx.options.list("allowed-annotations")))
         {
             return;
         }
@@ -218,6 +250,12 @@ impl Rule for JavadocMethod {
         let mut expected = expected_params(node);
         for tag in doc.tags_named("param") {
             let (argument, _) = doc.tag_argument(tag);
+            // The name ends where what can be in one does: `@param key:`
+            // is about `key`.
+            let end = argument
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '<' | '>')))
+                .unwrap_or(argument.len());
+            let argument = &argument[..end];
             if argument.is_empty() {
                 continue;
             }
@@ -287,7 +325,16 @@ impl Rule for JavadocMethod {
                 .tags
                 .iter()
                 .filter(|tag| matches!(tag.name, "throws" | "exception"))
-                .map(|tag| doc.tag_argument(tag).0)
+                .map(|tag| {
+                    // The name ends where what can be in one does.
+                    let (name, _) = doc.tag_argument(tag);
+                    let end = name
+                        .find(|c: char| {
+                            !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'))
+                        })
+                        .unwrap_or(name.len());
+                    name[..end].to_string()
+                })
                 .collect();
             for (name, at) in thrown(node) {
                 let known = documented
