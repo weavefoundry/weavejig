@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, last_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::pattern::Pattern;
@@ -71,7 +71,8 @@ type Problem = (usize, String);
 
 /// The imports written again in `order`, with an empty line before each
 /// one that `separated` names. It is offered only where nothing is lost:
-/// each import starts its line, and only whitespace is between them.
+/// each import starts its line, only whitespace is between them, and no
+/// comment shares the line of the last, which would stay behind.
 fn rewrite(
     ctx: &Context<'_>,
     imports: &[Import],
@@ -92,7 +93,16 @@ fn rewrite(
         let text = &ctx.text[between];
         text.contains('\n') && text.trim().is_empty()
     });
-    if !apart || !imports.iter().all(starts_line) {
+    let commented = last_token(&last.node)
+        .and_then(|end| {
+            end.next_token()
+                .filter(|next| next.kind() == WHITESPACE)
+                .map_or_else(|| end.next_token(), |space| space.next_token())
+        })
+        .is_some_and(|next| {
+            next.kind().is_comment() && ctx.line_of(&next) == ctx.last_line(&last.node)
+        });
+    if !apart || commented || !imports.iter().all(starts_line) {
         return None;
     }
     let ending = if ctx.text.contains("\r\n") {

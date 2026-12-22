@@ -532,6 +532,21 @@ fn ends_annotation(token: &SyntaxToken) -> bool {
         .any(|node| node.kind() == ANNOTATION)
 }
 
+/// Whether a sign would become another operator without the whitespace
+/// after it: `- -x` is not `--x`.
+fn joins_next_sign(token: &SyntaxToken) -> bool {
+    let next = token
+        .next_token()
+        .filter(|next| next.kind() == WHITESPACE)
+        .and_then(|space| space.next_token())
+        .map(|next| next.kind());
+    match token.kind() {
+        MINUS => matches!(next, Some(MINUS | MINUS_MINUS)),
+        PLUS => matches!(next, Some(PLUS | PLUS_PLUS)),
+        _ => false,
+    }
+}
+
 impl Rule for NoWhitespaceAfter {
     fn meta(&self) -> &'static RuleMeta {
         &NO_AFTER_META
@@ -589,6 +604,9 @@ impl Rule for NoWhitespaceAfter {
         let mut diagnostic = followed(&NO_AFTER_META, ctx.text, target.text_range(), target.text());
         // Reported where Checkstyle reports it: at the `[` or the `(`.
         diagnostic.range = token.text_range();
+        if joins_next_sign(&target) {
+            diagnostic.fix = None;
+        }
         out.push(diagnostic);
     }
 }

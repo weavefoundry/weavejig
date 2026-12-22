@@ -61,8 +61,8 @@ struct Plan {
     /// The `id` a configuration gave a module, and the rule that module is.
     /// Only modules that were converted are here.
     ids: Vec<(String, &'static str)>,
-    /// The `tabWidth` of the `Checker` being converted, which its file
-    /// checks such as `LineLength` measure with.
+    /// The `tabWidth` of the `Checker` or `TreeWalker` being converted,
+    /// which the checks in it such as `Indentation` measure with.
     tab_width: Option<i64>,
     suppressions: Vec<(String, Vec<String>)>,
     /// Suppressions files to read once every module has been seen, since
@@ -255,11 +255,12 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, read: ReadFile<'_>, plan
                         }
                     }
                     // `LineLength` is a file check under `Checker`, and
-                    // measures with its tab width.
-                    "tabWidth" if name == "Checker" => match value.trim().parse() {
+                    // measures with its tab width. The checks in a
+                    // `TreeWalker` go by the `TreeWalker`'s, if it has one.
+                    "tabWidth" => match value.trim().parse() {
                         Ok(width) => plan.tab_width = Some(width),
                         Err(_) => plan.note(format!(
-                            "the value `{value}` of `Checker.tabWidth` is not a number; it was left out"
+                            "the value `{value}` of `{name}.tabWidth` is not a number; it was left out"
                         )),
                     },
                     // Which files are read is for `exclude` and the command
@@ -1886,6 +1887,39 @@ rules = ['noFormat']
         // What comes out is a configuration WeaveJig reads.
         let config = Config::parse(&migration.toml).unwrap();
         config.rules(&SelectionOverrides::default()).unwrap();
+    }
+
+    #[test]
+    fn a_tree_walker_has_a_tab_width_of_its_own() {
+        let xml = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <property name="tabWidth" value="2"/>
+  <module name="TreeWalker">
+    <property name="tabWidth" value="4"/>
+    <module name="Indentation"/>
+  </module>
+  <module name="LineLength"/>
+</module>
+"#;
+        let migration = run(xml, &[]);
+        let toml = &migration.toml;
+        assert!(
+            toml.contains("[lint.rules.indentation]\ntab-width = 4\n"),
+            "{toml}"
+        );
+        // What is outside the `TreeWalker` keeps the `Checker`'s.
+        assert!(
+            toml.contains("[lint.rules.line-length]\nmax = 80\ntab-width = 2\n"),
+            "{toml}"
+        );
+        assert!(
+            migration
+                .notes
+                .iter()
+                .all(|note| !note.contains("tabWidth")),
+            "{:?}",
+            migration.notes
+        );
     }
 
     #[test]

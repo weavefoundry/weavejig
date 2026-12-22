@@ -2752,3 +2752,108 @@ fn text_block_google_style_formatting() {
         [2, 4, 5, 6, 11, 13, 19, 21]
     );
 }
+
+/// The text after fixing with one rule, and how many fixes that took.
+fn fixed_by(rule: &str, options: &[(&str, RawValue)], text: &str) -> (String, usize) {
+    let outcome = fix_all(text, &rules_with(rule, options));
+    (outcome.text, outcome.fixed)
+}
+
+#[test]
+fn no_whitespace_after_keeps_signs_apart() {
+    // `--y` and `++y` are other operators than `- -y` and `+ +y`.
+    let text = "class C {
+  int a(int y) { return - -y; }
+  int b(int y) { return + +y; }
+  int c(int y) { return - --y; }
+  int d(int y) { return + ++y; }
+}
+";
+    assert_eq!(lines_with("no-whitespace-after", &[], text), [2, 3, 4, 5]);
+    assert_eq!(
+        fixed_by("no-whitespace-after", &[], text),
+        (text.to_string(), 0)
+    );
+    // Other signs do not join.
+    let mixed = "class C { int a(int y) { return - +y + - y; } }\n";
+    assert_eq!(
+        fixed_by("no-whitespace-after", &[], mixed).0,
+        "class C { int a(int y) { return -+y + -y; } }\n"
+    );
+}
+
+#[test]
+fn imports_with_a_comment_after_the_last_are_left_alone() {
+    // The comment is about the import it follows, and would stay behind.
+    for comment in ["// NOPMD", "/* used by Javadoc */"] {
+        let text =
+            format!("import java.util.Set;\nimport java.util.List; {comment}\n\nclass C {{}}\n");
+        assert_eq!(lines_with("import-order", &[], &text), [2]);
+        assert_eq!(fixed_by("import-order", &[], &text), (text.clone(), 0));
+        let custom = [
+            (
+                "custom-import-order-rules",
+                RawValue::List(vec!["third-party-package".to_string()]),
+            ),
+            ("sort-imports-in-group-alphabetically", RawValue::Bool(true)),
+        ];
+        assert_eq!(lines_with("custom-import-order", &custom, &text), [2]);
+        assert_eq!(
+            fixed_by("custom-import-order", &custom, &text),
+            (text.clone(), 0)
+        );
+    }
+    // A comment on the next line is not about the import.
+    assert_eq!(
+        fixed_by(
+            "import-order",
+            &[],
+            "import java.util.Set;\nimport java.util.List;\n// About C.\nclass C {}\n"
+        )
+        .0,
+        "import java.util.List;\nimport java.util.Set;\n// About C.\nclass C {}\n"
+    );
+}
+
+#[test]
+fn options_may_be_spelled_as_checkstyle_does() {
+    let text = "class C {\n  void f()\n  {\n    int x = 1 +\n        2;\n  }\n}\n";
+    let str = |value: &str| RawValue::Str(value.to_string());
+    let list = |value: &str| RawValue::List(vec![value.to_string()]);
+    assert_eq!(
+        lines_with("left-curly", &[("option", str("NL"))], text),
+        [1]
+    );
+    assert_eq!(
+        lines_with(
+            "left-curly",
+            &[("option", str("nl")), ("tokens", list("CLASS_DEF"))],
+            text
+        ),
+        [1]
+    );
+    assert!(lines_with("operator-wrap", &[("option", str("EOL"))], text).is_empty());
+    let single = "class C {\n  void f(boolean a) {\n    if (a) { f(a); }\n  }\n}\n";
+    assert!(
+        lines_with(
+            "right-curly",
+            &[("option", str("ALONE_OR_SINGLELINE"))],
+            single
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn annotations_are_not_levelled_with_one_that_does_not_start_its_line() {
+    for text in [
+        "class C {\n    /** Doc. */ @Deprecated\n    @SuppressWarnings(\"x\")\n    int x;\n}\n",
+        "class C { @Deprecated\n    @SuppressWarnings(\"x\")\n    int x;\n}\n",
+    ] {
+        assert!(!lines_with("annotation-location", &[], text).is_empty());
+        assert_eq!(
+            fixed_by("annotation-location", &[], text),
+            (text.to_string(), 0)
+        );
+    }
+}

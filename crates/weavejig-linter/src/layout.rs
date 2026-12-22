@@ -28,8 +28,10 @@ macro_rules! cs_kinds {
         impl Cs {
             const ALL: &'static [(Cs, &'static str)] = &[$((Cs::$variant, $name),)*];
 
-            /// The kind an option names.
+            /// The kind an option names, as options write it or as
+            /// Checkstyle does: `method-def` or `METHOD_DEF`.
             pub(crate) fn named(name: &str) -> Option<Cs> {
+                let name = name.trim().to_ascii_lowercase().replace('_', "-");
                 Cs::ALL.iter().find(|(_, known)| *known == name).map(|(kind, _)| *kind)
             }
 

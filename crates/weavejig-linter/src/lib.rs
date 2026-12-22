@@ -72,8 +72,7 @@ pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
 /// kinds of token: `METHOD_DEF` is `method-def`. `None` for a kind that
 /// no layout rule takes.
 pub fn layout_token(checkstyle: &str) -> Option<&'static str> {
-    let name = checkstyle.trim().to_ascii_lowercase().replace('_', "-");
-    layout::Cs::named(&name).map(layout::Cs::name)
+    layout::Cs::named(checkstyle).map(layout::Cs::name)
 }
 
 /// Checkstyle's checks of files that are not Java: property files, mostly.

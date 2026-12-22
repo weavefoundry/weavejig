@@ -215,7 +215,10 @@ impl Rule for AnnotationLocation {
                     format!("annotation `@{name}` should be level with the first annotation"),
                 );
                 let start = at.text_range().start();
-                out.push(if blank_before(ctx.text, start) {
+                // The line of the first annotation says how far to indent
+                // only where the annotation is what starts it.
+                let levels = blank_before(ctx.text, level.text_range().start());
+                out.push(if levels && blank_before(ctx.text, start) {
                     diagnostic.with_fix(
                         "indent the annotation as the first one",
                         vec![Edit::replace(
