@@ -5,7 +5,7 @@ in as many ways as could be thought of. The files are scored like the rest of
 the smoke corpus (`cargo xtask score`), which compares what WeaveJig reports
 for them with what Checkstyle and PMD report.
 
-The four directories hold the probes of the rules that came later:
+The five directories hold the probes of the rules that came later:
 
 - `javadoc/` is for the rules about Javadoc comments. Many of its files are
   a class with one field per case, each under a comment that is the case.
@@ -19,6 +19,19 @@ The four directories hold the probes of the rules that came later:
   of `FinalLocals*.java` and `UnusedLocalsMore.java` that WeaveJig does
   not, where it loses track of a variable; they are kept as a record of
   that.
+- `layout/` is for the rules about layout: whitespace, padding, where
+  lines wrap, where braces go, blank lines, the order of imports, and where
+  annotations, comments and text blocks stand. Its files are laid out wrong
+  on purpose, each in the ways its name says. `layout/indent/` is for
+  `indentation` alone: every file there is correctly indented code of one
+  shape (calls in chains, lambdas, arrays, `switch` rules, bodies without
+  braces) with some lines moved, and what counts is which lines are
+  reported once one is. `layout/blank/` is for `empty-line-separator` and
+  `layout/wrapped/` for `no-line-wrap`. Checkstyle reports a few lines of
+  these files for `Indentation` that WeaveJig does not, and the other way
+  round, all of them in layouts no one writes (a `(` that starts a line, a
+  type on the line after its modifiers); `IndentNestedLambdas.java` has the
+  one shape that real code has, a block lambda in a chain inside another.
 - `pmd/` is for the rules that mirror PMD. Each file is named after the rule
   or the family of rules it probes. PMD knows the classes of the JDK and of
   the libraries it ships with (Guava, Commons IO, Commons Lang, Gson, jsoup
@@ -55,10 +68,13 @@ WEAVEJIG_UPDATE_FIXTURES=1 cargo test -p weavejig-linter --test probes
 ```
 
 These files are test inputs. Do not reformat them: `Layout.java` has tabs, a
-long line and no final newline on purpose, and the Javadoc probes are about
-how comments are laid out.
+long line and no final newline on purpose, the Javadoc probes are about
+how comments are laid out, and the files of `layout/` are nothing but how
+they are laid out.
 
-Twenty-four of the probes in the four directories are also where the
-formatter's output is not yet google-java-format's, mostly in how it reflows
-Javadoc that is malformed or oddly laid out, and in how it wraps the long
-lines some probes are made of. `cargo xtask score --show 30` lists them.
+Fifty of the probes are also where the formatter's output is not yet
+google-java-format's: twenty-four in the first four directories, mostly in
+how it reflows Javadoc that is malformed or oddly laid out and in how it
+wraps the long lines some probes are made of, and twenty-six in `layout/`,
+nearly all in how it wraps lines that were broken in odd places on purpose.
+`cargo xtask score --part formatter --show 60` lists them.

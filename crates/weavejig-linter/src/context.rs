@@ -41,6 +41,7 @@ impl<'a> From<&'a String> for Source<'a> {
 pub(crate) struct Facts {
     javadocs: OnceCell<Vec<(SyntaxToken, Option<SyntaxNode>)>>,
     types: OnceCell<HashMap<String, SyntaxNode>>,
+    indent: OnceCell<String>,
 }
 
 /// The file being checked, and the options of the rule checking it.
@@ -54,6 +55,9 @@ pub struct Context<'a> {
     pub base: Option<&'a Path>,
     lines: &'a LineIndex,
     facts: &'a Facts,
+    /// The kinds of token the option `tokens` lists, for the rules that
+    /// take Checkstyle's names there.
+    tokens: OnceCell<crate::layout::CsSet>,
 }
 
 impl<'a> Context<'a> {
@@ -73,7 +77,37 @@ impl<'a> Context<'a> {
             base,
             lines,
             facts,
+            tokens: OnceCell::new(),
         }
+    }
+
+    /// Whether the option `tokens` of the rule lists a kind of token.
+    pub(crate) fn checks(&self, kind: crate::layout::Cs) -> bool {
+        self.tokens
+            .get_or_init(|| crate::layout::CsSet::of(self.options.list("tokens")))
+            .has(kind)
+    }
+
+    /// One step of indentation, as the file seems to write it: the least
+    /// that any of its lines is indented by. Four spaces where no line is
+    /// indented. Fixes that open a new level of nesting use it.
+    pub(crate) fn indent_unit(&self) -> &'a str {
+        self.facts.indent.get_or_init(|| {
+            let mut least: Option<&str> = None;
+            for line in self.text.lines() {
+                let rest = line.trim_start_matches([' ', '\t']);
+                let indent = &line[..line.len() - rest.len()];
+                // A line of a block comment is indented by one more
+                // space than the code around it.
+                if indent.is_empty() || rest.is_empty() || rest.starts_with('*') {
+                    continue;
+                }
+                if least.is_none_or(|least| indent.len() < least.len()) {
+                    least = Some(indent);
+                }
+            }
+            least.unwrap_or("    ").to_string()
+        })
     }
 
     /// The file's Javadoc comments, each with the declaration it documents;

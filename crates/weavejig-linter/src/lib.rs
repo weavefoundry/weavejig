@@ -15,6 +15,7 @@ mod classes;
 mod context;
 mod fix;
 mod javadoc;
+mod layout;
 mod options;
 mod pattern;
 mod rules;
@@ -34,8 +35,9 @@ pub use crate::ruleset::{ALL_RULES, RuleSet, Selection, SelectionError, Settings
 pub use crate::suppress::{CommentFilter, Covers, Marks, SuppressionNames};
 
 /// Checkstyle's checks about layout: indentation, whitespace, and where
-/// braces and line breaks go. The formatter settles all of that, so the
-/// linter has no rules for them. Sorted.
+/// braces and line breaks go. Each has a rule that mirrors it, for a
+/// project that keeps the layout it has instead of the formatter's; the
+/// formatter needs none of them. Sorted.
 pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
     "AnnotationLocation",
     "ArrayBracketNoWhitespace",
@@ -65,6 +67,14 @@ pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
     "WhitespaceAround",
     "WhitespaceBeforeEmptyBody",
 ];
+
+/// The name the options of the layout rules have for one of Checkstyle's
+/// kinds of token: `METHOD_DEF` is `method-def`. `None` for a kind that
+/// no layout rule takes.
+pub fn layout_token(checkstyle: &str) -> Option<&'static str> {
+    let name = checkstyle.trim().to_ascii_lowercase().replace('_', "-");
+    layout::Cs::named(&name).map(layout::Cs::name)
+}
 
 /// Checkstyle's checks of files that are not Java: property files, mostly.
 /// WeaveJig reads Java only. Sorted.

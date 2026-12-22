@@ -4,6 +4,7 @@
 //! To add a rule: create a module with a unit struct implementing
 //! [`Rule`](crate::Rule) and a `static META`, then list it in [`ALL`].
 
+mod annotation_location;
 mod annotation_style;
 mod array_type_style;
 mod assignments;
@@ -12,9 +13,12 @@ mod avoid_inline_conditionals;
 mod avoid_nested_blocks;
 mod avoid_star_import;
 mod avoid_static_import;
+mod blank_lines;
 mod boolean_returns;
+mod braces;
 mod class_design;
 mod clone_finalize;
+mod comments_indentation;
 mod comparisons;
 mod complexity;
 mod covariant_equals;
@@ -41,6 +45,8 @@ mod illegal_import;
 mod illegal_token_text;
 mod illegal_type;
 mod import_control;
+mod import_order;
+mod indentation;
 mod inner_assignment;
 mod interface_is_type;
 mod invalid_javadoc_position;
@@ -79,6 +85,7 @@ mod one_top_level_class;
 mod operators;
 mod outer_type_filename;
 mod package_declaration;
+mod padding;
 mod parameter_number;
 mod redundant_import;
 mod redundant_modifier;
@@ -93,6 +100,7 @@ mod string_literal_equality;
 mod strings;
 mod summary_javadoc;
 mod super_calls;
+mod text_block_format;
 mod todo_comment;
 mod trailing_comment;
 mod uncommented_empty;
@@ -109,6 +117,8 @@ mod useless_parentheses;
 mod util;
 mod utility_class;
 mod visibility_modifier;
+mod whitespace;
+mod wrap;
 
 use crate::Rule;
 
@@ -119,9 +129,11 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &class_design::AbstractClassWithoutAbstractMethod,
     &class_design::AbstractClassWithoutAnyMethod,
     &operators::AddEmptyString,
+    &annotation_location::AnnotationLocation,
     &annotation_style::AnnotationUseStyle,
     &sizes::AnonInnerLength,
     &strings::AppendCharacterWithChar,
+    &whitespace::ArrayBracketNoWhitespace,
     &jdk_usage::ArrayIsStoredDirectly,
     &declarations_extra::ArrayTrailingComma,
     &array_type_style::ArrayTypeStyle,
@@ -189,6 +201,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &operators::CollapsibleIfStatements,
     &class_design::CommentDefaultAccessModifier,
     &unnecessary::CommentSize,
+    &comments_indentation::CommentsIndentation,
     &operators::ConfusingTernary,
     &strings::ConsecutiveAppendsShouldReuse,
     &strings::ConsecutiveLiteralAppends,
@@ -196,6 +209,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &class_design::ConstantsInInterface,
     &member_grouping::ConstructorsDeclarationGrouping,
     &covariant_equals::CovariantEquals,
+    &import_order::CustomImportOrder,
     &metrics::CyclomaticComplexity,
     &metrics::CyclomaticComplexityPmd,
     &unnecessary::DanglingJavadoc,
@@ -215,6 +229,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &empty_catch_block::EmptyCatchBlock,
     &empty_block::EmptyControlStatement,
     &clone_finalize::EmptyFinalizer,
+    &padding::EmptyForInitializerPad,
+    &padding::EmptyForIteratorPad,
+    &blank_lines::EmptyLineSeparator,
     &class_design::EmptyMethodInAbstractClassShouldBeAbstract,
     &empty_statement::EmptyStatement,
     &equals_avoid_null::EqualsAvoidNull,
@@ -244,8 +261,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &needless::ForLoopShouldBeWhileLoop,
     &loops::ForLoopVariableCount,
     &naming_conventions::FormalParameterNamingConventions,
+    &whitespace::GenericWhitespace,
     &google_naming::GoogleMethodName,
     &google_naming::GoogleNonConstantFieldName,
+    &braces::GoogleRightCurly,
     &literal_use::HardCodedCryptoKey,
     &regexp::Header,
     &declarations_extra::HexLiteralCase,
@@ -262,6 +281,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &illegal_token_text::IllegalTokenText,
     &illegal_type::IllegalType,
     &import_control::ImportControl,
+    &import_order::ImportOrder,
+    &indentation::Indentation,
     &strings::InefficientEmptyStringCheck,
     &strings::InefficientStringBuffering,
     &inner_assignment::InnerAssignment,
@@ -294,6 +315,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::LabeledStatement,
     &sizes::LambdaBodyLength,
     &naming::LAMBDA_PARAMETER_NAME,
+    &braces::LeftCurly,
     &line_length::LineLength,
     &names::LinguisticNaming,
     &comparisons::LiteralsFirstInComparisons,
@@ -311,6 +333,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &method_length::MethodLength,
     &naming::MethodName,
     &naming_conventions::MethodNamingConventions,
+    &padding::MethodParamPad,
     &jdk_usage::MethodReturnsInternalArray,
     &naming::METHOD_TYPE_PARAMETER_NAME,
     &names::MethodWithSameNameAsEnclosingClass,
@@ -341,7 +364,11 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::NoCodeInFile,
     &declarations_extra::NoEnumTrailingComma,
     &super_calls::NoFinalizer,
+    &wrap::NoLineWrap,
     &names::NoPackage,
+    &whitespace::NoWhitespaceAfter,
+    &whitespace::NoWhitespaceBefore,
+    &whitespace::NoWhitespaceBeforeCaseDefaultColon,
     &javadoc_tags::NonEmptyAtclauseDescription,
     &non_exhaustive_switch::NonExhaustiveSwitch,
     &class_design::NonStaticInitializer,
@@ -353,6 +380,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &one_statement_per_line::OneStatementPerLine,
     &one_top_level_class::OneTopLevelClass,
     &loops::OnlyOneReturn,
+    &wrap::OperatorWrap,
     &jdk_usage::OptimizableToArrayCall,
     &outer_type_filename::OuterTypeFilename,
     &sizes::OuterTypeNumber,
@@ -365,6 +393,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &statements_extra::ParameterAssignment,
     &naming::PARAMETER_NAME,
     &parameter_number::ParameterNumber,
+    &padding::ParenPad,
     &unused::PatternVariableAssignment,
     &naming::PATTERN_VARIABLE_NAME,
     &jdk_usage::PrimitiveWrapperInstantiation,
@@ -391,7 +420,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &sizes::ReturnCount,
     &operators::ReturnEmptyCollectionRatherThanNull,
     &exceptions::ReturnFromFinallyBlock,
+    &braces::RightCurly,
     &declarations_extra::SealedShouldHavePermitsList,
+    &wrap::SeparatorWrap,
     &names::ShortClassName,
     &names::ShortMethodName,
     &names::ShortVariable,
@@ -404,6 +435,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &operators::SimplifyConditional,
     &javadoc_tags::SingleLineJavadoc,
     &class_design::SingleMethodSingleton,
+    &whitespace::SingleSpaceSeparator,
     &class_design::SingletonClassReturningNewInstance,
     &naming::STATIC_VARIABLE_NAME,
     &strings::StringInstantiation,
@@ -419,6 +451,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::SwitchDensity,
     &jdk_usage::SystemPrintln,
     &junit::TestClassWithoutTestCases,
+    &text_block_format::TextBlockGoogleStyleFormatting,
     &sizes::ThrowsCount,
     &todo_comment::TodoComment,
     &loops::TooFewBranchesForSwitch,
@@ -429,6 +462,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &naming::TYPE_NAME,
     &class_design::TypeNameMismatch,
     &naming_conventions::TypeParameterNamingConventions,
+    &padding::TypecastParenPad,
     &uncommented_empty::UncommentedEmptyConstructor,
     &uncommented_empty::UncommentedEmptyMethodBody,
     &declarations_extra::UncommentedMain,
@@ -478,6 +512,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::VariableCanBeInlined,
     &visibility_modifier::VisibilityModifier,
     &loops::WhileLoopWithLiteralBoolean,
+    &whitespace::WhitespaceAfter,
+    &whitespace::WhitespaceAround,
+    &whitespace::WhitespaceBeforeEmptyBody,
     &junit::WrongTestAnnotation,
 ];
 

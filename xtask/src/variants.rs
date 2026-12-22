@@ -1098,6 +1098,257 @@ pub const CHECKSTYLE: &[Variant] = &[
         "TrailingComment",
         &[("legalComment", "^ ?(NOPMD|NOSONAR|\\$NON-NLS)")],
     ),
+    // Layout: what a project that keeps its own style sets.
+    (
+        "AnnotationLocation",
+        &[("allowSamelineMultipleAnnotations", "true")],
+    ),
+    (
+        "AnnotationLocation",
+        &[("allowSamelineParameterizedAnnotation", "true")],
+    ),
+    (
+        "AnnotationLocation",
+        &[("allowSamelineSingleParameterlessAnnotation", "false")],
+    ),
+    (
+        "AnnotationLocation",
+        &[("tokens", "METHOD_DEF,CTOR_DEF,VARIABLE_DEF")],
+    ),
+    ("CommentsIndentation", &[("tokens", "SINGLE_LINE_COMMENT")]),
+    ("CommentsIndentation", &[("tokens", "BLOCK_COMMENT_BEGIN")]),
+    (
+        "CustomImportOrder",
+        &[("customImportOrderRules", "STATIC###THIRD_PARTY_PACKAGE")],
+    ),
+    (
+        "CustomImportOrder",
+        &[
+            (
+                "customImportOrderRules",
+                "STATIC###STANDARD_JAVA_PACKAGE###THIRD_PARTY_PACKAGE",
+            ),
+            ("sortImportsInGroupAlphabetically", "true"),
+        ],
+    ),
+    (
+        "CustomImportOrder",
+        &[
+            (
+                "customImportOrderRules",
+                "THIRD_PARTY_PACKAGE###STANDARD_JAVA_PACKAGE###STATIC",
+            ),
+            ("separateLineBetweenGroups", "false"),
+        ],
+    ),
+    (
+        "CustomImportOrder",
+        &[
+            (
+                "customImportOrderRules",
+                "THIRD_PARTY_PACKAGE###SPECIAL_IMPORTS###STANDARD_JAVA_PACKAGE###STATIC",
+            ),
+            ("standardPackageRegExp", "^java\\."),
+            ("thirdPartyPackageRegExp", "^(com|org)\\."),
+            ("specialImportsRegExp", "^org\\.apache\\."),
+        ],
+    ),
+    (
+        "CustomImportOrder",
+        &[
+            (
+                "customImportOrderRules",
+                "SAME_PACKAGE(2)###THIRD_PARTY_PACKAGE###STATIC",
+            ),
+            ("sortImportsInGroupAlphabetically", "true"),
+        ],
+    ),
+    ("EmptyForInitializerPad", &[("option", "space")]),
+    ("EmptyForIteratorPad", &[("option", "space")]),
+    (
+        "EmptyLineSeparator",
+        &[("allowMultipleEmptyLines", "false")],
+    ),
+    (
+        "EmptyLineSeparator",
+        &[("allowMultipleEmptyLinesInsideClassMembers", "false")],
+    ),
+    (
+        "EmptyLineSeparator",
+        &[("allowNoEmptyLineBetweenFields", "true")],
+    ),
+    (
+        "EmptyLineSeparator",
+        &[
+            ("tokens", "METHOD_DEF,CTOR_DEF,VARIABLE_DEF"),
+            ("allowMultipleEmptyLines", "false"),
+        ],
+    ),
+    ("ImportOrder", &[("option", "top")]),
+    ("ImportOrder", &[("option", "bottom")]),
+    ("ImportOrder", &[("option", "above")]),
+    ("ImportOrder", &[("option", "inflow")]),
+    (
+        "ImportOrder",
+        &[("groups", "java,javax,org,com"), ("separated", "true")],
+    ),
+    (
+        "ImportOrder",
+        &[
+            ("groups", "/^java\\./,javax,*,org.apache"),
+            ("ordered", "false"),
+        ],
+    ),
+    ("ImportOrder", &[("caseSensitive", "false")]),
+    (
+        "ImportOrder",
+        &[
+            ("option", "top"),
+            ("staticGroups", "java,org"),
+            ("separatedStaticGroups", "true"),
+        ],
+    ),
+    (
+        "ImportOrder",
+        &[
+            ("option", "top"),
+            ("sortStaticImportsAlphabetically", "true"),
+        ],
+    ),
+    (
+        "ImportOrder",
+        &[
+            ("option", "bottom"),
+            ("sortStaticImportsAlphabetically", "true"),
+            ("useContainerOrderingForStatic", "true"),
+        ],
+    ),
+    ("Indentation", &[("basicOffset", "2")]),
+    (
+        "Indentation",
+        &[
+            ("basicOffset", "2"),
+            ("caseIndent", "2"),
+            ("arrayInitIndent", "2"),
+        ],
+    ),
+    ("Indentation", &[("braceAdjustment", "2")]),
+    ("Indentation", &[("caseIndent", "0")]),
+    ("Indentation", &[("throwsIndent", "8")]),
+    ("Indentation", &[("arrayInitIndent", "8")]),
+    ("Indentation", &[("lineWrappingIndentation", "8")]),
+    ("Indentation", &[("forceStrictCondition", "true")]),
+    (
+        "Indentation",
+        &[
+            ("basicOffset", "3"),
+            ("braceAdjustment", "1"),
+            ("caseIndent", "2"),
+            ("throwsIndent", "5"),
+            ("arrayInitIndent", "11"),
+            ("lineWrappingIndentation", "7"),
+        ],
+    ),
+    ("LeftCurly", &[("option", "nl")]),
+    ("LeftCurly", &[("option", "nlow")]),
+    ("LeftCurly", &[("ignoreEnums", "false")]),
+    (
+        "LeftCurly",
+        &[("tokens", "METHOD_DEF,CLASS_DEF,LITERAL_IF")],
+    ),
+    ("MethodParamPad", &[("option", "space")]),
+    ("MethodParamPad", &[("allowLineBreaks", "true")]),
+    ("MethodParamPad", &[("tokens", "METHOD_CALL")]),
+    (
+        "NoLineWrap",
+        &[(
+            "tokens",
+            "IMPORT,STATIC_IMPORT,PACKAGE_DEF,CLASS_DEF,METHOD_DEF,CTOR_DEF,ENUM_DEF,INTERFACE_DEF,RECORD_DEF",
+        )],
+    ),
+    (
+        "NoLineWrap",
+        &[
+            ("tokens", "METHOD_DEF,CLASS_DEF"),
+            ("skipAnnotations", "false"),
+        ],
+    ),
+    ("NoWhitespaceAfter", &[("allowLineBreaks", "false")]),
+    (
+        "NoWhitespaceAfter",
+        &[(
+            "tokens",
+            "ARRAY_INIT,AT,INC,DEC,UNARY_MINUS,UNARY_PLUS,BNOT,LNOT,DOT,TYPECAST,ARRAY_DECLARATOR,INDEX_OP,LITERAL_SYNCHRONIZED,METHOD_REF",
+        )],
+    ),
+    ("NoWhitespaceBefore", &[("allowLineBreaks", "true")]),
+    (
+        "NoWhitespaceBefore",
+        &[(
+            "tokens",
+            "COMMA,SEMI,POST_INC,POST_DEC,DOT,GENERIC_START,GENERIC_END,ELLIPSIS,LABELED_STAT,METHOD_REF",
+        )],
+    ),
+    ("OperatorWrap", &[("option", "eol")]),
+    (
+        "OperatorWrap",
+        &[(
+            "tokens",
+            "ASSIGN,PLUS_ASSIGN,LAND,LOR,PLUS,QUESTION,COLON,METHOD_REF",
+        )],
+    ),
+    ("ParenPad", &[("option", "space")]),
+    ("ParenPad", &[("tokens", "METHOD_CALL,LITERAL_IF")]),
+    ("RightCurly", &[("option", "alone")]),
+    ("RightCurly", &[("option", "alone_or_singleline")]),
+    (
+        "RightCurly",
+        &[
+            ("option", "alone"),
+            (
+                "tokens",
+                "METHOD_DEF,CTOR_DEF,CLASS_DEF,LITERAL_FOR,LITERAL_WHILE,LITERAL_DO,STATIC_INIT,INSTANCE_INIT,LAMBDA",
+            ),
+        ],
+    ),
+    ("SeparatorWrap", &[("option", "nl")]),
+    ("SeparatorWrap", &[("tokens", "DOT"), ("option", "nl")]),
+    (
+        "SeparatorWrap",
+        &[(
+            "tokens",
+            "COMMA,SEMI,ELLIPSIS,AT,LPAREN,RPAREN,ARRAY_DECLARATOR,RBRACK,METHOD_REF",
+        )],
+    ),
+    ("SingleSpaceSeparator", &[("validateComments", "true")]),
+    ("TypecastParenPad", &[("option", "space")]),
+    ("WhitespaceAfter", &[("tokens", "COMMA,SEMI")]),
+    ("WhitespaceAround", &[("allowEmptyCatches", "true")]),
+    ("WhitespaceAround", &[("allowEmptyConstructors", "true")]),
+    ("WhitespaceAround", &[("allowEmptyLambdas", "true")]),
+    ("WhitespaceAround", &[("allowEmptyLoops", "true")]),
+    ("WhitespaceAround", &[("allowEmptyMethods", "true")]),
+    (
+        "WhitespaceAround",
+        &[("allowEmptySwitchBlockStatements", "true")],
+    ),
+    ("WhitespaceAround", &[("allowEmptyTypes", "true")]),
+    ("WhitespaceAround", &[("ignoreEnhancedForColon", "false")]),
+    (
+        "WhitespaceAround",
+        &[("tokens", "ASSIGN,PLUS,MINUS,LCURLY,RCURLY,LITERAL_IF")],
+    ),
+    (
+        "WhitespaceAround",
+        &[(
+            "tokens",
+            "ARRAY_INIT,ELLIPSIS,GENERIC_START,GENERIC_END,WILDCARD_TYPE,ASSIGN",
+        )],
+    ),
+    (
+        "WhitespaceBeforeEmptyBody",
+        &[("tokens", "METHOD_DEF,CTOR_DEF")],
+    ),
     // Not the rule's defaults, so not in the other score: what `migrate`
     // makes of the check with nothing set is here instead.
     ("UnusedLocalVariable", &[]),

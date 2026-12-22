@@ -3,8 +3,9 @@
 //!
 //! A Checkstyle configuration is a tree of modules with properties. Each
 //! module that names a check WeaveJig has a rule for becomes a selected
-//! rule, and its properties the rule's options. Checks about layout are
-//! left to the formatter. A suppressions file becomes `[[lint.suppressions]]`
+//! rule, and its properties the rule's options. That goes for the checks
+//! about layout too: a project that converts its configuration keeps the
+//! layout it had. A suppressions file becomes `[[lint.suppressions]]`
 //! entries. Whatever has no counterpart is listed in the notes, so that
 //! nothing is dropped silently.
 //!
@@ -26,7 +27,7 @@ use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node, ParsingOptions};
 use weavejig_linter::{
     CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_NEAR_RULES,
-    PMD_TYPE_RULES, Pattern, RuleMeta, all_rules, checkstyle_class_name,
+    PMD_TYPE_RULES, Pattern, RuleMeta, all_rules, checkstyle_class_name, layout_token,
 };
 
 /// The result of a migration.
@@ -68,7 +69,6 @@ struct Plan {
     /// they may name modules by `id`.
     /// With each, whether the configuration says it need not be there.
     suppression_files: Vec<(String, bool)>,
-    layout: BTreeSet<String>,
     /// Checks of files that are not Java.
     other_files: BTreeSet<String>,
     no_rule: BTreeSet<String>,
@@ -308,9 +308,6 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, read: ReadFile<'_>, plan
         _ if name.ends_with("Filter") => plan.note(format!(
             "`{name}` has no counterpart; what it suppresses will be reported"
         )),
-        _ if CHECKSTYLE_LAYOUT_CHECKS.contains(&name.as_str()) => {
-            plan.layout.insert(name);
-        }
         _ if CHECKSTYLE_OTHER_FILE_CHECKS.contains(&name.as_str()) => {
             plan.other_files.insert(name);
         }
@@ -552,7 +549,20 @@ fn token_name(rule: &str, option: &str, token: &str) -> Option<&'static str> {
         ("illegal-type", "member-modifiers", "LITERAL_STATIC") => "static",
         ("illegal-type", "member-modifiers", "FINAL") => "final",
         ("illegal-type", "member-modifiers", "ABSTRACT") => "abstract",
+        // The layout rules take Checkstyle's names, in lower case.
+        _ if is_layout_rule(rule) => return layout_token(token),
         _ => return general_token(rule, token),
+    })
+}
+
+/// Whether a rule mirrors one of Checkstyle's checks about layout.
+fn is_layout_rule(rule: &str) -> bool {
+    all_rules().iter().any(|known| {
+        known.meta().id == rule
+            && known
+                .meta()
+                .checkstyle
+                .is_some_and(|check| CHECKSTYLE_LAYOUT_CHECKS.contains(&check))
     })
 }
 
@@ -945,7 +955,7 @@ fn check(
                 // Names that Checkstyle writes as constants.
                 ("javadoc-content-location", "location")
                 | ("newline-at-end-of-file", "line-separator")
-                | ("empty-block", "option")
+                | (_, "option")
                 | (
                     "annotation-use-style",
                     "element-style" | "closing-parens" | "trailing-array-comma",
@@ -968,6 +978,20 @@ fn check(
                     }
                 }
                 Some(Value::List(names))
+            }
+            // The groups of imports, which Checkstyle writes as constants
+            // with `###` between them.
+            OptionDefault::List(_)
+                if (meta.id, spec.name) == ("custom-import-order", "custom-import-order-rules") =>
+            {
+                Some(Value::List(
+                    value
+                        .split([',', '#'])
+                        .map(str::trim)
+                        .filter(|rule| !rule.is_empty())
+                        .map(|rule| rule.to_ascii_lowercase().replace('_', "-"))
+                        .collect(),
+                ))
             }
             OptionDefault::List(_) => Some(Value::List(list(&value))),
         };
@@ -1638,13 +1662,6 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
     }
 
     let mut notes = Vec::new();
-    if !plan.layout.is_empty() {
-        let layout: Vec<&str> = plan.layout.iter().map(String::as_str).collect();
-        notes.push(format!(
-            "left to the formatter, which settles layout: {}",
-            layout.join(", ")
-        ));
-    }
     if !plan.other_files.is_empty() {
         let other: Vec<&str> = plan.other_files.iter().map(String::as_str).collect();
         notes.push(format!(
@@ -1772,11 +1789,13 @@ select = [
   'atclause-order',
   'constant-name',
   'illegal-import',
+  'indentation',
   'javadoc-method',
   'javadoc-variable',
   'line-length',
   'regexp-singleline',
   'regexp-singleline-java',
+  'whitespace-around',
 ]
 severity = 'error'
 fail-on = 'error'
@@ -1831,9 +1850,6 @@ rules = ['noFormat']
 "#;
         assert_eq!(migration.toml, expected);
         let notes = migration.notes.join("\n");
-        assert!(notes.contains(
-            "left to the formatter, which settles layout: Indentation, WhitespaceAround"
-        ));
         assert!(notes.contains("no rule yet for: JavadocStyle, RequireThis"));
         assert_eq!(migration.without_rule, ["JavadocStyle", "RequireThis"]);
         assert!(notes.contains("`SuppressionXpathFilter` has no counterpart"));
@@ -1843,7 +1859,7 @@ rules = ['noFormat']
         // What comes out is a configuration WeaveJig reads.
         let config = Config::parse(&migration.toml).unwrap();
         let rules = config.rules(&SelectionOverrides::default()).unwrap();
-        assert_eq!(rules.len(), 9);
+        assert_eq!(rules.len(), 11);
         config.per_file_ignores(Path::new(".")).unwrap();
     }
 
@@ -1868,6 +1884,70 @@ rules = ['noFormat']
             migration.toml
         );
         // What comes out is a configuration WeaveJig reads.
+        let config = Config::parse(&migration.toml).unwrap();
+        config.rules(&SelectionOverrides::default()).unwrap();
+    }
+
+    #[test]
+    fn layout_checks_keep_their_settings() {
+        let xml = r#"<?xml version="1.0"?>
+<module name="Checker">
+  <property name="tabWidth" value="4"/>
+  <module name="TreeWalker">
+    <module name="Indentation">
+      <property name="basicOffset" value="2"/>
+      <property name="lineWrappingIndentation" value="4"/>
+      <property name="forceStrictCondition" value="true"/>
+    </module>
+    <module name="LeftCurly">
+      <property name="option" value="NL"/>
+      <property name="tokens" value="CLASS_DEF, METHOD_DEF, LITERAL_IF"/>
+    </module>
+    <module name="RightCurly">
+      <property name="option" value="alone_or_singleline"/>
+    </module>
+    <module name="OperatorWrap">
+      <property name="option" value="eol"/>
+      <property name="tokens" value="PLUS, LAND, QUESTION"/>
+    </module>
+    <module name="ImportOrder">
+      <property name="groups" value="java,javax,/^org\\./"/>
+      <property name="option" value="TOP"/>
+      <property name="separated" value="true"/>
+    </module>
+    <module name="CustomImportOrder">
+      <property name="customImportOrderRules" value="STATIC###SAME_PACKAGE(3)###THIRD_PARTY_PACKAGE"/>
+      <property name="specialImportsRegExp" value="^com\\.example\\."/>
+    </module>
+  </module>
+</module>
+"#;
+        let migration = run(xml, &[]);
+        for expected in [
+            "[lint.rules.indentation]\nbasic-offset = 2\nline-wrapping-indentation = 4\nforce-strict-condition = true\ntab-width = 4\n",
+            "[lint.rules.left-curly]\noption = 'nl'\ntokens = ['class-def', 'method-def', 'literal-if']\n",
+            "[lint.rules.right-curly]\noption = 'alone-or-singleline'\n",
+            "[lint.rules.operator-wrap]\noption = 'eol'\ntokens = ['plus', 'land', 'question']\n",
+            "option = 'top'\nseparated = true\n",
+            "custom-import-order-rules = ['static', 'same-package(3)', 'third-party-package']\n",
+        ] {
+            assert!(
+                migration.toml.contains(expected),
+                "{expected}\n{}",
+                migration.toml
+            );
+        }
+        // Nothing about layout is left out.
+        assert!(
+            migration.without_rule.is_empty(),
+            "{:?}",
+            migration.without_rule
+        );
+        assert!(
+            migration.notes.iter().all(|note| !note.contains("layout")),
+            "{:?}",
+            migration.notes
+        );
         let config = Config::parse(&migration.toml).unwrap();
         config.rules(&SelectionOverrides::default()).unwrap();
     }
