@@ -217,7 +217,24 @@ class C {
   }
 }
 ";
-    let outcome = fix_all(text, &RuleSet::all());
+    // Two of the rules about layout ask for opposite things of an empty
+    // block as they come, `{ }` and `{}`: `whitespace-around` is set as
+    // the configurations that use both set it.
+    let mut rules = RuleSet::all();
+    for option in [
+        "allow-empty-constructors",
+        "allow-empty-methods",
+        "allow-empty-types",
+        "allow-empty-loops",
+        "allow-empty-lambdas",
+        "allow-empty-catches",
+        "allow-empty-switch-block-statements",
+    ] {
+        rules
+            .set_option("whitespace-around", option, RawValue::Bool(true))
+            .unwrap();
+    }
+    let outcome = fix_all(text, &rules);
     assert!(
         weavejig_syntax::parse(&outcome.text).is_ok(),
         "{}",

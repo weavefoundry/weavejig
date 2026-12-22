@@ -496,10 +496,12 @@ fn migrate_converts_a_checkstyle_configuration() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let toml = stdout(&output);
     assert!(toml.contains("  'missing-javadoc-method',\n  'regexp-singleline',\n  'upper-ell',\n"));
+    // A check about layout is a rule like any other.
+    assert!(toml.contains("  'indentation',\n"), "{toml}");
     assert!(toml.contains("[lint.rules.missing-javadoc-method]\nscope = 'private'\n"));
     assert!(toml.contains("[[lint.suppressions]]\nfiles = '[/\\\\]test[/\\\\]'\n"));
     let notes = stderr(&output);
-    assert!(notes.contains("note: left to the formatter, which settles layout: Indentation"));
+    assert!(!notes.contains("layout"), "{notes}");
     assert!(notes.contains("note: no rule yet for: RequireThis"));
 
     // To a file, which is not replaced unless asked.
@@ -773,10 +775,8 @@ fn migrate_fills_in_the_properties_it_is_given() {
         "{toml}"
     );
     let notes = stderr(&output);
-    assert!(
-        notes.contains("note: left to the formatter, which settles layout: EmptyForInitializerPad"),
-        "{notes}"
-    );
+    assert!(toml.contains("  'empty-for-initializer-pad',\n"), "{toml}");
+    assert!(!notes.contains("layout"), "{notes}");
     assert!(
         notes.contains("note: left out, being about files that are not Java: Translation"),
         "{notes}"

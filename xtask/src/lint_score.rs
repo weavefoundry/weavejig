@@ -777,8 +777,9 @@ pub fn coverage(
     for (_, check, _) in &report.violations {
         if mirrored_checks.contains_key(check.as_str()) {
             mirrored += 1;
-        } else if LAYOUT_CHECKS.contains(&check.as_str()) {
-            layout += 1;
+            if LAYOUT_CHECKS.contains(&check.as_str()) {
+                layout += 1;
+            }
         } else {
             other += 1;
             *missing.entry(check).or_default() += 1;
@@ -787,7 +788,7 @@ pub fn coverage(
     let considered = mirrored + other;
     let detail = format!(
         "{mirrored}/{considered} diagnostics are from checks WeaveJig mirrors \
-         ({layout} more are about layout, which is the formatter's)"
+         ({layout} of them are about layout)"
     );
     // The checks most worth adding next.
     let mut missing: Vec<(&str, usize)> = missing.into_iter().collect();
@@ -1265,8 +1266,8 @@ struct Taken {
     compared: Comparison,
     /// How many rules were compared.
     rules: usize,
-    /// What the reference reported from checks without a rule that are not
-    /// about layout: the file, and the check.
+    /// What the reference reported from checks without a rule: the file,
+    /// and the check.
     uncovered: Vec<(usize, String)>,
     /// The checks of the configuration that have no rule.
     without_rule: Vec<String>,
@@ -1452,8 +1453,9 @@ pub fn takeover(
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
     // Code in another style breaks a project's layout checks on every
-    // line. Those are the formatter's, and are not compared: leave them
-    // out rather than have Checkstyle write them all down.
+    // line. Each check is compared with its rule over all the corpus
+    // already, with its defaults; here they are left out rather than have
+    // Checkstyle write a diagnostic down for every line.
     if over == Over::Others {
         accepted = without_modules(&accepted, |module| {
             LAYOUT_CHECKS.contains(&short_check_name(module))
@@ -1481,16 +1483,17 @@ pub fn takeover(
         mirrored(|meta| meta.checkstyle_check())
             .into_iter()
             .filter(|(_, meta)| rules.meta(meta.id).is_some())
+            // Checkstyle is not asked about layout on other code, so the
+            // rules for it have nothing to be compared with there.
+            .filter(|(check, _)| over != Over::Others || !LAYOUT_CHECKS.contains(check))
             .collect();
     let mut layout = 0;
     let mut uncovered = Vec::new();
     for (file, check, _) in &report.violations {
-        if rule_for.contains_key(check.as_str()) {
-            continue;
-        }
         if LAYOUT_CHECKS.contains(&check.as_str()) {
             layout += 1;
-        } else {
+        }
+        if !rule_for.contains_key(check.as_str()) {
             uncovered.push((*file, check.clone()));
         }
     }
@@ -2070,11 +2073,13 @@ mod tests {
     }
 
     #[test]
-    fn layout_checks_have_no_rule() {
-        // A check is either the formatter's or the linter's, not both.
+    fn layout_checks_have_rules() {
+        // Each is a rule a project can keep its layout with, and none
+        // runs unless asked for: the formatter settles layout otherwise.
         let mirrored = mirrored(|meta| meta.checkstyle);
         for check in LAYOUT_CHECKS {
-            assert!(!mirrored.contains_key(check), "{check}");
+            let meta = mirrored.get(check).unwrap_or_else(|| panic!("{check}"));
+            assert!(!meta.default, "{check}");
         }
         assert!(LAYOUT_CHECKS.is_sorted());
     }

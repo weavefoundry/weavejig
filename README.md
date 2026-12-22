@@ -44,10 +44,10 @@ Early development. Everything below runs, but nothing is at parity yet: do not r
 | Part | What exists |
 |---|---|
 | Parser | Hand-written, lossless, error-tolerant, written for the Java 21 grammar. Agrees with `javac` on 29,415 of 29,419 dev-corpus files and on 9,740 of 9,742 held-out files. The 4 dev disagreements are JUnit tests that use unnamed variables (`_`), which are Java 22: `javac` 21 rejects them. The 2 held-out ones are files `javac` accepts and WeaveJig does not. |
-| Formatter | Formats whole files in google-java-format style, Javadoc included. 97.0% of dev-corpus files (28,483 of 29,357) come out identical to google-java-format 2.0.0, and 93.6% of held-out files (9,117 of 9,738). By codebase, the dev corpus matches between 94.7% (rocketmq) and 100% (gson): the codebases that are not written in google-java-format's style to begin with (kafka, tomcat, rocketmq, zookeeper, spark) are where it is furthest off. As google-java-format does, long string literals are split at word boundaries, long trailing `//` comments continue on lines under their start, modifiers are put in JLS order, unused imports and tokens that do nothing are removed, text blocks are re-indented, and lists that the source writes as tables keep their rows. Not done: a tail of wrapping and comment-placement cases differs (634 of the 874 dev files differ in line wrapping alone), most of it around `//` comments inside expressions, and so does Javadoc that is malformed or laid out unusually: 24 of the 169 smoke-corpus files that google-java-format accepts, all of them probes written for the lint rules, come out differently. |
-| Linter | 365 rules, 19 with fixes; 51 run by default and the rest are opt-in. 159 mirror Checkstyle checks as they are by default, and two more (`import-control`, `unused-local-variable`) are Checkstyle's once configured: with default options their diagnostics match Checkstyle on 1,712,436 of 1,712,556 in the dev corpus and on 488,514 of 488,705 in the held-out corpus. 210 mirror PMD rules, 5 of them also a Checkstyle check, matching on 1,258,974 of 1,261,317 and 331,629 of 332,788. Rules take options, a rule can run several times with different ones, and diagnostics can be suppressed in the source, by comments or by file, and have severities. Under options other than the defaults (315 settings of 117 rules, each converted by `migrate`), 522,889 of 523,008 diagnostics match on a sample of the dev corpus (464,868 of 465,058 held-out). Coverage: setting aside layout checks, which the formatter replaces, the rules account for all of what Checkstyle's `sun_checks` reports on both corpora, and for 98.5% of what `google_checks` reports (98.3%); setting aside rules that need types, for 89.3% of what PMD's `quickstart` reports (94.1%). |
-| Takeover | Twelve dev codebases carry a Checkstyle configuration of their own (commons-lang, zxing, junit-framework, kafka, zookeeper, tomcat, rocketmq, commons-collections, commons-io, mockito, spark, iceberg) and two a PMD ruleset (commons-lang, commons-io). There is a rule for every check and every rule those fourteen configurations use. With the migrated configuration, WeaveJig reports on every file of each codebase what Checkstyle reports with the original (25,340 files), and what PMD reports on 570 of 571 files of commons-io and all of commons-lang. Run over a sample of the other codebases, where a configuration has more to say, the twelve Checkstyle configurations match on 250,712 of 250,727 diagnostics, and commons-io's PMD ruleset on 1,838 of 1,895. The held-out corpus says how far that carries to configurations nothing was written against. Of its five Checkstyle configurations, three load and all three are taken over on every file (calcite, bookkeeper and jmeter: 6,365 files), with 99.9% and 100.0% of diagnostics matching on other code for two and 93.4% for calcite's (1,257 extra); the other two (commons-compress, commons-codec) the pinned Checkstyle cannot load as the harness runs it, so they are not scored. Its two PMD rulesets fare worse: commons-compress's on 635 of 641 files, commons-codec's on 55 of 186, because they use rules there is no counterpart for yet (`LocalVariableDeclarationShouldBeAtStartOfBlock` alone is 3,350 of its diagnostics). |
-| Not done | Checkstyle: `VariableDeclarationUsageDistance`, which `google_checks` uses, the checks of `module-info.java`, and `JavadocStyle`, which the pinned Checkstyle no longer has; `import module` is not parsed. A few of Checkstyle's own quirks are not reproduced: where `FinalLocalVariable` and `UnusedLocalVariable` lose track of a variable across a `switch` or a nested class. PMD: `GuardLogStatement`, by far the most frequent rule of `quickstart` without a counterpart, then `PreserveStackTrace`, `SingularField`, `UnusedReturnValue`, `UseCollectionIsEmpty`, and anything that needs the types of the whole program. Where PMD, run without the classes a project is compiled against, reports what it could not know (a wildcard import it cannot resolve as unused, `clone()` under a superclass it cannot see), WeaveJig does not follow it; where PMD knows a class only because it ships with the library (Guava, Commons IO), WeaveJig knows the JDK's and those libraries' best-known classes and no more. The PMD rules furthest from the reference on the dev corpus are `unnecessary-import` (50 of 291 diagnostics matched, the rest being imports PMD calls unused for those two reasons), `non-exhaustive-switch` (168 of 418) and `useless-overriding-method` (51 of 81). |
+| Formatter | Formats whole files in google-java-format style, Javadoc included. 97.0% of dev-corpus files (28,483 of 29,357) come out identical to google-java-format 2.0.0, and 93.6% of held-out files (9,117 of 9,738). By codebase, the dev corpus matches between 94.7% (rocketmq) and 100% (gson): the codebases that are not written in google-java-format's style to begin with (kafka, tomcat, rocketmq, zookeeper, spark) are where it is furthest off. As google-java-format does, long string literals are split at word boundaries, long trailing `//` comments continue on lines under their start, modifiers are put in JLS order, unused imports and tokens that do nothing are removed, text blocks are re-indented, and lists that the source writes as tables keep their rows. Not done: a tail of wrapping and comment-placement cases differs (634 of the 874 dev files differ in line wrapping alone), most of it around `//` comments inside expressions, and so does Javadoc that is malformed or laid out unusually: 50 of the 238 smoke-corpus files that google-java-format accepts, all of them probes written for the lint rules and 26 of them the layout probes, which are odd layouts on purpose, come out differently. |
+| Linter | 392 rules, 46 with fixes; 51 run by default and the rest are opt-in. 186 mirror Checkstyle checks as they are by default, and two more (`import-control`, `unused-local-variable`) are Checkstyle's once configured: with default options their diagnostics match Checkstyle on 3,359,674 of 3,359,889 in the dev corpus. 27 of the 186 are Checkstyle's checks about layout (indentation, whitespace, wrapping, braces, blank lines, the order of imports), each with a fix, for a project that keeps its own style: they match on 1,647,238 of 1,647,333, and `indentation`, the one with the most to get wrong, on 1,295,583 of 1,295,668. 210 mirror PMD rules, 5 of them also a Checkstyle check, matching on 1,258,974 of 1,261,317. Rules take options, a rule can run several times with different ones, and diagnostics can be suppressed in the source, by comments or by file, and have severities. Under options other than the defaults (388 settings of 139 rules, each converted by `migrate`), 2,051,540 of 2,051,988 diagnostics match on a sample of the dev corpus. Coverage: the rules account for all of what Checkstyle's `sun_checks` reports on the dev corpus, layout checks included, and for 99.7% of what `google_checks` reports; setting aside rules that need types, for 89.3% of what PMD's `quickstart` reports. The held-out corpus has not been scored since the layout rules were added. Without them, 488,514 of 488,705 diagnostics matched Checkstyle there and 331,629 of 332,788 PMD, 464,868 of 465,058 under other options, and coverage, layout checks set aside, was 100%, 98.3% and 94.1%. |
+| Takeover | Twelve dev codebases carry a Checkstyle configuration of their own (commons-lang, zxing, junit-framework, kafka, zookeeper, tomcat, rocketmq, commons-collections, commons-io, mockito, spark, iceberg) and two a PMD ruleset (commons-lang, commons-io). There is a rule for every check and every rule those fourteen configurations use. With the migrated configuration, layout checks included, WeaveJig reports what Checkstyle reports with the original on every file of eleven codebases and on all but one of spark's (25,339 of 25,340 files), and what PMD reports on 570 of 571 files of commons-io and all of commons-lang. Run over a sample of the other codebases, where a configuration has more to say, the twelve Checkstyle configurations match on 250,712 of 250,727 diagnostics, layout checks left out for their number, and commons-io's PMD ruleset on 1,838 of 1,895. The held-out corpus says how far that carries to configurations nothing was written against; what follows was measured before the layout rules, when layout checks were not taken over. Of its five Checkstyle configurations, three load and all three are taken over on every file (calcite, bookkeeper and jmeter: 6,365 files), with 99.9% and 100.0% of diagnostics matching on other code for two and 93.4% for calcite's (1,257 extra); the other two (commons-compress, commons-codec) the pinned Checkstyle cannot load as the harness runs it, so they are not scored. Its two PMD rulesets fare worse: commons-compress's on 635 of 641 files, commons-codec's on 55 of 186, because they use rules there is no counterpart for yet (`LocalVariableDeclarationShouldBeAtStartOfBlock` alone is 3,350 of its diagnostics). |
+| Not done | Checkstyle: `VariableDeclarationUsageDistance`, which `google_checks` uses, the checks of `module-info.java`, and `JavadocStyle`, which the pinned Checkstyle no longer has; `import module` is not parsed. A few of Checkstyle's own quirks are not reproduced: where `FinalLocalVariable` and `UnusedLocalVariable` lose track of a variable across a `switch` or a nested class. `indentation` is furthest from Checkstyle where the option `force-strict-condition` is set (117,333 of 117,467 diagnostics match on the dev sample) and where the offsets are set apart from each other in code that is laid out some other way; a line that a statement runs on to is not measured where a comment starts it; and in layouts no one writes on purpose (a `(` that starts a line, a type on the line after its modifiers) the two can differ. PMD: `GuardLogStatement`, by far the most frequent rule of `quickstart` without a counterpart, then `PreserveStackTrace`, `SingularField`, `UnusedReturnValue`, `UseCollectionIsEmpty`, and anything that needs the types of the whole program. Where PMD, run without the classes a project is compiled against, reports what it could not know (a wildcard import it cannot resolve as unused, `clone()` under a superclass it cannot see), WeaveJig does not follow it; where PMD knows a class only because it ships with the library (Guava, Commons IO), WeaveJig knows the JDK's and those libraries' best-known classes and no more. The PMD rules furthest from the reference on the dev corpus are `unnecessary-import` (50 of 291 diagnostics matched, the rest being imports PMD calls unused for those two reasons), `non-exhaustive-switch` (168 of 418) and `useless-overriding-method` (51 of 81). |
 | CLI | `check`, `format`, `rules`, `migrate`; text and JSON output; `weavejig.toml`, with rule selection, rule options, severities, per-file ignores and suppressions. `migrate` writes a `weavejig.toml` from a Checkstyle configuration, with its properties, suppressions file, comment filters, header and import-control files, or from a PMD ruleset, and lists what it could not carry over. |
 | Scoring | `cargo xtask score` for the parser (`javac`), formatter (google-java-format) and linter (Checkstyle and PMD), rule by rule, with rules under other options than their defaults, coverage against Checkstyle's bundled configurations, and takeover of the corpus's own, each on its own code and on the others'. The formatter's score is broken down by codebase and by kind of difference. The dev corpus is 15 codebases and about 29,400 files; the held-out corpus is 7. |
 
@@ -156,7 +156,7 @@ weavejig migrate checkstyle.xml --property config_loc=config/checkstyle   # what
 - `${name}` in a value is replaced by the property of that name, given with `--property` as Maven and Gradle give Checkstyle theirs. `${config_loc}` is the directory of the configuration unless it is given. A value that still refers to a property takes the `default` the configuration has for it, or is taken as written, with a note.
 - A `SuppressionFilter`'s file is read, and its entries become `[[lint.suppressions]]`, those by `id` too. `SuppressionCommentFilter`, `SuppressWithNearbyCommentFilter` and the two filters that read plain text become `[[lint.suppression-comments]]`. `@SuppressWarnings` and, where no filter says otherwise, `CHECKSTYLE:OFF` comments work without being asked for.
 - Files a check reads are read too: a `Header`'s `headerFile` becomes the rule's `header`, and `ImportControl`'s file is used as it is, by `import-control`.
-- Checks about layout (indentation, whitespace, where braces go) are left out: the formatter settles those.
+- Checks about layout (indentation, whitespace, where lines wrap and braces go, blank lines, the order of imports) carry over like the rest, with their options and tokens, so a project keeps the style it has: `check --fix` then puts code into that style. A project that takes up `weavejig format` instead can drop them.
 - A PMD ruleset's references to rules, or to whole categories with exclusions, select the rules that mirror them, and the properties of a rule become its options. Patterns are anchored, since PMD matches whole names. A rule that also mirrors a Checkstyle check keeps PMD's defaults: they are written out where they differ. Rules under the names they had before PMD 7 are found too.
 - Where Checkstyle and PMD draw a line differently, as `EmptyBlock` and `EmptyControlStatement` do, each has a rule of its own, and the PMD one is named after PMD's: `empty-control-statement`.
 - Where PMD has a rule that WeaveJig only has a near relative of (`ModifierOrder`, whose relative is Checkstyle's), the relative is selected and a note says so.
@@ -226,6 +226,8 @@ Lines and columns are 1-based; columns count Unicode code points. `offset` is a 
 
 A rule mirrors a Checkstyle check unless marked as PMD's, and with default options reports what that check reports with its own. The rules about Javadoc read a comment as Checkstyle does: where it documents a declaration at all, and, like Checkstyle, they report nothing for a comment whose HTML does not add up (a `</p>` that closes nothing, `List<K, V>` outside `{@code}`). Three rules differ on purpose. `line-length` allows 100 columns, the formatter's width, where Checkstyle allows 80. `final-class` and `redundant-modifier` leave out a few cases where Checkstyle asks for a change that would not compile or would change what the code means.
 
+Twenty-seven rules are about layout, for a project that keeps a style of its own instead of the formatter's: `indentation`, `comments-indentation`, `left-curly`, `right-curly`, `google-right-curly`, `whitespace-around`, `whitespace-after`, `no-whitespace-after`, `no-whitespace-before`, `no-whitespace-before-case-default-colon`, `generic-whitespace`, `array-bracket-no-whitespace`, `single-space-separator`, `whitespace-before-empty-body`, `paren-pad`, `typecast-paren-pad`, `method-param-pad`, `empty-for-initializer-pad`, `empty-for-iterator-pad`, `operator-wrap`, `separator-wrap`, `no-line-wrap`, `empty-line-separator`, `annotation-location`, `import-order`, `custom-import-order` and `text-block-google-style-formatting`. All are opt-in and all have fixes. A fix adds, removes or moves whitespace and line breaks, moves an operator or a separator to the other side of a line break, or puts imports in order: no token is added or dropped, and comments keep their text. A few diagnostics have no fix, where there is no one place to put a thing: a `;` that stands alone on a line, a text block whose opening quotes would have to move away from the `=`, or where a fix would do harm: `- -x`, which would become `--x`, and imports with a comment after the last, which would end up next to another import. `indentation` measures as Checkstyle does, by what a line is part of, so the same line can be right at more than one indentation; its fix moves a line to the nearest of them, and after one pass the lines inside follow in the next, which `--fix` runs until nothing changes.
+
 | Rule | Mirrors | Default | Fix | Options |
 |---|---|---|---|---|
 | `abbreviation-as-word-in-name` | AbbreviationAsWordInName |  |  | `tokens`, `allowed-abbreviation-length`, `allowed-abbreviations`, `ignore-final`, `ignore-static`, `ignore-static-final`, `ignore-overridden-methods` |
@@ -233,9 +235,11 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `abstract-class-without-abstract-method` | PMD AbstractClassWithoutAbstractMethod |  |  |  |
 | `abstract-class-without-any-method` | PMD AbstractClassWithoutAnyMethod |  |  |  |
 | `add-empty-string` | PMD AddEmptyString |  |  |  |
+| `annotation-location` | AnnotationLocation |  | yes | `allow-sameline-multiple-annotations`, `allow-sameline-parameterized-annotation`, `allow-sameline-single-parameterless-annotation`, `tokens` |
 | `annotation-use-style` | AnnotationUseStyle |  |  | `element-style`, `closing-parens`, `trailing-array-comma` |
 | `anon-inner-length` | AnonInnerLength |  |  | `max` |
 | `append-character-with-char` | PMD AppendCharacterWithChar |  |  |  |
+| `array-bracket-no-whitespace` | ArrayBracketNoWhitespace |  | yes |  |
 | `array-is-stored-directly` | PMD ArrayIsStoredDirectly |  |  |  |
 | `array-trailing-comma` | ArrayTrailingComma |  |  | `always-demand-trailing-comma` |
 | `array-type-style` | ArrayTypeStyle | yes | yes | `java-style` |
@@ -303,6 +307,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `collapsible-if-statements` | PMD CollapsibleIfStatements |  |  |  |
 | `comment-default-access-modifier` | PMD CommentDefaultAccessModifier |  |  | `regex`, `check-top-level-types`, `ignored-annotations` |
 | `comment-size` | PMD CommentSize |  |  | `max-lines`, `max-line-length` |
+| `comments-indentation` | CommentsIndentation |  | yes | `tokens`, `tab-width` |
 | `confusing-ternary` | PMD ConfusingTernary |  |  | `ignore-else-if`, `null-check-branch` |
 | `consecutive-appends-should-reuse` | PMD ConsecutiveAppendsShouldReuse |  |  |  |
 | `consecutive-literal-appends` | PMD ConsecutiveLiteralAppends |  |  | `threshold` |
@@ -310,6 +315,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `constants-in-interface` | PMD ConstantsInInterface |  |  | `ignore-if-has-methods` |
 | `constructors-declaration-grouping` | ConstructorsDeclarationGrouping |  |  | `order-by-increasing-parameter-count` |
 | `covariant-equals` | CovariantEquals | yes |  |  |
+| `custom-import-order` | CustomImportOrder |  | yes | `custom-import-order-rules`, `standard-package-reg-exp`, `third-party-package-reg-exp`, `special-imports-reg-exp`, `separate-line-between-groups`, `sort-imports-in-group-alphabetically` |
 | `cyclomatic-complexity` | CyclomaticComplexity |  |  | `max`, `switch-block-as-single-decision-point`, `tokens` |
 | `cyclomatic-complexity-pmd` | PMD CyclomaticComplexity |  |  | `class-report-level`, `method-report-level`, `cyclo-options` |
 | `dangling-javadoc` | PMD DanglingJavadoc |  |  |  |
@@ -329,6 +335,9 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `empty-catch-block` | EmptyCatchBlock, PMD EmptyCatchBlock | yes |  | `exception-variable-name`, `comment-format` |
 | `empty-control-statement` | PMD EmptyControlStatement |  |  | `allow-commented-blocks` |
 | `empty-finalizer` | PMD EmptyFinalizer |  |  |  |
+| `empty-for-initializer-pad` | EmptyForInitializerPad |  | yes | `option` |
+| `empty-for-iterator-pad` | EmptyForIteratorPad |  | yes | `option` |
+| `empty-line-separator` | EmptyLineSeparator |  | yes | `allow-multiple-empty-lines`, `allow-multiple-empty-lines-inside-class-members`, `allow-no-empty-line-between-fields`, `tokens` |
 | `empty-method-in-abstract-class-should-be-abstract` | PMD EmptyMethodInAbstractClassShouldBeAbstract |  |  |  |
 | `empty-statement` | EmptyStatement | yes | yes |  |
 | `equals-avoid-null` | EqualsAvoidNull |  | yes | `ignore-equals-ignore-case` |
@@ -358,8 +367,10 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `for-loop-should-be-while-loop` | PMD ForLoopShouldBeWhileLoop |  |  |  |
 | `for-loop-variable-count` | PMD ForLoopVariableCount |  |  | `maximum-variables` |
 | `formal-parameter-naming-conventions` | PMD FormalParameterNamingConventions |  |  | `method-parameter-pattern`, `final-method-parameter-pattern`, `lambda-parameter-pattern`, `explicit-lambda-parameter-pattern` |
+| `generic-whitespace` | GenericWhitespace |  | yes |  |
 | `google-method-name` | GoogleMethodName |  |  |  |
 | `google-non-constant-field-name` | GoogleNonConstantFieldName |  |  |  |
+| `google-right-curly` | GoogleRightCurly |  | yes |  |
 | `hard-coded-crypto-key` | PMD HardCodedCryptoKey |  |  |  |
 | `header` | Header | yes |  | `header`, `ignore-lines` |
 | `hex-literal-case` | HexLiteralCase |  |  |  |
@@ -376,6 +387,8 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `illegal-token-text` | IllegalTokenText |  |  | `tokens`, `format`, `ignore-case`, `message` |
 | `illegal-type` | IllegalType |  |  | `tokens`, `illegal-class-names`, `ignored-method-names`, `member-modifiers`, `validate-abstract-class-names`, `illegal-abstract-class-name-format`, `legal-abstract-class-names` |
 | `import-control` | ImportControl |  |  | `file`, `path` |
+| `import-order` | ImportOrder |  | yes | `option`, `groups`, `ordered`, `separated`, `separated-static-groups`, `case-sensitive`, `static-groups`, `sort-static-imports-alphabetically`, `use-container-ordering-for-static` |
+| `indentation` | Indentation |  | yes | `basic-offset`, `brace-adjustment`, `case-indent`, `throws-indent`, `array-init-indent`, `line-wrapping-indentation`, `force-strict-condition`, `tab-width` |
 | `inefficient-empty-string-check` | PMD InefficientEmptyStringCheck |  |  |  |
 | `inefficient-string-buffering` | PMD InefficientStringBuffering |  |  |  |
 | `inner-assignment` | InnerAssignment | yes |  |  |
@@ -408,6 +421,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `labeled-statement` | PMD LabeledStatement |  |  | `allow-loops` |
 | `lambda-body-length` | LambdaBodyLength |  |  | `max` |
 | `lambda-parameter-name` | LambdaParameterName | yes |  | `format` |
+| `left-curly` | LeftCurly |  | yes | `ignore-enums`, `option`, `tokens` |
 | `line-length` | LineLength |  |  | `max`, `ignore-pattern`, `tab-width` |
 | `linguistic-naming` | PMD LinguisticNaming |  |  | `ignored-annotations`, `check-boolean-method`, `check-getters`, `check-setters`, `check-prefixed-transform-methods`, `check-transform-methods`, `boolean-method-prefixes`, `transform-method-names`, `check-fields`, `check-variables`, `boolean-field-prefixes` |
 | `literals-first-in-comparisons` | PMD LiteralsFirstInComparisons |  |  |  |
@@ -425,6 +439,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `method-length` | MethodLength |  |  | `tokens`, `max`, `count-empty` |
 | `method-name` | MethodName |  |  | `format`, `allow-class-name`, `apply-to-public`, `apply-to-protected`, `apply-to-package`, `apply-to-private` |
 | `method-naming-conventions` | PMD MethodNamingConventions |  |  | `method-pattern`, `static-pattern`, `native-pattern`, `test-case-pattern`, `junit-test-pattern`, `jupiter-test-pattern` |
+| `method-param-pad` | MethodParamPad |  | yes | `allow-line-breaks`, `option`, `tokens` |
 | `method-returns-internal-array` | PMD MethodReturnsInternalArray |  |  |  |
 | `method-type-parameter-name` | MethodTypeParameterName |  |  | `format` |
 | `method-with-same-name-as-enclosing-class` | PMD MethodWithSameNameAsEnclosingClass |  |  |  |
@@ -455,7 +470,11 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `no-code-in-file` | NoCodeInFile |  |  |  |
 | `no-enum-trailing-comma` | NoEnumTrailingComma |  |  |  |
 | `no-finalizer` | NoFinalizer | yes |  |  |
+| `no-line-wrap` | NoLineWrap |  | yes | `skip-annotations`, `tokens` |
 | `no-package` | PMD NoPackage |  |  |  |
+| `no-whitespace-after` | NoWhitespaceAfter |  | yes | `allow-line-breaks`, `tokens` |
+| `no-whitespace-before` | NoWhitespaceBefore |  | yes | `allow-line-breaks`, `tokens` |
+| `no-whitespace-before-case-default-colon` | NoWhitespaceBeforeCaseDefaultColon |  | yes |  |
 | `non-empty-atclause-description` | NonEmptyAtclauseDescription |  |  | `javadoc-tokens` |
 | `non-exhaustive-switch` | PMD NonExhaustiveSwitch |  |  |  |
 | `non-static-initializer` | PMD NonStaticInitializer |  |  |  |
@@ -467,6 +486,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `one-statement-per-line` | OneStatementPerLine | yes |  | `treat-try-resources-as-statement` |
 | `one-top-level-class` | OneTopLevelClass | yes |  |  |
 | `only-one-return` | PMD OnlyOneReturn |  |  | `ignored-method-names`, `allow-guard-ifs` |
+| `operator-wrap` | OperatorWrap |  | yes | `option`, `tokens` |
 | `optimizable-to-array-call` | PMD OptimizableToArrayCall |  |  |  |
 | `outer-type-filename` | OuterTypeFilename | yes |  |  |
 | `outer-type-number` | OuterTypeNumber |  |  | `max` |
@@ -479,6 +499,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `parameter-assignment` | ParameterAssignment |  |  |  |
 | `parameter-name` | ParameterName | yes |  | `format`, `access-modifiers`, `ignore-overridden` |
 | `parameter-number` | ParameterNumber |  |  | `tokens`, `ignore-annotated-by`, `max`, `ignore-overridden-methods` |
+| `paren-pad` | ParenPad |  | yes | `option`, `tokens` |
 | `pattern-variable-assignment` | PatternVariableAssignment |  |  |  |
 | `pattern-variable-name` | PatternVariableName | yes |  | `format` |
 | `primitive-wrapper-instantiation` | PMD PrimitiveWrapperInstantiation |  |  |  |
@@ -505,7 +526,9 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `return-count` | ReturnCount |  |  | `max`, `max-for-void`, `format`, `tokens` |
 | `return-empty-collection-rather-than-null` | PMD ReturnEmptyCollectionRatherThanNull |  |  |  |
 | `return-from-finally-block` | PMD ReturnFromFinallyBlock |  |  |  |
+| `right-curly` | RightCurly |  | yes | `option`, `tokens` |
 | `sealed-should-have-permits-list` | SealedShouldHavePermitsList |  |  |  |
+| `separator-wrap` | SeparatorWrap |  | yes | `option`, `tokens` |
 | `short-class-name` | PMD ShortClassName |  |  | `minimum` |
 | `short-method-name` | PMD ShortMethodName |  |  | `minimum` |
 | `short-variable` | PMD ShortVariable |  |  | `minimum` |
@@ -518,6 +541,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `simplify-conditional` | PMD SimplifyConditional |  |  |  |
 | `single-line-javadoc` | SingleLineJavadoc |  |  | `ignored-tags`, `ignore-inline-tags` |
 | `single-method-singleton` | PMD SingleMethodSingleton |  |  |  |
+| `single-space-separator` | SingleSpaceSeparator |  | yes | `validate-comments` |
 | `singleton-class-returning-new-instance` | PMD SingletonClassReturningNewInstance |  |  |  |
 | `static-variable-name` | StaticVariableName | yes |  | `format`, `apply-to-public`, `apply-to-protected`, `apply-to-package`, `apply-to-private` |
 | `string-instantiation` | PMD StringInstantiation |  |  |  |
@@ -533,6 +557,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `switch-density` | PMD SwitchDensity |  |  | `minimum` |
 | `system-println` | PMD SystemPrintln |  |  |  |
 | `test-class-without-test-cases` | PMD TestClassWithoutTestCases |  |  | `test-class-pattern` |
+| `text-block-google-style-formatting` | TextBlockGoogleStyleFormatting |  | yes |  |
 | `throws-count` | ThrowsCount |  |  | `max`, `ignore-private-methods` |
 | `todo-comment` | TodoComment |  |  | `format` |
 | `too-few-branches-for-switch` | PMD TooFewBranchesForSwitch |  |  | `minimum-number-case-for-a-switch` |
@@ -543,6 +568,7 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `type-name` | TypeName | yes |  | `format`, `apply-to-public`, `apply-to-protected`, `apply-to-package`, `apply-to-private`, `tokens` |
 | `type-name-mismatch` | PMD TypeNameMismatch |  |  |  |
 | `type-parameter-naming-conventions` | PMD TypeParameterNamingConventions |  |  | `type-parameter-name-pattern` |
+| `typecast-paren-pad` | TypecastParenPad |  | yes | `option` |
 | `uncommented-empty-constructor` | PMD UncommentedEmptyConstructor |  |  |  |
 | `uncommented-empty-method-body` | PMD UncommentedEmptyMethodBody |  |  |  |
 | `uncommented-main` | UncommentedMain |  |  | `excluded-classes` |
@@ -592,6 +618,9 @@ A rule mirrors a Checkstyle check unless marked as PMD's, and with default optio
 | `variable-can-be-inlined` | PMD VariableCanBeInlined |  |  |  |
 | `visibility-modifier` | VisibilityModifier |  |  | `package-allowed`, `protected-allowed`, `public-member-pattern`, `allow-public-final-fields`, `allow-public-immutable-fields`, `immutable-class-canonical-names`, `ignore-annotations` |
 | `while-loop-with-literal-boolean` | PMD WhileLoopWithLiteralBoolean |  |  |  |
+| `whitespace-after` | WhitespaceAfter |  | yes | `tokens` |
+| `whitespace-around` | WhitespaceAround |  | yes | `allow-empty-catches`, `allow-empty-constructors`, `allow-empty-lambdas`, `allow-empty-loops`, `allow-empty-methods`, `allow-empty-switch-block-statements`, `allow-empty-types`, `ignore-enhanced-for-colon`, `tokens` |
+| `whitespace-before-empty-body` | WhitespaceBeforeEmptyBody |  | yes | `tokens` |
 | `wrong-test-annotation` | PMD WrongTestAnnotation |  |  |  |
 
 ## Development
@@ -668,11 +697,11 @@ cargo xtask score --set dev --part linter --rule magic-number --show 50
 
 Rules are written from the reference tools' documentation and from what they are seen to do, not from their source.
 
-1. Add a module in `crates/weavejig-linter/src/rules/` with a unit struct implementing `Rule` and a `static META`, built with `RuleMeta::new(id, summary)` and then `.checkstyle(..)` or `.pmd(..)`, `.fixable()`, `.opt_in()` and `.options(..)` as they apply. A rule mirrors both tools only where they agree; where they draw the line differently, each gets a rule, and the PMD one, opt-in, is named after PMD's rule in kebab case. `crate::ast` has helpers for reading the tree, `crate::javadoc` takes a Javadoc comment apart, and `crate::scope` finds how a name is declared; the rule's `Context` has the file's text, path and lines, its Javadoc comments, and the rule's options.
+1. Add a module in `crates/weavejig-linter/src/rules/` with a unit struct implementing `Rule` and a `static META`, built with `RuleMeta::new(id, summary)` and then `.checkstyle(..)` or `.pmd(..)`, `.fixable()`, `.opt_in()` and `.options(..)` as they apply. A rule mirrors both tools only where they agree; where they draw the line differently, each gets a rule, and the PMD one, opt-in, is named after PMD's rule in kebab case. `crate::ast` has helpers for reading the tree, `crate::javadoc` takes a Javadoc comment apart, `crate::scope` finds how a name is declared, and `crate::layout` has what the rules about layout share (the lines and columns of tokens, Checkstyle's names for them, edits that move whitespace); the rule's `Context` has the file's text, path and lines, its Javadoc comments, and the rule's options.
 2. List it in `ALL` in `rules/mod.rs`, which is sorted by id.
 3. Add code that trips the rule, and code that nearly does, to a probe in `corpus/smoke/lint/`. Where the documentation leaves a case open, running the reference tool on a probe settles it.
 4. Run `cargo xtask score --part linter` and `cargo xtask score --set dev --part linter --rule <id>`, and compare with the reference until they agree.
-5. Record what the probes now report (see `corpus/smoke/lint/README.md`), add the rule to the table above, and add cases to `crates/weavejig-linter/tests/rules.rs`, or to the `tests/pmd_*.rs` file of its family, for its fix and options. For each option of a rule that mirrors a Checkstyle check, add a setting to `xtask/src/variants.rs`. For a fix, apply it to a copy of a dev codebase and run both tools on the result: they should agree on what is left, and the reference should still be able to read every comment.
+5. Record what the probes now report (see `corpus/smoke/lint/README.md`), add the rule to the table above, and add cases to `crates/weavejig-linter/tests/rules.rs`, to the `tests/pmd_*.rs` file of its family, or to `tests/layout.rs` for a rule about layout, for its fix and options. For each option of a rule that mirrors a Checkstyle check, add a setting to `xtask/src/variants.rs`. For a fix, apply it to a copy of a dev codebase and run both tools on the result: they should agree on what is left, and the reference should still be able to read every comment.
 6. If a Checkstyle property does not become the option of the same name in kebab case, or takes Checkstyle's token names, say so in the tables at the top of `crates/weavejig/src/migrate.rs`; for PMD properties, in `PMD_ALIASES` there. A rule that is a Checkstyle check only with other options than its defaults, as `unused-local-variable` is, names the check with `.checkstyle_configured(..)` and has those options in `checkstyle_options` there. A PMD rule that cannot be written without types goes in `PMD_TYPE_RULES` in `crates/weavejig-linter/src/lib.rs`, so that coverage and `migrate` can say so.
 
 ### Changing the formatter

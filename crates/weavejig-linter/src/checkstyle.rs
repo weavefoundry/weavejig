@@ -26,6 +26,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
     (
         "annotation",
         &[
+            "AnnotationLocation",
             "AnnotationUseStyle",
             "MissingDeprecated",
             "MissingOverride",
@@ -39,7 +40,10 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "AvoidNestedBlocks",
             "EmptyBlock",
             "EmptyCatchBlock",
+            "GoogleRightCurly",
+            "LeftCurly",
             "NeedBraces",
+            "RightCurly",
         ],
     ),
     (
@@ -91,6 +95,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "StringLiteralEquality",
             "SuperClone",
             "SuperFinalize",
+            "TextBlockGoogleStyleFormatting",
             "UnnecessaryParentheses",
             "UnnecessarySemicolonAfterOuterTypeDeclaration",
             "UnnecessarySemicolonAfterTypeMemberDeclaration",
@@ -122,12 +127,15 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
         &[
             "AvoidStarImport",
             "AvoidStaticImport",
+            "CustomImportOrder",
             "IllegalImport",
             "ImportControl",
+            "ImportOrder",
             "RedundantImport",
             "UnusedImports",
         ],
     ),
+    ("indentation", &["CommentsIndentation", "Indentation"]),
     (
         "javadoc",
         &[
@@ -225,7 +233,30 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "RecordComponentNumber",
         ],
     ),
-    ("whitespace", &["FileTabCharacter"]),
+    (
+        "whitespace",
+        &[
+            "ArrayBracketNoWhitespace",
+            "EmptyForInitializerPad",
+            "EmptyForIteratorPad",
+            "EmptyLineSeparator",
+            "FileTabCharacter",
+            "GenericWhitespace",
+            "MethodParamPad",
+            "NoLineWrap",
+            "NoWhitespaceAfter",
+            "NoWhitespaceBefore",
+            "NoWhitespaceBeforeCaseDefaultColon",
+            "OperatorWrap",
+            "ParenPad",
+            "SeparatorWrap",
+            "SingleSpaceSeparator",
+            "TypecastParenPad",
+            "WhitespaceAfter",
+            "WhitespaceAround",
+            "WhitespaceBeforeEmptyBody",
+        ],
+    ),
 ];
 
 /// The checks that are given a file and not its syntax tree: those a

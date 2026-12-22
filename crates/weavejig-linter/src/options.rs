@@ -213,6 +213,11 @@ impl Options {
         let value = match (spec.default, raw) {
             (OptionDefault::Bool(_), RawValue::Bool(value)) => Value::Bool(value),
             (OptionDefault::Int(_), RawValue::Int(value)) => Value::Int(value),
+            // Checkstyle writes the choices of an `option` as constants,
+            // and takes them in any case: `ALONE_OR_SINGLELINE`.
+            (OptionDefault::Str(_), RawValue::Str(value)) if spec.name == "option" => {
+                Value::Str(value.trim().to_ascii_lowercase().replace('_', "-"))
+            }
             (OptionDefault::Str(_), RawValue::Str(value)) => Value::Str(value),
             (OptionDefault::Regex(_), RawValue::Str(pattern)) => {
                 Value::Regex(compile(rule, spec.name, &pattern)?)
