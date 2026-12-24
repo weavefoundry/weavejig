@@ -30,6 +30,15 @@ pub(crate) enum Doc {
     CommentBreak,
     /// Always a line break, preceded by exactly one empty line.
     BlankLine,
+    /// Where the source has a blank line. Prints nothing, but if a `Line` or
+    /// `SoftLine` before this on the same line was not needed, the next line
+    /// break becomes a blank line: google-java-format holds on to the blank
+    /// line until then.
+    SourceBlank,
+    /// Counts as a `SoftLine` that was not needed, for [`Doc::SourceBlank`].
+    UnusedBreak,
+    /// Lets go of a [`Doc::SourceBlank`] held on to.
+    ForgetBlank,
     /// The `bool` on the next three caches [`Doc::forces_break`].
     Concat(Vec<Doc>, bool),
     /// Indents line breaks inside the document by a number of columns.
@@ -76,7 +85,14 @@ impl Doc {
     pub(crate) fn forces_break(&self) -> bool {
         match self {
             Doc::Text(text) => text.contains('\n'),
-            Doc::Suffix(_) | Doc::Space | Doc::Line | Doc::SoftLine | Doc::CommentBreak => false,
+            Doc::Suffix(_)
+            | Doc::Space
+            | Doc::Line
+            | Doc::SoftLine
+            | Doc::CommentBreak
+            | Doc::SourceBlank
+            | Doc::UnusedBreak
+            | Doc::ForgetBlank => false,
             Doc::HardLine | Doc::BlankLine => true,
             Doc::Concat(_, forced)
             | Doc::Indent(_, _, forced)
@@ -103,7 +119,13 @@ impl Doc {
             // Only the opening delimiter is on the line.
             Doc::TextBlock(_) => 3,
             Doc::Space | Doc::Line => 1,
-            Doc::SoftLine | Doc::HardLine | Doc::BlankLine | Doc::CommentBreak => 0,
+            Doc::SoftLine
+            | Doc::HardLine
+            | Doc::BlankLine
+            | Doc::CommentBreak
+            | Doc::SourceBlank
+            | Doc::UnusedBreak
+            | Doc::ForgetBlank => 0,
             Doc::Concat(docs, _) => docs.iter().map(Doc::flat_width).sum(),
             Doc::Indent(_, doc, _)
             | Doc::Group(doc, _)
@@ -229,6 +251,9 @@ fn hoist_comment_break(doc: &mut Doc) -> bool {
         | Doc::SoftLine
         | Doc::HardLine
         | Doc::BlankLine
+        | Doc::SourceBlank
+        | Doc::UnusedBreak
+        | Doc::ForgetBlank
         | Doc::LineComment(_)
         | Doc::Javadoc(_)
         | Doc::TextBlock(_) => false,
@@ -239,6 +264,7 @@ fn hoist_comment_break(doc: &mut Doc) -> bool {
 fn is_empty(doc: &Doc) -> bool {
     match doc {
         Doc::Text(text) => text.is_empty(),
+        Doc::SourceBlank | Doc::UnusedBreak | Doc::ForgetBlank => true,
         Doc::Concat(docs, _) => docs.iter().all(is_empty),
         Doc::Indent(_, inner, _)
         | Doc::Group(inner, _)
