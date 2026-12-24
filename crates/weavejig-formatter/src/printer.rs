@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use crate::doc::{Doc, Tag};
 use crate::textblock::TextBlock;
+use crate::width::width;
 
 /// Line breaks are not written when requested but held until the next text
 /// arrives. That makes `HardLine` and `BlankLine` idempotent and means lines
@@ -58,10 +59,6 @@ impl Output {
             None => self.column += width(text),
         }
     }
-}
-
-fn width(text: &str) -> usize {
-    text.chars().count()
 }
 
 pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
@@ -226,16 +223,22 @@ fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
     while width(&rest) > available {
         // The last space that leaves the first part within the limit, not
         // counting the one right after `//`. A space just past the limit
-        // still qualifies: the part before it fits exactly. The end is a
-        // byte offset, so it must take in the whole character there.
-        let end = rest
+        // still qualifies: the part before it fits exactly.
+        let mut columns = 0;
+        let slashes = rest.len() - rest.trim_start_matches('/').len();
+        let split = rest
             .char_indices()
-            .nth(available)
-            .map_or(rest.len(), |(index, c)| index + c.len_utf8());
-        let Some(split) = rest[..end]
-            .rfind(' ')
-            .filter(|&split| split > 2 && !rest[..split].trim_start_matches('/').trim().is_empty())
-        else {
+            .take_while(|(_, c)| {
+                let fits = columns <= available;
+                columns += c.len_utf16();
+                fits
+            })
+            .filter(|(index, c)| {
+                let after_slashes = rest[..*index].trim_start_matches('/');
+                *c == ' ' && *index > 2 && !(slashes > 2 && after_slashes.trim().is_empty())
+            })
+            .last();
+        let Some((split, _)) = split else {
             break;
         };
         let tail = rest[split..].trim_start().to_string();

@@ -35,6 +35,7 @@ mod spacing;
 mod strings;
 mod textblock;
 mod verify;
+mod width;
 
 use weavejig_syntax::{BYTE_ORDER_MARK, SyntaxError, SyntaxNode, TextRange, TextSize, parse};
 
