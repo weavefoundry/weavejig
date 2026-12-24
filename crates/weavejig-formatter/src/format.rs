@@ -424,6 +424,7 @@ impl<'a> Formatter<'a> {
             FOR_STMT => self.for_stmt(node),
             FOREACH_STMT => self.foreach_stmt(node),
             LABELED_STMT => self.labeled_stmt(node),
+            ASSERT_STMT => self.assert_stmt(node),
             RESOURCE_LIST => self.resource_list(node),
             RESOURCE => self.resource(node),
             VARIABLE_DECLARATOR | ASSIGN_EXPR | ANNOTATION_PAIR => self.assignment(node),
@@ -626,9 +627,10 @@ impl<'a> Formatter<'a> {
     ///
     /// - on a class, method, constructor or enum constant, all of them get a
     ///   line each;
-    /// - on a field, all or none do: all if any annotation takes arguments;
-    /// - on a local variable or resource, all or none do: none only for a
-    ///   single annotation without arguments;
+    /// - on a field or a resource, all or none do: all if any annotation
+    ///   takes arguments;
+    /// - on a local variable, all or none do: none only for a single
+    ///   annotation without arguments;
     /// - on a parameter or a `for` variable, none do.
     fn annotation_lines(&self, modifiers: &SyntaxNode) -> usize {
         let elements: Vec<SyntaxElement> = significant_children(modifiers).collect();
@@ -661,7 +663,7 @@ impl<'a> Formatter<'a> {
                 let in_foreach = parent.parent().is_some_and(|p| p.kind() == FOREACH_STMT);
                 !in_foreach && (declaration > 1 || any_arguments)
             }
-            RESOURCE => declaration > 1 || any_arguments,
+            RESOURCE => any_arguments,
             _ => false,
         };
         if vertical { declaration } else { 0 }
@@ -1553,44 +1555,123 @@ impl<'a> Formatter<'a> {
         ]))
     }
 
-    /// `try (a; b)`: resources after the first wrap one per line.
+    /// `assert condition : message;`: wraps before the `:`, and then the
+    /// lines the condition goes on to are indented past it.
+    fn assert_stmt(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let [keyword, condition, colon, message, semi] = elements.as_slice() else {
+            return None;
+        };
+        let continuation = self.continuation_indent();
+        let wrapped = self.tag();
+        Some(concat(vec![
+            self.element(keyword),
+            space(),
+            tagged_group(
+                wrapped,
+                concat(vec![
+                    indent_if(wrapped, continuation, self.element(condition)),
+                    indent(
+                        continuation,
+                        concat(vec![
+                            Doc::Line,
+                            self.element(colon),
+                            space(),
+                            self.element(message),
+                        ]),
+                    ),
+                ]),
+            ),
+            self.element(semi),
+        ]))
+    }
+
+    /// The header of a `try`. Several resources always take a line each;
+    /// one stays on the line of the `try`. A `;` after the last is set off
+    /// from the `)`.
     fn resource_list(&self, node: &SyntaxNode) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let (open, rest) = elements.split_first()?;
         let (close, resources) = rest.split_last()?;
+        let several = resources.iter().filter(|el| el.kind() == RESOURCE).count() > 1;
         let mut inner = Vec::new();
         for element in resources {
-            if element.as_node().is_some() && !inner.is_empty() {
-                inner.push(Doc::Line);
+            let first = inner.is_empty();
+            match element {
+                NodeOrToken::Node(resource)
+                    if several && (!first || self.has_leading_comments(resource)) =>
+                {
+                    inner.push(Doc::HardLine);
+                }
+                _ => {}
             }
-            inner.push(self.element(element));
+            inner.push(self.with_comments(element));
         }
-        Some(concat(vec![
-            self.element(open),
-            group(indent(self.continuation_indent(), concat(inner))),
-            self.element(close),
-        ]))
+        if resources.last().is_some_and(|last| last.kind() == SEMI) {
+            inner.push(space());
+        }
+        let close = self.element(close);
+        Some(if several {
+            // The `)` is one of the things indented: a comment after the
+            // last resource puts it on a line of its own.
+            inner.push(close);
+            concat(vec![
+                self.element(open),
+                indent(self.continuation_indent(), concat(inner)),
+            ])
+        } else {
+            concat(vec![self.element(open), concat(inner), close])
+        })
     }
 
-    /// `Type name = value` in a `try` header: the value moves to the next
-    /// line, level with the other resources, if it does not fit.
+    /// `Type name = value` in a `try` header, laid out as a local variable
+    /// is.
     fn resource(&self, node: &SyntaxNode) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
-        let equals = elements.iter().position(|el| el.kind() == EQ)?;
-        let [value] = &elements[equals + 1..] else {
+        let (modifiers, rest) = match elements.split_first()? {
+            (modifiers, rest) if modifiers.kind() == MODIFIERS => (Some(modifiers), rest),
+            _ => (None, elements.as_slice()),
+        };
+        let [ty, name, equals, value] = rest else {
             return None;
         };
-        // The value goes one indent in from the line the resource is on:
-        // the `try` line for the first, a line of its own for the others.
-        let first = node.prev_sibling().is_none();
-        let columns = if first { 0 } else { self.continuation_indent() };
-        Some(concat(vec![
-            self.spaced(&elements[..=equals]),
-            group(indent(
-                columns,
-                concat(vec![Doc::Line, self.element(value)]),
-            )),
-        ]))
+        let continuation = self.continuation_indent();
+        let mut docs = Vec::new();
+        // Under annotations on lines of their own, the rest is indented.
+        let mut under_annotations = false;
+        if let Some(modifiers) = modifiers {
+            under_annotations = modifiers
+                .as_node()
+                .is_some_and(|modifiers| self.annotation_lines(modifiers) > 0);
+            docs.push(self.element(modifiers));
+            docs.push(space());
+        }
+        let after_type = self.tag();
+        docs.push(tagged_group(
+            after_type,
+            concat(vec![
+                indent(continuation, self.element(ty)),
+                indent(continuation, Doc::Line),
+            ]),
+        ));
+        docs.push(indent_if(
+            after_type,
+            continuation,
+            concat(vec![
+                self.element(name),
+                space(),
+                self.element(equals),
+                group(indent(
+                    continuation,
+                    concat(vec![Doc::Line, self.element(value)]),
+                )),
+            ]),
+        ));
+        Some(if under_annotations {
+            indent(continuation, concat(docs))
+        } else {
+            concat(docs)
+        })
     }
 
     // --- Expressions -------------------------------------------------------
