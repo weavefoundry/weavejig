@@ -28,6 +28,9 @@ pub fn lex(text: &str) -> (Vec<Token>, Vec<SyntaxError>) {
     (tokens, lexer.errors)
 }
 
+/// What some editors start a UTF-8 file with.
+pub const BYTE_ORDER_MARK: char = '\u{feff}';
+
 struct Lexer<'a> {
     text: &'a str,
     pos: usize,
@@ -89,6 +92,9 @@ impl Lexer<'_> {
         let start = self.pos;
         let c = self.bump().expect("caller checked for end of input");
         match c {
+            // A byte-order mark is no part of the program. `javac` rejects
+            // it, but editors on Windows write it and builds strip it.
+            BYTE_ORDER_MARK if start == 0 => WHITESPACE,
             ' ' | '\t' | '\n' | '\r' | '\x0C' => {
                 self.eat_while(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C'));
                 WHITESPACE
