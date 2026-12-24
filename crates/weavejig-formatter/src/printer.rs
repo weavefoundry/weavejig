@@ -216,7 +216,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 }
                 stack.push((indent, flat, doc));
             }
-            Doc::GroupIf(tag, doc, forced) => {
+            Doc::GroupIf(tag, own, doc, forced) => {
                 let flat = flat
                     || (!forced && !broken.contains(tag) && {
                         let column = if out.pending > 0 {
@@ -226,6 +226,9 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                         };
                         fits(doc, &stack, line_width as isize - column as isize)
                     });
+                if let (false, Some(own)) = (flat, own) {
+                    broken.insert(*own);
+                }
                 stack.push((indent, flat, doc));
             }
             Doc::Group(doc, forced) | Doc::TaggedGroup(_, doc, forced) => {
@@ -333,7 +336,7 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             | Doc::IndentIf(_, _, doc, _) => stack.push((flat, doc)),
             Doc::Group(doc, forced)
             | Doc::TaggedGroup(_, doc, forced)
-            | Doc::GroupIf(_, doc, forced) => stack.push((flat && !forced, doc)),
+            | Doc::GroupIf(_, _, doc, forced) => stack.push((flat && !forced, doc)),
             Doc::FillBreak(doc, _) if flat => {
                 remaining -= 1;
                 stack.push((flat, doc));
