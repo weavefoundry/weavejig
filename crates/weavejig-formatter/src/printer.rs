@@ -20,15 +20,35 @@ struct Output {
     pending_indent: usize,
     /// Indentation of the line being written.
     line_indent: usize,
+    /// See [`Doc::SourceBlank`].
+    held_blank: HeldBlank,
+}
+
+#[derive(Default)]
+struct HeldBlank {
+    /// The next text comes after a place where the line could have ended.
+    at_unused_break: bool,
+    /// So did some text on this line.
+    after_unused_break: bool,
+    /// The next line break becomes a blank line.
+    held: bool,
 }
 
 impl Output {
     fn newline(&mut self, count: u8, indent: usize) {
         // Nothing has been printed yet: files do not start with blank lines.
         if !self.text.is_empty() {
+            let blank = std::mem::take(&mut self.held_blank).held;
+            let count = if blank { 2 } else { count };
             self.pending = self.pending.max(count);
             self.pending_indent = indent;
         }
+    }
+
+    /// A line break that was there to take or not. It is never a blank line.
+    fn optional_newline(&mut self, indent: usize) {
+        self.held_blank = HeldBlank::default();
+        self.newline(1, indent);
     }
 
     /// Writes a space, unless the next text will start a line.
@@ -53,6 +73,7 @@ impl Output {
             self.line_indent = indent;
             self.pending = 0;
         }
+        self.held_blank.after_unused_break |= self.held_blank.at_unused_break;
         self.text.push_str(text);
         match text.rfind('\n') {
             Some(newline) => self.column = width(&text[newline + 1..]),
@@ -68,6 +89,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
         pending: 0,
         pending_indent: 0,
         line_indent: 0,
+        held_blank: HeldBlank::default(),
     };
     // (indentation, printed flat?, document), last entry printed first.
     let mut stack: Vec<(usize, bool, &Doc)> = vec![(0, false, doc)];
@@ -82,11 +104,20 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             // A line break that a comment already forced takes the place of
             // this one, at this one's indentation.
             Doc::Line | Doc::SoftLine if flat && out.pending > 0 => out.pending_indent = indent,
-            Doc::Line if flat => out.space(),
-            Doc::SoftLine if flat => {}
+            Doc::Line if flat => {
+                out.space();
+                out.held_blank.at_unused_break = true;
+            }
+            Doc::SoftLine if flat => out.held_blank.at_unused_break = true,
+            Doc::UnusedBreak => out.held_blank.at_unused_break = true,
+            Doc::SourceBlank => {
+                out.held_blank.held |= out.held_blank.after_unused_break;
+            }
+            Doc::ForgetBlank => out.held_blank.held = false,
             // `place_comment_breaks` has turned comment breaks into hard
             // lines; one it has not is still a line break.
-            Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::CommentBreak => out.newline(1, indent),
+            Doc::Line | Doc::SoftLine => out.optional_newline(indent),
+            Doc::HardLine | Doc::CommentBreak => out.newline(1, indent),
             Doc::BlankLine => out.newline(2, indent),
             Doc::Concat(docs, _) => {
                 stack.extend(docs.iter().rev().map(|doc| (indent, flat, doc)));
@@ -158,11 +189,13 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 };
                 let next = indent + *columns as usize;
                 if flat || (!forced && fits(doc, &stack, line_width as isize - column as isize)) {
+                    out.held_blank.at_unused_break = true;
                     stack.push((indent, true, doc));
                 } else if !forced && fits(doc, &stack, line_width as isize - next as isize) {
-                    out.newline(1, next);
+                    out.optional_newline(next);
                     stack.push((next, true, doc));
                 } else {
+                    out.held_blank.at_unused_break = true;
                     stack.push((indent, false, doc));
                 }
             }
@@ -172,8 +205,9 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                         && fits(doc, &stack, line_width as isize - out.column as isize - 1));
                 if fits_here {
                     out.space();
+                    out.held_blank.at_unused_break = true;
                 } else {
-                    out.newline(1, indent);
+                    out.optional_newline(indent);
                 }
                 stack.push((indent, flat, doc));
             }
@@ -278,6 +312,7 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             Doc::Space => remaining -= 1,
             Doc::Line if flat => remaining -= 1,
             Doc::SoftLine if flat => {}
+            Doc::SourceBlank | Doc::UnusedBreak | Doc::ForgetBlank => {}
             // A line break ends the line: everything measured so far fits.
             Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::BlankLine | Doc::CommentBreak => {
                 return true;

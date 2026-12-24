@@ -253,6 +253,9 @@ impl<'a> Formatter<'a> {
             }
             self.leading_comments_spaced(trivia, Some(token.kind()), true, &mut docs);
         }
+        if trivia.leading.is_empty() && trivia.newlines_before >= 2 {
+            docs.push(Doc::SourceBlank);
+        }
         docs.push(token_text(token));
         if !self.skip_after_brace.get() {
             for comment in &trivia.after_brace {
@@ -361,7 +364,7 @@ impl<'a> Formatter<'a> {
         if after_comment {
             concat(Vec::new())
         } else {
-            Doc::HardLine
+            concat(vec![Doc::ForgetBlank, Doc::HardLine])
         }
     }
 
@@ -404,6 +407,19 @@ impl<'a> Formatter<'a> {
         let previous = self.skip_leading.replace(Some(first.text_range().start()));
         let doc = self.element(element);
         self.skip_leading.set(previous);
+        (comments, doc)
+    }
+
+    /// [`Formatter::split_comments`] for the type of a declaration, which
+    /// may have annotations above it that end in a line break.
+    fn type_comments_apart(&self, ty: &SyntaxElement) -> (Vec<Doc>, Doc) {
+        let (mut comments, doc) = self.split_comments(ty);
+        let blank_line_before = first_of(ty)
+            .and_then(|first| self.trivia(&first).map(TokenTrivia::blank_line_before))
+            .unwrap_or(false);
+        if !comments.is_empty() && blank_line_before {
+            comments.insert(0, Doc::BlankLine);
+        }
         (comments, doc)
     }
 
@@ -780,6 +796,7 @@ impl<'a> Formatter<'a> {
         let mut docs = Vec::new();
         for annotation in &elements[..lines] {
             docs.push(self.element(annotation));
+            docs.push(Doc::ForgetBlank);
             docs.push(Doc::HardLine);
         }
         docs.push(self.spaced(&elements[lines..]));
@@ -966,7 +983,7 @@ impl<'a> Formatter<'a> {
             let ty = if type_params.is_none() {
                 // A comment between the modifiers and the type must not make
                 // the name wrap.
-                let (comments, ty) = self.split_comments(return_type);
+                let (comments, ty) = self.type_comments_apart(return_type);
                 docs.extend(comments);
                 ty
             } else {
@@ -982,13 +999,12 @@ impl<'a> Formatter<'a> {
             Some(type_params) => {
                 let mut inner = vec![Doc::Line];
                 inner.extend(type_group);
+                let (comments, type_params) = self.type_comments_apart(type_params);
+                docs.extend(comments);
                 concat(vec![
                     tagged_group(
                         after_params,
-                        concat(vec![
-                            self.element(type_params),
-                            indent(continuation, concat(inner)),
-                        ]),
+                        concat(vec![type_params, indent(continuation, concat(inner))]),
                     ),
                     indent_if(after_params, continuation, tail),
                 ])
@@ -1080,7 +1096,7 @@ impl<'a> Formatter<'a> {
 
         let continuation = self.continuation_indent();
         let after_type = self.tag();
-        let (comments, ty) = self.split_comments(ty);
+        let (comments, ty) = self.type_comments_apart(ty);
         docs.extend(comments);
         let mut declaration = vec![tagged_group(
             after_type,
@@ -1362,16 +1378,11 @@ impl<'a> Formatter<'a> {
                 comments
             }
         }));
+        if !keeps_first_blank {
+            body.push(Doc::ForgetBlank);
+        }
         for (i, statement) in statements.iter().enumerate() {
             match statement.as_node() {
-                Some(_)
-                    if i > 0
-                        && statements[i - 1]
-                            .as_node()
-                            .is_some_and(|previous| self.passes_on_blank_line(previous)) =>
-                {
-                    body.push(Doc::BlankLine);
-                }
                 Some(node) if i > 0 || keeps_first_blank || self.has_leading_comments(node) => {
                     body.push(self.separator(node));
                 }
@@ -1407,34 +1418,6 @@ impl<'a> Formatter<'a> {
             },
             self.token_without_leading(close),
         ]))
-    }
-
-    /// Whether a statement ends with an empty `{}` that has a blank line in
-    /// the source. As google-java-format has it, some of those come out as a
-    /// blank line after the statement.
-    fn passes_on_blank_line(&self, statement: &SyntaxNode) -> bool {
-        let close = std::iter::successors(last_token(statement), |token| {
-            weavejig_syntax::prev_significant_token(token)
-        })
-        .find(|token| !matches!(token.kind(), SEMI | R_PAREN));
-        let Some(close) = close.filter(|close| close.kind() == R_BRACE) else {
-            return false;
-        };
-        let is_empty = weavejig_syntax::prev_significant_token(&close)
-            .is_some_and(|open| open.kind() == L_BRACE);
-        is_empty
-            && self.blank_line_before(&close)
-            && !self.has_dangling_comments(&close)
-            && close
-                .parent()
-                .filter(|block| block.kind() == BLOCK && self.empty_block_stays_closed(block))
-                .and_then(|block| block.parent())
-                .is_some_and(|parent| {
-                    matches!(
-                        parent.kind(),
-                        LAMBDA_EXPR | FOR_STMT | FOREACH_STMT | TRY_STMT
-                    )
-                })
     }
 
     /// `case A:` labels, each on its own line, then the indented statements.
@@ -2410,6 +2393,7 @@ impl<'a> Formatter<'a> {
             if !plain {
                 return Some(concat(vec![
                     self.element(open),
+                    Doc::UnusedBreak,
                     self.node(only),
                     self.element(close),
                 ]));
