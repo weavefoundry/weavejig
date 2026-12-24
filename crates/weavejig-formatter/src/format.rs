@@ -21,6 +21,7 @@ use crate::doc::{
 };
 use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
+use crate::width::width;
 
 pub(crate) struct Formatter<'a> {
     comments: Comments,
@@ -192,14 +193,12 @@ impl<'a> Formatter<'a> {
         tag
     }
 
-    /// The column of a token in the source, counted in characters from 0.
+    /// The column of a token in the source, counted from 0.
     fn source_column(&self, token: &SyntaxToken) -> usize {
         let offset = token.text_range().start();
         let line = self.line_starts.partition_point(|start| *start <= offset);
         let start = self.line_starts[line.saturating_sub(1)];
-        self.source[usize::from(start)..usize::from(offset)]
-            .chars()
-            .count()
+        width(&self.source[usize::from(start)..usize::from(offset)])
     }
 
     fn block_indent(&self) -> u16 {
@@ -1984,7 +1983,7 @@ impl<'a> Formatter<'a> {
                         }
                         class + 1
                     }
-                    None if base_name.chars().count() <= 4 => 1,
+                    None if width(base_name) <= 4 => 1,
                     None => 0,
                 }
             }
@@ -2500,10 +2499,7 @@ impl<'a> Formatter<'a> {
             .filter_map(|el| el.as_token())
             .any(|comma| self.trivia(comma).is_some_and(|t| !t.leading.is_empty()));
         let text = value.to_string();
-        let width: usize = text
-            .split_whitespace()
-            .map(|word| word.chars().count() + 1)
-            .sum();
+        let width: usize = text.split_whitespace().map(|word| width(word) + 1).sum();
         let text_block = tokens.iter().any(|token| token.kind() == TEXT_BLOCK);
         !commented && !text_block && width.saturating_sub(1) < 10
     }
@@ -2524,7 +2520,7 @@ impl<'a> Formatter<'a> {
                         .filter_map(last_of)
                         .filter_map(|last| self.trivia(&last))
                         .flat_map(|trivia| trivia.trailing.iter())
-                        .map(|comment| comment.text.trim_end().chars().count() + 1)
+                        .map(|comment| width(comment.text.trim_end()) + 1)
                         .sum::<usize>()
                 } else {
                     0

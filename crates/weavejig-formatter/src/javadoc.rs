@@ -11,6 +11,8 @@
 
 use std::borrow::Cow;
 
+use crate::width::width;
+
 /// Whether a character separates words. A no-break space does not: it is
 /// part of the word it is in, as in google-java-format.
 fn is_space(c: char) -> bool {
@@ -58,10 +60,6 @@ pub(crate) fn format(comment: &str, column: usize, line_width: usize) -> Vec<Str
     }
     out.push(" */".to_string());
     out
-}
-
-fn width(text: &str) -> usize {
-    text.chars().count()
 }
 
 /// A comment that cannot be reflowed, with only its `*`s lined up.

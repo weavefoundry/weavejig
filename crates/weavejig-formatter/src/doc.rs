@@ -5,6 +5,8 @@
 //! which breaks to take so that lines fit the width. The model is the usual
 //! one of groups that are printed flat if they fit and broken otherwise.
 
+use crate::width::width;
+
 #[derive(Debug, Clone)]
 pub(crate) enum Doc {
     Text(String),
@@ -96,7 +98,7 @@ impl Doc {
     /// mandatory line breaks in it.
     pub(crate) fn flat_width(&self) -> usize {
         match self {
-            Doc::Text(text) | Doc::Javadoc(text) => text.chars().count(),
+            Doc::Text(text) | Doc::Javadoc(text) => width(text),
             Doc::Suffix(text) | Doc::LineComment(text) => comment_width(text),
             // Only the opening delimiter is on the line.
             Doc::TextBlock(_) => 3,
@@ -118,7 +120,7 @@ impl Doc {
 /// line. An empty one counts as `// `, one more than it prints as:
 /// google-java-format measures it so.
 pub(crate) fn comment_width(comment: &str) -> usize {
-    comment.chars().count() + usize::from(comment == "//")
+    width(comment) + usize::from(comment == "//")
 }
 
 pub(crate) fn text(text: impl Into<String>) -> Doc {
