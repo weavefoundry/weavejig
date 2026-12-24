@@ -2096,6 +2096,12 @@ impl<'a> Formatter<'a> {
                 .find(|el| el.kind() == IDENT)
                 .map(|el| el.to_string())
         };
+        let is_stream = |link: &Vec<SyntaxElement>| {
+            is_call(link)
+                && name_of(link).is_some_and(|name| {
+                    matches!(name.as_str(), "stream" | "parallelStream" | "toBuilder")
+                })
+        };
         let base_kind = base_node.as_ref().map(|base| base.kind());
         // The name that follows a class name, if the chain ends with it:
         // `Constants.A_NAME`, `java.util.Map.Entry`.
@@ -2120,7 +2126,9 @@ impl<'a> Formatter<'a> {
                         }
                         class + 1
                     }
-                    None if width(base_name) <= 4 => 1,
+                    // A short name holds on to its first link, unless a
+                    // `.stream()` further on decides how the head wraps.
+                    None if width(base_name) <= 4 && !links.iter().skip(1).any(is_stream) => 1,
                     None => 0,
                 }
             }
@@ -2144,12 +2152,7 @@ impl<'a> Formatter<'a> {
         let named = attached;
         let attached = links
             .iter()
-            .rposition(|link| {
-                is_call(link)
-                    && name_of(link).is_some_and(|name| {
-                        matches!(name.as_str(), "stream" | "parallelStream" | "toBuilder")
-                    })
-            })
+            .rposition(is_stream)
             .map_or(attached, |last| attached.max(last + 1));
         // What follows the body of an anonymous class stays on its `}`: all
         // of it after a body with members, the first link after `{}`.
@@ -2222,27 +2225,33 @@ impl<'a> Formatter<'a> {
         // line. `with_streams` puts each `.stream()` in a group around the
         // head so far: the outermost group that fits stays whole, and the
         // links of those that do not fit take a line each.
+        // What is in the parentheses of a `.stream(..)` may wrap without
+        // breaking that group.
         let streams: Vec<usize> = (named..attached)
-            .filter(|&i| {
-                is_call(&links[i])
-                    && name_of(&links[i]).is_some_and(|name| {
-                        matches!(name.as_str(), "stream" | "parallelStream" | "toBuilder")
-                    })
-            })
+            .filter(|&i| is_stream(&links[i]))
             .collect();
-        let with_streams = |head: Doc| {
+        // `after` is the tag of the group of the links that follow, if any.
+        let with_streams = |head: Doc, after: Option<Tag>| {
             let mut doc = head;
             let mut start = named;
-            for &stream in &streams {
+            let tags: Vec<Tag> = streams.iter().map(|_| self.tag()).collect();
+            for (i, &stream) in streams.iter().enumerate() {
                 let mut loose = Vec::new();
-                for link in &links[start..=stream] {
+                for link in &links[start..stream] {
                     loose.push(Doc::SoftLine);
                     loose.push(self.link(link));
                 }
-                doc = group(concat(vec![
-                    doc,
-                    indent(self.continuation_indent(), concat(loose)),
-                ]));
+                let (name, arguments) = self.link_parts(&links[stream]);
+                loose.push(Doc::SoftLine);
+                loose.push(name);
+                let around = tags.get(i + 1).copied().or(after).unwrap_or(tags[i]);
+                doc = concat(vec![
+                    tagged_group(
+                        tags[i],
+                        concat(vec![doc, indent(self.continuation_indent(), concat(loose))]),
+                    ),
+                    indent_if(around, self.continuation_indent(), arguments),
+                ]);
                 start = stream + 1;
             }
             // Past the last `.stream()` only what an anonymous class's body
@@ -2257,10 +2266,13 @@ impl<'a> Formatter<'a> {
         };
         let calls = links.iter().filter(|link| is_call(link)).count();
         // What an array access is made of is laid out on its own.
-        let simple_base = matches!(
-            base_kind,
-            Some(NAME_EXPR | THIS_EXPR | SUPER_EXPR | ARRAY_ACCESS | CLASS_LITERAL)
-        );
+        let is_simple = |kind| {
+            matches!(
+                kind,
+                Some(NAME_EXPR | THIS_EXPR | SUPER_EXPR | ARRAY_ACCESS | CLASS_LITERAL)
+            )
+        };
+        let simple_base = is_simple(base_kind);
         let lone_call = simple_base && calls == 1 && links.last().is_some_and(is_call);
         let tag = self.tag();
         if lone_call && let Some((last, fields)) = links.split_last() {
@@ -2290,9 +2302,44 @@ impl<'a> Formatter<'a> {
             head.push(indent_if(tag, self.continuation_indent(), arguments));
             return self.continued(concat(head));
         }
+        // Behind a value that is not a name or a call, the head has a line
+        // of its own if the chain wraps at all, and what follows is indented
+        // from there: `new Foo()`, `.stream()` under it, `.map(..)` under
+        // that. The line break in the innermost `.stream()` group takes
+        // over if even that group does not fit.
+        if named == 0 && !streams.is_empty() && base_node.is_some() && !is_simple(base_kind) {
+            let continuation = self.continuation_indent();
+            let after_head = self.tag();
+            let tail = rest
+                .iter()
+                .flat_map(|link| [Doc::SoftLine, self.link(link)])
+                .collect();
+            return tagged_group(
+                tag,
+                concat(vec![
+                    indent_if(tag, continuation, concat(head)),
+                    indent(
+                        continuation,
+                        concat(vec![
+                            Doc::SoftLine,
+                            tagged_group(
+                                after_head,
+                                concat(vec![
+                                    with_streams(
+                                        concat(Vec::new()),
+                                        (!rest.is_empty()).then_some(after_head),
+                                    ),
+                                    indent(continuation, concat(tail)),
+                                ]),
+                            ),
+                        ]),
+                    ),
+                ]),
+            );
+        }
         // `f(x).length` may wrap before its dot; `a.length` may not.
         if rest.is_empty() || (calls == 0 && rest.len() < 2 && simple_base) {
-            let mut docs = vec![with_streams(concat(head))];
+            let mut docs = vec![with_streams(concat(head), None)];
             docs.extend(rest.iter().map(|link| self.link(link)));
             return self.continued(concat(docs));
         }
@@ -2305,12 +2352,15 @@ impl<'a> Formatter<'a> {
         tagged_group(
             tag,
             concat(vec![
-                with_streams(match when {
-                    Some(When {
-                        indented: false, ..
-                    }) => concat(head),
-                    _ => indent_if(tag, self.continuation_indent(), concat(head)),
-                }),
+                with_streams(
+                    match when {
+                        Some(When {
+                            indented: false, ..
+                        }) => concat(head),
+                        _ => indent_if(tag, self.continuation_indent(), concat(head)),
+                    },
+                    Some(tag),
+                ),
                 indent(self.continuation_indent(), concat(tail)),
             ]),
         )
