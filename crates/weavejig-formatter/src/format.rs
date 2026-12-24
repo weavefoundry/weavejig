@@ -333,7 +333,7 @@ impl<'a> Formatter<'a> {
                 docs.push(Doc::BlankLine);
             } else if newlines_after >= 1 || comment.is_line || comment.is_javadoc() {
                 docs.push(Doc::HardLine);
-            } else if !matches!(before, Some(COMMA | SEMI)) {
+            } else if comment.newlines_before > 0 || !matches!(before, Some(COMMA | SEMI)) {
                 docs.push(space());
             }
         }
