@@ -111,7 +111,7 @@ impl Score {
         detail: String,
         mismatches: Vec<String>,
     ) -> Score {
-        let percent = (total > 0).then(|| 100.0 * matched as f64 / total as f64);
+        let percent = (total > 0).then_some(100.0 * matched as f64 / total as f64);
         Score {
             part,
             reference,

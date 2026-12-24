@@ -37,7 +37,7 @@ pub struct RuleScore {
 impl RuleScore {
     pub fn percent(&self) -> Option<f64> {
         let total = self.matched + self.missed + self.extra;
-        (total > 0).then(|| 100.0 * self.matched as f64 / total as f64)
+        (total > 0).then_some(100.0 * self.matched as f64 / total as f64)
     }
 }
 
