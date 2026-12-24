@@ -181,6 +181,7 @@ syntax_kinds! {
         COMPILATION_UNIT,
         PACKAGE_DECL,
         IMPORT_DECL,
+        MODULE_IMPORT_DECL,
         MODULE_DECL,
         MODULE_DIRECTIVE,
         NAME,
@@ -280,6 +281,7 @@ syntax_kinds! {
         CLASS_LITERAL,
         SWITCH_EXPR,
         TYPE_PATTERN,
+        UNNAMED_PATTERN,
         RECORD_PATTERN,
 
         ERROR,

@@ -1,7 +1,7 @@
 //! `cargo xtask score`: measures each part of WeaveJig against its reference
 //! tool over a corpus of Java files.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -13,9 +13,11 @@ use weavejig_formatter::{FormatOptions, format};
 use weavejig_syntax::parse;
 
 use crate::format_diff::{self, Kind};
-use crate::java::{self, Jdk};
+use crate::gjf::Gjf;
+use crate::java::Jdk;
 use crate::lint_score::RuleScore;
 use crate::manifest::{Manifest, cache_dir, repo_root};
+use crate::mutate::mutate;
 use crate::scramble::scramble;
 
 /// Files per reference-tool invocation, to stay under command-line limits.
@@ -186,16 +188,63 @@ fn parse_javac_output(output: &str) -> (String, HashMap<String, bool>) {
     (version, verdicts)
 }
 
+/// What the parser is scored on.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ParserInput {
+    /// The corpus files as they are, nearly all of them valid.
+    AsIs,
+    /// The corpus files with one token changed by [`mutate`], most of which
+    /// are not valid any more.
+    Mutated,
+}
+
 /// Share of files that WeaveJig and `javac` both accept or both reject.
-pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>) -> Result<Score> {
+pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>, input: ParserInput) -> Result<Score> {
     const PART: &str = "Parser";
+    let suffix = match input {
+        ParserInput::AsIs => "",
+        ParserInput::Mutated => ", one token off",
+    };
     let jdk = match jdk {
         Ok(jdk) => jdk,
-        Err(why) => return Ok(Score::unavailable(PART, "javac".into(), why.clone())),
+        Err(why) => {
+            return Ok(Score::unavailable(
+                PART,
+                format!("javac{suffix}"),
+                why.clone(),
+            ));
+        }
     };
     // The helper reads paths from a file rather than a pipe, so neither side
     // can block on the other.
     let dir = scratch_dir("javac")?;
+    // Each source with what sets it apart from the corpus file.
+    let mutated: Vec<Source>;
+    let mut changes = Vec::new();
+    let sources = match input {
+        ParserInput::AsIs => sources,
+        ParserInput::Mutated => {
+            let mut files = Vec::with_capacity(sources.len());
+            for (i, source) in sources.iter().enumerate() {
+                let Some((text, change)) = mutate(&source.text) else {
+                    continue;
+                };
+                // `javac` looks at the names of a few files.
+                let name = source.path.file_name().unwrap_or_default();
+                let path = dir.join(i.to_string()).join(name);
+                fs::create_dir_all(path.parent().context("file has a parent")?)?;
+                fs::write(&path, &text)?;
+                changes.push(format!("{}:{change}", display(&source.path)));
+                files.push(Source { path, text });
+            }
+            mutated = files;
+            &mutated
+        }
+    };
+    let name = |i: usize| match changes.get(i) {
+        Some(change) => change.clone(),
+        None => display(&sources[i].path),
+    };
     let list = dir.join("paths.txt");
     let paths: Vec<String> = sources
         .iter()
@@ -216,7 +265,7 @@ pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>) -> Result<Score> {
         );
         return Ok(Score::unavailable(
             PART,
-            format!("javac {}", jdk.version),
+            format!("javac {}{suffix}", jdk.version),
             why,
         ));
     }
@@ -228,7 +277,7 @@ pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>) -> Result<Score> {
         .collect();
     let (mut agree, mut total, mut only_ours, mut only_javac) = (0, 0, 0, 0);
     let mut mismatches = Vec::new();
-    for (source, ours) in sources.iter().zip(ours) {
+    for (i, (source, ours)) in sources.iter().zip(ours).enumerate() {
         let Some(&javac) = verdicts.get(&source.path.display().to_string()) else {
             continue;
         };
@@ -236,17 +285,11 @@ pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>) -> Result<Score> {
         match (ours, javac) {
             (true, false) => {
                 only_ours += 1;
-                mismatches.push(format!(
-                    "{}: accepted, but javac rejects it",
-                    display(&source.path)
-                ));
+                mismatches.push(format!("{}: accepted, but javac rejects it", name(i)));
             }
             (false, true) => {
                 only_javac += 1;
-                mismatches.push(format!(
-                    "{}: rejected, but javac accepts it",
-                    display(&source.path)
-                ));
+                mismatches.push(format!("{}: rejected, but javac accepts it", name(i)));
             }
             _ => agree += 1,
         }
@@ -256,7 +299,7 @@ pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>) -> Result<Score> {
     );
     Ok(Score::measured(
         PART,
-        format!("javac {version}"),
+        format!("javac {version}{suffix}"),
         agree,
         total,
         detail,
@@ -265,18 +308,6 @@ pub fn parser(sources: &[Source], jdk: &Result<Jdk, String>) -> Result<Score> {
 }
 
 // --- Formatter --------------------------------------------------------------
-
-/// The files google-java-format reported an error for, from its standard
-/// error. Lines look like `/path/File.java:12:3: error: ...`.
-fn gjf_failures(stderr: &str) -> HashSet<String> {
-    stderr
-        .lines()
-        .filter_map(|line| {
-            let (path, rest) = line.split_once(".java:")?;
-            rest.contains("error").then(|| format!("{path}.java"))
-        })
-        .collect()
-}
 
 /// What the formatter is scored on.
 #[derive(Clone, Copy, PartialEq)]
@@ -289,6 +320,13 @@ pub enum FormatInput {
     Scrambled,
 }
 
+pub struct FormatterOptions<'a> {
+    /// Reuse what google-java-format made of a file last time.
+    pub use_cache: bool,
+    /// Write a diff of every file that differs into this directory.
+    pub diffs: Option<&'a Path>,
+}
+
 /// Share of files that WeaveJig formats byte-for-byte like google-java-format.
 /// `roots` are the corpus directories, which the score is also broken down by.
 pub fn formatter(
@@ -296,25 +334,22 @@ pub fn formatter(
     roots: &[PathBuf],
     manifest: &Manifest,
     input: FormatInput,
+    options: &FormatterOptions<'_>,
 ) -> Result<Score> {
     const PART: &str = "Formatter";
-    let reference = manifest.reference("google-java-format")?;
-    let mut name = format!("google-java-format {}", reference.version);
-    if input == FormatInput::Scrambled {
-        name.push_str(", scrambled");
-    }
-    let jar = reference.jar_path();
-    if !jar.is_file() {
-        return Ok(Score::unavailable(
-            PART,
-            name,
-            "not downloaded; run `cargo xtask fetch references`",
-        ));
-    }
-    let jdk = match java::locate(reference.min_jdk) {
-        Ok(jdk) => jdk,
-        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    let suffix = match input {
+        FormatInput::AsIs => "",
+        FormatInput::Scrambled => ", scrambled",
     };
+    let gjf = match Gjf::locate(manifest)? {
+        Ok(gjf) => gjf,
+        Err(why) => {
+            let version = &manifest.reference("google-java-format")?.version;
+            let name = format!("google-java-format {version}{suffix}");
+            return Ok(Score::unavailable(PART, name, why));
+        }
+    };
+    let name = format!("{}{suffix}", gjf.name);
 
     let scrambled: Vec<Source>;
     let sources = match input {
@@ -331,70 +366,44 @@ pub fn formatter(
         }
     };
 
-    // google-java-format rewrites copies of the files in place.
-    let dir = scratch_dir("gjf")?;
-    let mut copies = Vec::with_capacity(sources.len());
-    for (i, source) in sources.iter().enumerate() {
-        let copy = dir
-            .join(i.to_string())
-            .join(source.path.file_name().unwrap_or_default());
-        fs::create_dir_all(copy.parent().context("copy has a parent")?)?;
-        fs::write(&copy, &source.text)?;
-        copies.push(copy);
-    }
-    let mut failed = HashSet::new();
-    for chunk in copies.chunks(CHUNK) {
-        let output = Command::new(&jdk.java)
-            .arg("-jar")
-            .arg(&jar)
-            .arg("--replace")
-            .args(chunk)
-            .output()
-            .context("cannot run google-java-format")?;
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let failures = gjf_failures(&stderr);
-        if !output.status.success() && failures.is_empty() {
-            fs::remove_dir_all(&dir).ok();
-            let why = format!(
-                "google-java-format failed: {}",
-                stderr.lines().next().unwrap_or("?")
-            );
-            return Ok(Score::unavailable(PART, name, why));
-        }
-        failed.extend(failures);
-    }
+    let reference = match gjf.format(sources, options.use_cache)? {
+        Ok(reference) => reference,
+        Err(why) => return Ok(Score::unavailable(PART, name, why)),
+    };
 
     enum Outcome {
         Identical,
-        /// The kind of difference, and the first line that differs.
-        Different(Kind, usize),
+        /// The kind of difference, the first line that differs, and the
+        /// whole of it as a diff if diffs are wanted.
+        Different(Kind, usize, Option<String>),
         Unformattable(String),
         Excluded,
     }
     let outcomes: Vec<Outcome> = sources
         .par_iter()
-        .zip(&copies)
-        .map(|(source, copy)| {
-            if failed.contains(&copy.display().to_string()) {
-                return Outcome::Excluded;
-            }
-            let Ok(expected) = fs::read_to_string(copy) else {
+        .zip(&reference)
+        .map(|(source, expected)| {
+            let Some(expected) = expected else {
                 return Outcome::Excluded;
             };
             match format(&source.text, &FormatOptions::default()) {
-                Ok(actual) if actual == expected => Outcome::Identical,
+                Ok(actual) if actual == *expected => Outcome::Identical,
                 Ok(actual) => Outcome::Different(
-                    format_diff::classify(&expected, &actual),
-                    format_diff::first_difference(&expected, &actual),
+                    format_diff::classify(expected, &actual),
+                    format_diff::first_difference(expected, &actual),
+                    options
+                        .diffs
+                        .is_some()
+                        .then(|| format_diff::diff(&display(&source.path), expected, &actual)),
                 ),
                 Err(error) => Outcome::Unformattable(error.to_string()),
             }
         })
         .collect();
-    fs::remove_dir_all(&dir).ok();
 
     let (mut identical, mut total, mut unformattable, mut excluded) = (0, 0, 0, 0);
     let mut mismatches = Vec::new();
+    let mut diffs = String::new();
     let mut kinds: HashMap<Kind, usize> = HashMap::new();
     let roots: Vec<PathBuf> = roots
         .iter()
@@ -430,7 +439,8 @@ pub fn formatter(
                 total += 1;
                 continue;
             }
-            Outcome::Different(kind, line) => {
+            Outcome::Different(kind, line, diff) => {
+                diffs.extend(diff);
                 *kinds.entry(kind).or_default() += 1;
                 mismatches.push(format!(
                     "{}:{line}: output differs ({})",
@@ -447,6 +457,15 @@ pub fn formatter(
             codebase.files += 1;
         }
         total += 1;
+    }
+    if let Some(dir) = options.diffs {
+        let file = match input {
+            FormatInput::AsIs => "as-is.diff",
+            FormatInput::Scrambled => "scrambled.diff",
+        };
+        fs::create_dir_all(dir)?;
+        fs::write(dir.join(file), diffs)
+            .with_context(|| format!("cannot write to {}", dir.display()))?;
     }
     let detail = format!(
         "{identical}/{total} files identical ({unformattable} WeaveJig could not format; \
@@ -570,18 +589,6 @@ mod tests {
         assert_eq!(version, "21 (21.0.4+7)");
         assert_eq!(verdicts.get("/a/A.java"), Some(&true));
         assert_eq!(verdicts.get("/a/B.java"), Some(&false));
-    }
-
-    #[test]
-    fn gjf_stderr() {
-        let failures = gjf_failures(
-            "/tmp/x/3/Bad.java:5:14: error: illegal start of expression\n\
-             /tmp/x/7/Worse.java:1:1: error: class, interface, enum, or record expected\n\
-             WARNING: something unrelated\n",
-        );
-        assert_eq!(failures.len(), 2);
-        assert!(failures.contains("/tmp/x/3/Bad.java"));
-        assert!(failures.contains("/tmp/x/7/Worse.java"));
     }
 
     #[test]

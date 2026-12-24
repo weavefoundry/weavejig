@@ -2,9 +2,11 @@
 
 mod fetch;
 mod format_diff;
+mod gjf;
 mod java;
 mod lint_score;
 mod manifest;
+mod mutate;
 mod score;
 mod scramble;
 mod variants;
@@ -58,8 +60,13 @@ enum Task {
         #[arg(long, value_name = "CODEBASE")]
         config: Option<String>,
 
-        /// Run the reference linters again instead of reusing their earlier
-        /// output for the same checks and files
+        /// Write what the formatter does differently from the reference to
+        /// this directory, as diffs from the reference's output to WeaveJig's
+        #[arg(long, value_name = "DIR")]
+        diffs: Option<PathBuf>,
+
+        /// Run the reference tools again instead of reusing their earlier
+        /// output for the same files
         #[arg(long)]
         no_cache: bool,
     },
@@ -130,6 +137,7 @@ fn run(cli: Cli) -> Result<()> {
             part,
             rule,
             config,
+            diffs,
             no_cache,
         } => {
             let options = ScoreOptions {
@@ -138,6 +146,7 @@ fn run(cli: Cli) -> Result<()> {
                 parts: part,
                 rule,
                 config,
+                diffs,
                 use_cache: !no_cache,
             };
             score(&manifest, &set, corpus, &options)
@@ -158,6 +167,7 @@ struct ScoreOptions {
     parts: Vec<Part>,
     rule: Option<String>,
     config: Option<String>,
+    diffs: Option<PathBuf>,
     use_cache: bool,
 }
 
@@ -207,6 +217,9 @@ fn score(
     };
     // The held-out set exists to measure, not to debug against.
     let blind = label == "held-out";
+    if blind && options.diffs.is_some() {
+        bail!("`--diffs` would show the files of the held-out set, which is for measuring only");
+    }
 
     let (sources, skipped) = score::load_sources(&dirs)?;
     if sources.is_empty() {
@@ -224,11 +237,19 @@ fn score(
 
     let mut scores = Vec::new();
     if wanted(Part::Parser) {
-        scores.push(score::parser(&sources, &jdk)?);
+        for input in [score::ParserInput::AsIs, score::ParserInput::Mutated] {
+            scores.push(score::parser(&sources, &jdk, input)?);
+        }
     }
     if wanted(Part::Formatter) {
+        let options = score::FormatterOptions {
+            use_cache: options.use_cache,
+            diffs: options.diffs.as_deref(),
+        };
         for input in [score::FormatInput::AsIs, score::FormatInput::Scrambled] {
-            scores.push(score::formatter(&sources, &dirs, manifest, input)?);
+            scores.push(score::formatter(
+                &sources, &dirs, manifest, input, &options,
+            )?);
         }
     }
     let settings = lint_score::Settings {

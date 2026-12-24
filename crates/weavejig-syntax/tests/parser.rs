@@ -307,9 +307,53 @@ fn rejects_invalid_code() {
     rejects("class { }");
     rejects("class C { void m() { return 1 } }");
     rejects("class C extends { }");
-    rejects("int x = 1;");
     rejects("class C { void m() { String s = \"abc; } }");
     rejects("class C { void m() { x = #; } }");
+}
+
+#[test]
+fn modern_java() {
+    // JEP 511, module imports; `module` is still a name.
+    accepts("import module java.base;\nimport module.Thing;\nclass C {}");
+    // JEP 512, compact source files.
+    accepts("int x = 1;\n<T> T f(T t) { return t; }\nvoid main() {}\nrecord P(int a) {}");
+    rejects("package a;\nvoid main() {}");
+    // JEP 456, unnamed variables and patterns.
+    accepts("class C { void m() { for (var _ : xs) {} try (var _ = x) {} catch (E _) {} } }");
+    accepts("class C { boolean m(Object o) { return o instanceof P(_, Q(var _, int y), _); } }");
+    accepts("class C { F f = (_, _) -> 1; G g = _ -> 2; }");
+    rejects("class C { int _; }");
+    rejects("class C { void _() {} }");
+    rejects("class C { void m(int _) {} }");
+    rejects("class C { int m() { return _; } }");
+    // JEP 513, statements before `super(...)`.
+    accepts("class C { C() { int x = 1; super(x); } }");
+}
+
+#[test]
+fn the_parts_of_a_file_come_in_order() {
+    accepts("package a;; class C {};");
+    rejects("import a.B; package c; class C {}");
+    rejects("class C {} import a.B;");
+    rejects("import a.B;; import a.C;");
+}
+
+#[test]
+fn annotated_type_arguments_in_a_local_variable() {
+    accepts("class C { void m() { List<@Size(max = 3) String> x = null; } }");
+}
+
+#[test]
+fn members_that_are_no_members() {
+    rejects("class C { public public int x; }");
+    rejects("class C { foo() {} }");
+    accepts("class C { <T> C() {} class D { D() {} } C(int x) {} }");
+}
+
+#[test]
+fn skipped_tokens_are_one_error() {
+    let parse = parse("class C {}\n) ) ) foo ) )\nclass D {}");
+    assert_eq!(parse.errors().len(), 1, "{:?}", parse.errors());
 }
 
 #[test]

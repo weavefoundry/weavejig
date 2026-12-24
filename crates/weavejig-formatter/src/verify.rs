@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 use weavejig_syntax::{SyntaxKind, SyntaxNode, TextSize, lex, parse};
 
+use crate::imports::ImportKind;
 use crate::{imports, modifiers, strings};
 
 /// What a source file says, ignoring layout.
@@ -216,15 +217,22 @@ fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result
     let used = imports::code_names(&root);
     let package = imports::package_name(&root);
     for import in removed {
-        // `static a . B . c ` or `a . B `, as the fingerprint keeps them.
+        // `static a . B . c `, `module a . b ` or `a . B `, as the
+        // fingerprint keeps them.
         let mut parts: Vec<&str> = import.split_whitespace().collect();
-        let is_static = parts.first() == Some(&"static");
-        if is_static {
+        let kind = match parts.as_slice() {
+            ["static", ..] => ImportKind::Static,
+            ["module", name, ..] if *name != "." => {
+                return Err(format!("import `{import}` would be removed"));
+            }
+            _ => ImportKind::Type,
+        };
+        if kind == ImportKind::Static {
             parts.remove(0);
         }
         let name: String = parts.concat();
         let simple = parts.last().copied().unwrap_or_default();
-        let redundant = imports::is_redundant(is_static, &name, package.as_deref());
+        let redundant = imports::is_redundant(kind, &name, package.as_deref());
         if simple == "*" && !redundant {
             return Err(format!("import `{name}` would be removed"));
         }

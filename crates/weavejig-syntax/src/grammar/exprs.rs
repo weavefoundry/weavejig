@@ -1,7 +1,7 @@
 //! Expressions and patterns.
 
 use super::types::{self, la_annotations, la_matching_paren, la_type};
-use super::{annotation, class_body, modifiers, param, stmts};
+use super::{annotation, modifiers, param, stmts, unnamed_class_body};
 use crate::SyntaxKind::*;
 use crate::parser::{CompletedMarker, Marker, Parser};
 
@@ -108,7 +108,13 @@ pub(super) fn pattern(p: &mut Parser<'_>) {
     if p.eat(L_PAREN) {
         if !p.at(R_PAREN) {
             loop {
-                pattern(p);
+                if p.at_word("_") && matches!(p.nth(1), COMMA | R_PAREN) {
+                    let unnamed = p.start();
+                    p.bump();
+                    unnamed.complete(p, UNNAMED_PATTERN);
+                } else {
+                    pattern(p);
+                }
                 if !p.eat(COMMA) {
                     break;
                 }
@@ -211,7 +217,7 @@ fn lambda(p: &mut Parser<'_>) -> CompletedMarker {
             }
         } else if !p.at(R_PAREN) {
             loop {
-                param(p);
+                param(p, true);
                 if !p.eat(COMMA) {
                     break;
                 }
@@ -334,7 +340,7 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
                 return types::type_(p);
             }
             let m = p.start();
-            p.bump();
+            p.expect_name();
             if p.at(L_PAREN) {
                 arg_list(p);
                 Some(m.complete(p, METHOD_CALL))
@@ -424,7 +430,7 @@ fn new_expr(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         p.error("expected `(` or `[`");
     }
     if p.at(L_BRACE) {
-        class_body(p);
+        unnamed_class_body(p);
     }
     m.complete(p, NEW_EXPR)
 }

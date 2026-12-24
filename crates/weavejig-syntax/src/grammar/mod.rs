@@ -11,51 +11,98 @@ mod types;
 use crate::SyntaxKind::{self, *};
 use crate::parser::{CompletedMarker, Marker, Parser};
 
+/// How far into a compilation unit the parser is: its parts come in order.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Section {
+    Package,
+    Imports,
+    Declarations,
+}
+
 pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
     let m = p.start();
+    let mut section = Section::Package;
+    let mut has_package = false;
     while !p.at_end() {
         let before = p.pos();
-        top_level_item(p);
+        top_level_item(p, &mut section, &mut has_package);
         if p.pos() == before {
-            p.err_and_bump("expected a class, interface, enum, or record");
+            p.err_and_bump(EXPECTED_TOP_LEVEL);
         }
     }
     m.complete(p, COMPILATION_UNIT);
 }
 
-fn top_level_item(p: &mut Parser<'_>) {
+const EXPECTED_TOP_LEVEL: &str = "expected a class, interface, enum, or record";
+
+fn top_level_item(p: &mut Parser<'_>, section: &mut Section, has_package: &mut bool) {
     match p.current() {
         SEMI => {
+            // Only what is left of an empty declaration, which can follow a
+            // type but not come between imports.
+            if *section < Section::Declarations && next_item_is_import(p) {
+                p.error("extraneous `;` before an import");
+            }
             let m = p.start();
             p.bump();
             m.complete(p, EMPTY_DECL);
         }
         IMPORT_KW => {
+            if *section == Section::Declarations {
+                p.error("imports must come before the first declaration");
+            }
+            if *section == Section::Package {
+                *section = Section::Imports;
+            }
             let m = p.start();
             p.bump();
-            p.eat(STATIC_KW);
-            name(p);
-            if p.at(DOT) && p.nth(1) == STAR {
+            // `import module java.base;`, while `import module.Name;` names
+            // a type in a package called `module`.
+            let kind = if p.at_word("module") && p.nth(1) == IDENT {
                 p.bump();
-                p.bump();
-            }
+                name(p);
+                MODULE_IMPORT_DECL
+            } else {
+                p.eat(STATIC_KW);
+                name(p);
+                if p.at(DOT) && p.nth(1) == STAR {
+                    p.bump();
+                    p.bump();
+                }
+                IMPORT_DECL
+            };
             p.expect(SEMI);
-            m.complete(p, IMPORT_DECL);
+            m.complete(p, kind);
         }
         _ => {
             let m = p.start();
             let has_modifiers = modifiers(p, true);
             if p.at(PACKAGE_KW) {
+                if *section != Section::Package {
+                    p.error("the package declaration must come first");
+                }
+                *section = Section::Imports;
+                *has_package = true;
                 p.bump();
                 name(p);
                 p.expect(SEMI);
                 m.complete(p, PACKAGE_DECL);
-            } else if at_module_decl(p) {
+                return;
+            }
+            *section = Section::Declarations;
+            if at_module_decl(p) {
                 module_decl(p, m);
             } else if at_type_decl(p) {
                 type_decl(p, m);
+            } else if at_compact_member(p) {
+                // A compact source file: the members of a class that is not
+                // written down.
+                if *has_package {
+                    p.error("a file with a package cannot have fields or methods outside a class");
+                }
+                field_or_method(p, m);
             } else {
-                p.error("expected a class, interface, enum, or record");
+                p.error(EXPECTED_TOP_LEVEL);
                 if has_modifiers {
                     m.complete(p, ERROR);
                 } else {
@@ -64,6 +111,30 @@ fn top_level_item(p: &mut Parser<'_>) {
             }
         }
     }
+}
+
+/// At a `;`: whether an import is what comes after it and any others.
+fn next_item_is_import(p: &Parser<'_>) -> bool {
+    let mut i = p.pos();
+    while p.kind_at(i) == SEMI {
+        i += 1;
+    }
+    p.kind_at(i) == IMPORT_KW
+}
+
+/// Whether a field or a method starts here, outside of any class. Looks for
+/// the name after the type, so that a stray word is not taken for a type.
+fn at_compact_member(p: &Parser<'_>) -> bool {
+    if p.at(LT) || p.at(VOID_KW) {
+        return p.at(LT) || p.nth(1) == IDENT;
+    }
+    types::la_type(p, p.pos()).is_some_and(|end| {
+        p.kind_at(end) == IDENT
+            && matches!(
+                p.kind_at(end + 1),
+                L_PAREN | EQ | SEMI | COMMA | L_BRACK | AT
+            )
+    })
 }
 
 fn at_module_decl(p: &Parser<'_>) -> bool {
@@ -145,16 +216,22 @@ fn modifiers(p: &mut Parser<'_>, in_member: bool) -> bool {
         return false;
     }
     let m = p.start();
+    let mut seen = Vec::new();
     while at_modifier(p, in_member) {
         if p.at(AT) {
             annotation(p);
-        } else if at_non_sealed(p) {
+            continue;
+        }
+        let word = p.text_at(p.pos());
+        if seen.contains(&word) {
+            p.error("repeated modifier");
+        }
+        seen.push(word);
+        if at_non_sealed(p) {
             p.bump();
-            p.bump();
-            p.bump();
-        } else {
             p.bump();
         }
+        p.bump();
     }
     m.complete(p, MODIFIERS);
     true
@@ -217,10 +294,14 @@ fn at_type_decl(p: &Parser<'_>) -> bool {
 /// Parses a type declaration whose modifiers are already inside `m`. The
 /// caller must have checked [`at_type_decl`].
 fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    // The name is next, but for `@interface` where it is one further on.
+    // Constructors are told from methods without a type by it.
+    let name = p.text_at(p.pos() + if p.at(AT) { 2 } else { 1 });
+    let outer = p.type_name.replace(name);
     let kind = match p.current() {
         CLASS_KW => {
             p.bump();
-            p.expect(IDENT);
+            p.expect_name();
             if p.at(LT) {
                 types::type_params(p);
             }
@@ -232,7 +313,7 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         }
         INTERFACE_KW => {
             p.bump();
-            p.expect(IDENT);
+            p.expect_name();
             if p.at(LT) {
                 types::type_params(p);
             }
@@ -243,7 +324,7 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         }
         ENUM_KW => {
             p.bump();
-            p.expect(IDENT);
+            p.expect_name();
             type_list_clause(p, IMPLEMENTS_CLAUSE);
             enum_body(p);
             ENUM_DECL
@@ -251,13 +332,13 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         AT => {
             p.bump();
             p.bump(); // `interface`
-            p.expect(IDENT);
+            p.expect_name();
             class_body(p);
             ANNOTATION_TYPE_DECL
         }
         _ => {
             p.bump(); // `record`
-            p.expect(IDENT);
+            p.expect_name();
             if p.at(LT) {
                 types::type_params(p);
             }
@@ -267,6 +348,7 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
             RECORD_DECL
         }
     };
+    p.type_name = outer;
     m.complete(p, kind)
 }
 
@@ -308,6 +390,14 @@ fn class_body(p: &mut Parser<'_>) {
     p.leave();
 }
 
+/// The body of an anonymous class or an enum constant, which can have no
+/// constructor.
+fn unnamed_class_body(p: &mut Parser<'_>) {
+    let outer = p.type_name.take();
+    class_body(p);
+    p.type_name = outer;
+}
+
 fn enum_body(p: &mut Parser<'_>) {
     if !p.at(L_BRACE) {
         p.error("expected `{`");
@@ -326,7 +416,7 @@ fn enum_body(p: &mut Parser<'_>) {
             exprs::arg_list(p);
         }
         if p.at(L_BRACE) {
-            class_body(p);
+            unnamed_class_body(p);
         }
         constant.complete(p, ENUM_CONSTANT);
         if !p.eat(COMMA) {
@@ -373,54 +463,84 @@ fn member(p: &mut Parser<'_>) {
         type_decl(p, m);
         return;
     }
-    let has_type_params = p.at(LT);
-    if has_type_params {
-        types::type_params(p);
-    }
-    if p.at(IDENT) && p.nth(1) == L_PAREN {
-        p.bump();
-        param_list(p);
-        type_list_clause(p, THROWS_CLAUSE);
-        stmts::block(p);
-        m.complete(p, CONSTRUCTOR_DECL);
-    } else if p.at(IDENT) && p.nth(1) == L_BRACE {
-        // Compact canonical constructor of a record.
-        p.bump();
-        stmts::block(p);
-        m.complete(p, CONSTRUCTOR_DECL);
-    } else if types::at_type_start(p) || p.at(VOID_KW) {
-        types::type_or_void(p);
-        if p.at(IDENT) && p.nth(1) == L_PAREN {
-            p.bump();
-            param_list(p);
-            dims(p);
-            type_list_clause(p, THROWS_CLAUSE);
-            if p.at(DEFAULT_KW) {
-                let default = p.start();
-                p.bump();
-                element_value(p);
-                default.complete(p, DEFAULT_VALUE);
-            }
-            if p.at(L_BRACE) {
-                stmts::block(p);
-            } else {
-                p.expect(SEMI);
-            }
-            m.complete(p, METHOD_DECL);
-        } else {
-            declarators(p);
-            p.expect(SEMI);
-            m.complete(p, FIELD_DECL);
+    if (p.at(LT) || p.at(IDENT)) && at_constructor(p) {
+        if p.at(LT) {
+            types::type_params(p);
         }
+        if p.type_name.is_none_or(|name| !p.at_word(name)) {
+            p.error("a method needs a return type, and a constructor the name of its class");
+        }
+        p.bump();
+        // The canonical constructor of a record can leave out its parameters.
+        if p.at(L_PAREN) {
+            param_list(p);
+            type_list_clause(p, THROWS_CLAUSE);
+        }
+        stmts::block(p);
+        m.complete(p, CONSTRUCTOR_DECL);
+    } else if p.at(LT) || p.at(VOID_KW) || types::at_type_start(p) {
+        field_or_method(p, m);
     } else {
         p.error("expected a field, method, or nested type");
-        if has_modifiers || has_type_params {
+        if has_modifiers {
             m.complete(p, ERROR);
         } else {
             m.abandon(p);
         }
     }
 }
+
+/// Whether what comes after the modifiers is a constructor: a name, after
+/// type parameters if there are any, and no type before it.
+fn at_constructor(p: &Parser<'_>) -> bool {
+    let name = if p.at(LT) {
+        match types::la_type_args(p, p.pos()) {
+            Some(end) => end,
+            None => return false,
+        }
+    } else {
+        p.pos()
+    };
+    p.kind_at(name) == IDENT && matches!(p.kind_at(name + 1), L_PAREN | L_BRACE)
+}
+
+/// A field or a method, whose modifiers are already inside `m`.
+fn field_or_method(p: &mut Parser<'_>, m: Marker) {
+    if p.at(LT) {
+        types::type_params(p);
+    }
+    types::type_or_void(p);
+    if p.at(IDENT) && p.nth(1) == L_PAREN {
+        p.expect_name();
+        param_list(p);
+        dims(p);
+        type_list_clause(p, THROWS_CLAUSE);
+        if p.at(DEFAULT_KW) {
+            let default = p.start();
+            p.bump();
+            element_value(p);
+            default.complete(p, DEFAULT_VALUE);
+        }
+        if p.at(L_BRACE) {
+            stmts::block(p);
+        } else {
+            p.expect(SEMI);
+        }
+        m.complete(p, METHOD_DECL);
+    } else {
+        if p.at_word("_") {
+            p.error(UNNAMED_NOT_ALLOWED);
+        }
+        declarators(p);
+        p.expect(SEMI);
+        m.complete(p, FIELD_DECL);
+    }
+}
+
+/// What `_` is reported with where a name is needed: it stands for a local
+/// variable, a parameter of a lambda or a `catch`, or a part of a pattern
+/// that is not used.
+pub(crate) const UNNAMED_NOT_ALLOWED: &str = "`_` cannot be used as a name here";
 
 fn declarators(p: &mut Parser<'_>) {
     loop {
@@ -453,7 +573,7 @@ fn param_list(p: &mut Parser<'_>) {
     p.expect(L_PAREN);
     if !p.at(R_PAREN) {
         loop {
-            param(p);
+            param(p, false);
             if !p.eat(COMMA) {
                 break;
             }
@@ -463,8 +583,9 @@ fn param_list(p: &mut Parser<'_>) {
     m.complete(p, PARAM_LIST);
 }
 
-/// A formal parameter, record component, or receiver parameter.
-fn param(p: &mut Parser<'_>) {
+/// A formal parameter, record component, or receiver parameter. A lambda's
+/// can go unnamed, as `_`.
+fn param(p: &mut Parser<'_>, unnamed: bool) {
     let m = p.start();
     modifiers(p, false);
     types::type_(p);
@@ -473,7 +594,11 @@ fn param(p: &mut Parser<'_>) {
     }
     p.eat(ELLIPSIS);
     if !p.eat(THIS_KW) {
-        p.expect(IDENT);
+        if unnamed {
+            p.expect(IDENT);
+        } else {
+            p.expect_name();
+        }
         if p.at(DOT) && p.nth(1) == THIS_KW {
             p.bump();
             p.bump();
