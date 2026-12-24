@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use weavejig_syntax::{
     NodeOrToken, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextSize,
-    first_token, last_token, significant_children,
+    child_node, first_token, last_token, significant_children,
 };
 
 use crate::FormatOptions;
@@ -1843,7 +1843,21 @@ impl<'a> Formatter<'a> {
                 concat(vec![Doc::SoftLine, self.spaced(link)]),
             ))
         };
-        let mut head = vec![self.spaced(&base_elements)];
+        // `when(x.f(..)).thenReturn(..)`, where the argument stays with the
+        // `when`.
+        let when = match when_argument(&base_elements) {
+            Some(argument) if !rest.is_empty() && base_node.is_none() => {
+                Some(self.when_layout(&argument))
+            }
+            _ => None,
+        };
+        let base = match (&when, base_elements.as_slice()) {
+            (Some(When { attached: true, .. }), [name, NodeOrToken::Node(arguments)]) => {
+                concat(vec![self.element(name), self.generic(arguments)])
+            }
+            _ => self.spaced(&base_elements),
+        };
+        let mut head = vec![base];
         head.extend(links[..named].iter().enumerate().map(attached_link));
         // The head runs up to the last `.stream()` that it reaches on one
         // line. `with_streams` puts each `.stream()` in a group around the
@@ -1928,10 +1942,36 @@ impl<'a> Formatter<'a> {
         tagged_group(
             tag,
             concat(vec![
-                with_streams(indent_if(tag, self.continuation_indent(), concat(head))),
+                with_streams(match when {
+                    Some(When {
+                        indented: false, ..
+                    }) => concat(head),
+                    _ => indent_if(tag, self.continuation_indent(), concat(head)),
+                }),
                 indent(self.continuation_indent(), concat(tail)),
             ]),
         )
+    }
+
+    /// How the argument of Mockito's `when(..)` is laid out.
+    fn when_layout(&self, argument: &SyntaxNode) -> When {
+        // A comment in front of it, and it goes on the next line, though
+        // not as far to the right as an argument would.
+        let commented = self.has_leading_comments(argument)
+            || first_token(argument)
+                .and_then(|first| weavejig_syntax::prev_significant_token(&first))
+                .and_then(|open| self.trivia(&open).map(|t| !t.trailing.is_empty()))
+                .unwrap_or(false);
+        // `when(x.f(() -> {`: the body is indented from the `when`.
+        let only_lambda = child_node(argument, ARG_LIST).is_some_and(|arguments| {
+            let mut children = significant_children(&arguments);
+            let only = children.nth(1);
+            only.is_some_and(|only| only.kind() == LAMBDA_EXPR) && children.count() == 1
+        });
+        When {
+            attached: !commented && !is_block_lambda(argument),
+            indented: !commented && !only_lambda,
+        }
     }
 
     /// `value instanceof Type`: wraps before `instanceof`, like a binary
@@ -2116,10 +2156,7 @@ impl<'a> Formatter<'a> {
             && only.kind() == LAMBDA_EXPR
             && !open_commented
         {
-            let block = only
-                .children()
-                .last()
-                .is_some_and(|body| body.kind() == BLOCK);
+            let block = is_block_lambda(only);
             let plain = self
                 .plain_lists
                 .borrow()
@@ -2469,6 +2506,43 @@ impl<'a> Formatter<'a> {
             )),
         ]))
     }
+}
+
+/// See [`Formatter::when_layout`].
+struct When {
+    /// Whether the argument starts on the line of the `when(`, however long
+    /// it is.
+    attached: bool,
+    /// Whether it is indented like the head of any chain that wraps.
+    indented: bool,
+}
+
+/// The argument of a call `when(argument)`, if `call` is the elements of one.
+fn when_argument(call: &[SyntaxElement]) -> Option<SyntaxNode> {
+    let [name, NodeOrToken::Node(arguments)] = call else {
+        return None;
+    };
+    let is_when = name
+        .as_token()
+        .is_some_and(|name| name.kind() == IDENT && name.text() == "when");
+    if !is_when || arguments.kind() != ARG_LIST {
+        return None;
+    }
+    match significant_children(arguments)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [_, NodeOrToken::Node(argument), _] => Some(argument.clone()),
+        _ => None,
+    }
+}
+
+fn is_block_lambda(node: &SyntaxNode) -> bool {
+    node.kind() == LAMBDA_EXPR
+        && node
+            .children()
+            .last()
+            .is_some_and(|body| body.kind() == BLOCK)
 }
 
 /// What kind of expression an item of a list is, as far as lining up the
