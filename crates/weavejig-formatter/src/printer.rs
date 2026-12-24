@@ -108,7 +108,6 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 out.held_blank.at_unused_break = true;
             }
             Doc::SoftLine if flat => out.held_blank.at_unused_break = true,
-            Doc::UnusedBreak => out.held_blank.at_unused_break = true,
             Doc::SourceBlank => {
                 out.held_blank.held |= out.held_blank.after_unused_break;
             }
@@ -122,6 +121,8 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 let extra = if indents { *columns as usize } else { 0 };
                 out.newline(1, indent + extra);
             }
+            Doc::IfBroken(_) if flat => {}
+            Doc::IfBroken(doc) => stack.push((indent, false, doc)),
             Doc::BlankLine => out.newline(2, indent),
             Doc::Concat(docs, _) => {
                 stack.extend(docs.iter().rev().map(|doc| (indent, flat, doc)));
@@ -186,11 +187,11 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                     out.write(line);
                 }
             }
-            Doc::NextLineIfFits(columns, doc, forced) => {
-                let column = if out.pending > 0 {
-                    out.pending_indent
+            Doc::Lambda(columns, lambda, doc, forced) => {
+                let (column, line_indent) = if out.pending > 0 {
+                    (out.pending_indent, out.pending_indent)
                 } else {
-                    out.column
+                    (out.column, out.line_indent)
                 };
                 let next = indent + *columns as usize;
                 if flat || (!forced && fits(doc, &stack, line_width as isize - column as isize)) {
@@ -199,9 +200,17 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 } else if !forced && fits(doc, &stack, line_width as isize - next as isize) {
                     out.optional_newline(next);
                     stack.push((next, true, doc));
-                } else {
+                } else if column + lambda.head <= line_width {
                     out.held_blank.at_unused_break = true;
+                    let indent = if lambda.from_line {
+                        line_indent
+                    } else {
+                        indent
+                    };
                     stack.push((indent, false, doc));
+                } else {
+                    out.optional_newline(next);
+                    stack.push((next, false, doc));
                 }
             }
             Doc::FillBreak(doc, _) => {
@@ -319,13 +328,15 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             }
             Doc::Space => remaining -= 1,
             Doc::Line if flat => remaining -= 1,
-            Doc::SoftLine if flat => {}
-            Doc::SourceBlank | Doc::UnusedBreak | Doc::ForgetBlank => {}
+            Doc::SoftLine | Doc::IfBroken(_) if flat => {}
+
+            Doc::SourceBlank | Doc::ForgetBlank => {}
             // A line break ends the line: everything measured so far fits.
             Doc::Line
             | Doc::SoftLine
             | Doc::HardLine
             | Doc::CommentLine(..)
+            | Doc::IfBroken(_)
             | Doc::BlankLine
             | Doc::CommentBreak => {
                 return true;
@@ -343,8 +354,8 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             }
             // The next item of a fill starts a new line if need be.
             Doc::FillBreak(..) => return true,
-            Doc::NextLineIfFits(_, doc, _) if flat => stack.push((flat, doc)),
-            Doc::NextLineIfFits(..) => return true,
+            Doc::Lambda(_, _, doc, _) if flat => stack.push((flat, doc)),
+            Doc::Lambda(..) => return true,
         }
         if remaining < 0 {
             return false;
