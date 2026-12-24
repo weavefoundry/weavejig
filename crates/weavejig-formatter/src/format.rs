@@ -992,8 +992,16 @@ impl<'a> Formatter<'a> {
 
         let continuation = self.continuation_indent();
         let one_per_line = self.tag();
+        let method_name = if type_params.is_none() && return_type.is_none() {
+            // Nor is a constructor indented for a comment in front of it.
+            let (comments, method_name) = self.type_comments_apart(&elements[name]);
+            docs.extend(comments);
+            method_name
+        } else {
+            self.element(&elements[name])
+        };
         let mut tail = vec![
-            self.element(&elements[name]),
+            method_name,
             self.list(elements[params].as_node()?, Some(one_per_line))?,
         ];
         let mut body = Vec::new();
