@@ -17,7 +17,7 @@ use crate::FormatOptions;
 use crate::comments::{Comment, Comments, TokenTrivia};
 use crate::doc::{
     Doc, Tag, comment_indent, comment_indent_unless, comment_line, concat, fill_break, group,
-    group_if, indent, indent_if, next_line_if_fits, space, tagged_group, text,
+    group_if, indent, indent_if, next_line_if_fits, space, tagged_group, tagged_group_if, text,
 };
 use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
@@ -534,18 +534,21 @@ impl<'a> Formatter<'a> {
             VARIABLE_DECLARATOR | ASSIGN_EXPR | ANNOTATION_PAIR => self.assignment(node),
             BINARY_EXPR => self.binary(node),
             CONDITIONAL_EXPR => self.conditional(node),
-            METHOD_CALL | FIELD_ACCESS => Some(self.chain(node)),
-            ARRAY_ACCESS | ARRAY_CREATION_EXPR => Some(self.continued(self.generic(node))),
+            METHOD_CALL | FIELD_ACCESS | ARRAY_ACCESS | CLASS_LITERAL => Some(self.chain(node)),
+            NEW_EXPR => self.inner_creation(node),
+            ARRAY_CREATION_EXPR => self.array_creation(node),
             ARG_LIST | PARAM_LIST | LAMBDA_PARAMS | ANNOTATION_ARGS => self.list(node, None),
             CAST_EXPR => self.cast(node),
             INSTANCEOF_EXPR => self.instance_of(node),
             METHOD_REF => self.method_ref(node),
-            CLASS_LITERAL => self.class_literal(node),
+
             TYPE_PARAM => self.type_param(node),
             ARRAY_INIT => self.array_init(node),
             LAMBDA_EXPR => self.lambda(node),
 
             ARRAY_TYPE => self.array_type(node),
+            NAMED_TYPE => self.named_type(node),
+
             INTERSECTION_TYPE => self.intersection_type(node),
             _ => None,
         };
@@ -1951,8 +1954,15 @@ impl<'a> Formatter<'a> {
         if elements.len() != operator + 2 {
             return None;
         }
+        // The lines that the target goes on to are indented once more than
+        // the value.
+        let whole = self.tag();
+        let target = self.spaced(&elements[..operator]);
         let mut docs = vec![
-            self.spaced(&elements[..operator]),
+            match node.kind() {
+                ASSIGN_EXPR => indent_if(whole, self.continuation_indent(), target),
+                _ => target,
+            },
             space(),
             self.element(&elements[operator]),
         ];
@@ -1969,13 +1979,18 @@ impl<'a> Formatter<'a> {
             docs.push(space());
             docs.push(self.element(value));
         } else {
-            docs.push(group(indent(
+            let value = indent(
                 self.continuation_indent(),
                 concat(vec![
                     self.line_after(&elements[..=operator]),
                     self.element(value),
                 ]),
-            )));
+            );
+            if node.kind() == ASSIGN_EXPR {
+                docs.push(value);
+                return Some(self.continued(tagged_group(whole, concat(docs))));
+            }
+            docs.push(group(value));
         }
         let doc = concat(docs);
         Some(match node.kind() {
@@ -2054,338 +2069,410 @@ impl<'a> Formatter<'a> {
         )))
     }
 
-    /// A chain of field accesses and method calls, such as `a.b().c()`.
+    /// A chain of field accesses and calls, `a.b(c).d[i].e()`.
     ///
-    /// The start of the chain, its *head*, never splits: `this.x`, a short
-    /// name and what follows it (`map.get(k)`), or a class name and what
-    /// follows it (`ImmutableList.builder()`, `System.out`). After the head:
-    ///
-    /// - A chain whose only call is its last link (`log.info(...)`,
-    ///   `this.cache.get(...)`) keeps its dots together, and breaks before
-    ///   the last one only if not even `.name(` fits.
-    /// - Any other chain breaks before every remaining `.` or before none.
-    ///
-    /// Once a chain has wrapped, line breaks inside its head are indented
-    /// once more, which sets the arguments of the first call apart from the
-    /// links that follow.
+    /// Its first links may form a head, which stays on one line for as long
+    /// as it fits. If the chain wraps, every link after the head takes a
+    /// line of its own. The head runs up to the last `.stream()`, up to the
+    /// only call of the chain, or over a qualified name.
     fn chain(&self, node: &SyntaxNode) -> Doc {
-        // Each link is `.name` or `.name(args)`, innermost receiver last.
-        let mut links: Vec<Vec<SyntaxElement>> = Vec::new();
-        let mut current = node.clone();
-        let (base_elements, base_node) = loop {
-            let elements: Vec<SyntaxElement> = significant_children(&current).collect();
-            let receiver = match (elements.first(), elements.get(1)) {
-                (Some(NodeOrToken::Node(receiver)), Some(dot)) if dot.kind() == DOT => {
-                    receiver.clone()
-                }
-                // A call without a receiver, such as `f(x)`.
-                _ => break (elements, None),
-            };
-            links.push(elements[1..].to_vec());
-            if matches!(receiver.kind(), METHOD_CALL | FIELD_ACCESS) {
-                current = receiver;
-            } else {
-                break (vec![NodeOrToken::Node(receiver.clone())], Some(receiver));
-            }
+        let Links { base, mut links } = self.links_of(node);
+        let continuation = self.continuation_indent();
+        let base_kind = base.node.kind();
+        // `f(x)`, a call without a receiver.
+        let base_is_call = base_kind == METHOD_CALL;
+        let base_parts: Vec<SyntaxElement> = if base_is_call {
+            significant_children(&base.node).collect()
+        } else {
+            vec![NodeOrToken::Node(base.node.clone())]
         };
-        links.reverse();
-
-        let is_call = |link: &Vec<SyntaxElement>| link.iter().any(|el| el.kind() == ARG_LIST);
-        let name_of = |link: &Vec<SyntaxElement>| {
-            link.iter()
-                .find(|el| el.kind() == IDENT)
-                .map(|el| el.to_string())
-        };
-        let is_stream = |link: &Vec<SyntaxElement>| {
-            is_call(link)
-                && name_of(link).is_some_and(|name| {
-                    matches!(name.as_str(), "stream" | "parallelStream" | "toBuilder")
-                })
-        };
-        let base_kind = base_node.as_ref().map(|base| base.kind());
-        // The name that follows a class name, if the chain ends with it:
-        // `Constants.A_NAME`, `java.util.Map.Entry`.
-        let mut after_class = None;
-        let attached = match base_kind {
-            Some(NAME_EXPR) => {
-                let base_name = base_node.as_ref().map_or(String::new(), |b| b.to_string());
-                let base_name = base_name.trim();
-                // The base and the plain names after it: a class name among
-                // them makes this a qualified name.
-                let mut names = vec![base_name.to_string()];
-                names.extend(
-                    links
-                        .iter()
-                        .take_while(|link| !is_call(link))
-                        .filter_map(name_of),
-                );
-                match names.iter().rposition(|name| is_class_name(name)) {
-                    Some(class) => {
-                        if class + 1 == links.len() && class + 2 == names.len() {
-                            after_class = Some(class);
-                        }
-                        class + 1
-                    }
-                    // A short name holds on to its first link, unless a
-                    // `.stream()` further on decides how the head wraps.
-                    None if width(base_name) <= 4 && !links.iter().skip(1).any(is_stream) => 1,
-                    None => 0,
-                }
-            }
-            // `this.x`, but not `Outer.this.x`.
-            Some(THIS_EXPR | SUPER_EXPR) => usize::from(
-                base_node
-                    .as_ref()
-                    .is_some_and(|base| significant_children(base).count() == 1),
-            ),
-            // `Type.class.getMethods()[0]`: a chain that is indexed keeps
-            // the first call with the class literal.
-            Some(CLASS_LITERAL) => usize::from(
-                node.parent()
-                    .is_some_and(|parent| parent.kind() == ARRAY_ACCESS),
-            ),
-            _ => 0,
+        // A value other than a name or a call gives its line to itself more
+        // readily, and its `[i]` belongs to what comes after.
+        let simple = matches!(
+            base_kind,
+            NAME_EXPR
+                | THIS_EXPR
+                | SUPER_EXPR
+                | METHOD_CALL
+                | CLASS_LITERAL
+                | PRIMITIVE_TYPE
+                | ARRAY_TYPE
+                | NAMED_TYPE
+        );
+        let mut base_indexes = base.indexes;
+        if !simple && let Some(first) = links.first_mut() {
+            first.before = std::mem::take(&mut base_indexes);
         }
-        .min(links.len());
-        // The head also runs up to the last `.stream()` or `.toBuilder()`,
-        // while that much fits on a line.
-        let named = attached;
-        let attached = links
-            .iter()
-            .rposition(is_stream)
-            .map_or(attached, |last| attached.max(last + 1));
+
+        // Up to where the links stay with the base.
+        let mut head = self.name_links(&base.node, &base_indexes, &links);
+        let mut names = head;
+        let streams: Vec<usize> = (0..links.len()).filter(|&i| links[i].is_stream()).collect();
+        let plain_calls: Vec<usize> = (0..links.len()).filter(|&i| links[i].is_call()).collect();
+        let lone_call = match plain_calls.as_slice() {
+            [call] if !(base_is_call && base_indexes.is_empty()) => Some(*call),
+            _ => None,
+        };
+        if let Some(last) = streams.last() {
+            // A short name holds on to its first link, unless a `.stream()`
+            // further on decides how the head wraps.
+            if base_kind == NAME_EXPR && !is_class_name(base.node.to_string().trim()) && head == 1 {
+                (head, names) = (0, 0);
+            }
+            head = head.max(last + 1);
+        } else if let Some(call) = lone_call
+            && (simple || call > 0)
+        {
+            head = head.max(call + 1);
+        }
         // What follows the body of an anonymous class stays on its `}`: all
         // of it after a body with members, the first link after `{}`.
-        let (named, attached) = match &base_node {
-            Some(base) if base.children().any(|child| child.kind() == CLASS_BODY) => {
-                let empty = base
-                    .children()
-                    .filter(|child| child.kind() == CLASS_BODY)
-                    .all(|body| significant_children(&body).count() == 2);
-                if empty {
-                    (
-                        named.max(1).min(links.len()),
-                        attached.max(1).min(links.len()),
-                    )
-                } else {
-                    (links.len(), links.len())
-                }
-            }
-            _ => (named, attached),
+        let body = child_node(&base.node, CLASS_BODY);
+        let after_body = match &body {
+            Some(body) if significant_children(body).count() == 2 => links.len().min(1),
+            Some(_) => links.len(),
+            None => 0,
         };
+        let head = head.max(after_body);
+        let (head, rest) = links.split_at(head);
 
         // In the head of a chain that goes on, a block lambda is an ordinary
         // argument: `new Thread(() -> {` is not left hanging before `.start()`.
-        let rest = &links[attached..];
         if !rest.is_empty() {
             let mut plain = self.plain_lists.borrow_mut();
-            let base_children = base_node
-                .iter()
-                .flat_map(|base| base.children_with_tokens());
-            for element in base_elements
+            for element in base_parts
                 .iter()
                 .cloned()
-                .chain(base_children)
-                .chain(links[..attached].iter().flatten().cloned())
+                .chain(base.node.children_with_tokens())
+                .chain(head.iter().flat_map(|link| link.parts.iter().cloned()))
             {
                 if element.kind() == ARG_LIST {
                     plain.insert(element.text_range().start());
                 }
             }
         }
-        // The dot before a name that follows a class name gives way if not
-        // even the name fits on the line: `Constants` and, under it,
-        // `.A_VERY_LONG_NAME`.
-        let attached_link = |(i, link): (usize, &Vec<SyntaxElement>)| {
-            if after_class != Some(i) {
-                return self.link(link);
-            }
-            group(indent(
-                self.continuation_indent(),
-                concat(vec![Doc::SoftLine, self.link(link)]),
-            ))
-        };
+
+        let whole = self.tag();
         // `when(x.f(..)).thenReturn(..)`, where the argument stays with the
         // `when`.
-        let when = match when_argument(&base_elements) {
-            Some(argument) if !rest.is_empty() && base_node.is_none() => {
-                Some(self.when_layout(&argument))
-            }
-            _ => None,
-        };
-        let base = match (&when, base_elements.as_slice()) {
+        let when = when_argument(&base_parts)
+            .filter(|_| base_is_call && !rest.is_empty())
+            .map(|argument| self.when_layout(&argument));
+        let base_doc = match (&when, base_parts.as_slice()) {
             (Some(When { attached: true, .. }), [name, NodeOrToken::Node(arguments)]) => {
                 concat(vec![self.element(name), self.generic(arguments)])
             }
-            _ => self.spaced(&base_elements),
+            _ => self.spaced(&base_parts),
         };
-        let mut head = vec![base];
-        head.extend(links[..named].iter().enumerate().map(attached_link));
-        // The head runs up to the last `.stream()` that it reaches on one
-        // line. `with_streams` puts each `.stream()` in a group around the
-        // head so far: the outermost group that fits stays whole, and the
-        // links of those that do not fit take a line each.
-        // What is in the parentheses of a `.stream(..)` may wrap without
-        // breaking that group.
-        let streams: Vec<usize> = (named..attached)
-            .filter(|&i| is_stream(&links[i]))
-            .collect();
-        // `after` is the tag of the group of the links that follow, if any.
-        let with_streams = |head: Doc, after: Option<Tag>| {
-            let mut doc = head;
-            let mut start = named;
-            let tags: Vec<Tag> = streams.iter().map(|_| self.tag()).collect();
-            for (i, &stream) in streams.iter().enumerate() {
-                let mut loose = Vec::new();
-                for link in &links[start..stream] {
-                    loose.push(Doc::SoftLine);
-                    loose.push(self.link(link));
-                }
-                let (name, arguments) = self.link_parts(&links[stream]);
-                loose.push(Doc::SoftLine);
-                loose.push(name);
-                let around = tags.get(i + 1).copied().or(after).unwrap_or(tags[i]);
-                doc = concat(vec![
-                    tagged_group(
-                        tags[i],
-                        concat(vec![doc, indent(self.continuation_indent(), concat(loose))]),
-                    ),
-                    indent_if(around, self.continuation_indent(), arguments),
-                ]);
-                start = stream + 1;
+        let base_doc = match when {
+            Some(When {
+                indented: false, ..
+            }) => base_doc,
+            // The outer `indent` keeps comments in it out of `continued`.
+            _ if !rest.is_empty() => indent(0, indent_if(whole, continuation, base_doc)),
+            _ => indent_if(whole, continuation, base_doc),
+        };
+        let base_doc = concat(vec![
+            base_doc,
+            indent(continuation, self.indexes(&base_indexes)),
+        ]);
+        let rest_docs = |rest: &[Link]| {
+            let mut docs = Vec::new();
+            for link in rest {
+                docs.push(Doc::SoftLine);
+                docs.push(self.link(link));
             }
-            // Past the last `.stream()` only what an anonymous class's body
-            // holds on to can remain.
-            let mut docs = vec![doc];
-            docs.extend(
-                links[start.min(attached)..attached]
-                    .iter()
-                    .map(|link| self.link(link)),
-            );
-            concat(docs)
+            indent(continuation, concat(docs))
         };
-        let calls = links.iter().filter(|link| is_call(link)).count();
-        // What an array access is made of is laid out on its own.
-        let is_simple = |kind| {
-            matches!(
-                kind,
-                Some(NAME_EXPR | THIS_EXPR | SUPER_EXPR | ARRAY_ACCESS | CLASS_LITERAL)
-            )
-        };
-        let simple_base = is_simple(base_kind);
-        let lone_call = simple_base && calls == 1 && links.last().is_some_and(is_call);
-        let tag = self.tag();
-        if lone_call && let Some((last, fields)) = links.split_last() {
-            // Even a dot that belongs to the head gives way if `.name(`
-            // does not fit after what comes before it.
-            let mut head = vec![self.spaced(&base_elements)];
-            head.extend(fields.iter().map(|link| self.link(link)));
-            let (name, arguments) = self.link_parts(last);
-            // A comment after the dot keeps the dot where it is.
-            let dot_commented = last
-                .first()
-                .and_then(|dot| dot.as_token())
-                .and_then(|dot| self.trivia(dot))
-                .is_some_and(|dot| dot.trailing.iter().any(|comment| comment.is_line));
-            if dot_commented {
-                head.push(name);
-                head.push(arguments);
-                return self.continued(concat(head));
-            }
-            head.push(tagged_group(
-                tag,
-                indent(
-                    self.continuation_indent(),
-                    concat(vec![Doc::SoftLine, name]),
-                ),
-            ));
-            head.push(indent_if(tag, self.continuation_indent(), arguments));
-            return self.continued(concat(head));
-        }
-        // Behind a value that is not a name or a call, the head has a line
-        // of its own if the chain wraps at all, and what follows is indented
-        // from there: `new Foo()`, `.stream()` under it, `.map(..)` under
-        // that. The line break in the innermost `.stream()` group takes
-        // over if even that group does not fit.
-        if named == 0 && !streams.is_empty() && base_node.is_some() && !is_simple(base_kind) {
-            let continuation = self.continuation_indent();
+
+        // Behind such a value the head has a line of its own if the chain
+        // wraps at all, and what follows is indented from there:
+        // `new Foo()`, `.stream()` under it, `.map(..)` under that.
+        if !simple && after_body == 0 && !head.is_empty() {
             let after_head = self.tag();
-            let tail = rest
-                .iter()
-                .flat_map(|link| [Doc::SoftLine, self.link(link)])
-                .collect();
+            let around = (!rest.is_empty()).then_some(after_head);
+            let head = if streams.is_empty() {
+                self.filled_head(self.link(&head[0]), &head[1..], 0, false, around)
+            } else {
+                self.stream_head(concat(Vec::new()), head, around)
+            };
             return tagged_group(
-                tag,
+                whole,
                 concat(vec![
-                    indent_if(tag, continuation, concat(head)),
+                    base_doc,
                     indent(
                         continuation,
                         concat(vec![
                             Doc::SoftLine,
-                            tagged_group(
-                                after_head,
-                                concat(vec![
-                                    with_streams(
-                                        concat(Vec::new()),
-                                        (!rest.is_empty()).then_some(after_head),
-                                    ),
-                                    indent(continuation, concat(tail)),
-                                ]),
-                            ),
+                            tagged_group(after_head, concat(vec![head, rest_docs(rest)])),
                         ]),
                     ),
                 ]),
             );
         }
-        // `f(x).length` may wrap before its dot; `a.length` may not.
-        if rest.is_empty() || (calls == 0 && rest.len() < 2 && simple_base) {
-            let mut docs = vec![with_streams(concat(head), None)];
-            docs.extend(rest.iter().map(|link| self.link(link)));
-            return self.continued(concat(docs));
-        }
 
-        let mut tail = Vec::new();
-        for link in rest {
-            tail.push(Doc::SoftLine);
-            tail.push(self.link(link));
+        // `f(x).length` may wrap before its dot; `a.length` may not.
+        if let [link] = links.as_slice()
+            && base_kind == NAME_EXPR
+            && !is_class_name(base.node.to_string().trim())
+            && link.is_plain_name()
+            && link.name().is_some_and(|name| !is_class_name(&name))
+        {
+            return self.continued(concat(vec![base_doc, self.link(link)]));
+        }
+        // Unless the chain has such a head, there is no line break to take
+        // after `this` or a short name.
+        let glued = names == 1
+            && head.len() == 1
+            && lone_call.is_none()
+            && streams.is_empty()
+            && match base_kind {
+                NAME_EXPR => {
+                    !is_class_name(base.node.to_string().trim())
+                        && head[0].name().is_some_and(|name| !is_class_name(&name))
+                }
+                _ => matches!(base_kind, THIS_EXPR | SUPER_EXPR),
+            };
+        let around = (!rest.is_empty()).then_some(whole);
+        let head_doc = if after_body > 0 {
+            let mut docs = vec![base_doc];
+            docs.extend(head.iter().map(|link| self.link(link)));
+            concat(docs)
+        } else if streams.is_empty() {
+            self.filled_head(base_doc, head, names, glued, around)
+        } else {
+            let (named, others) = head.split_at(names.min(streams[0]));
+            let named = self.filled_head(base_doc, named, names, glued, around);
+            self.stream_head(named, others, around)
+        };
+        if rest.is_empty() {
+            return self.continued(head_doc);
         }
         tagged_group(
-            tag,
-            concat(vec![
-                with_streams(
-                    match when {
-                        Some(When {
-                            indented: false, ..
-                        }) => concat(head),
-                        _ => indent_if(tag, self.continuation_indent(), concat(head)),
-                    },
-                    Some(tag),
-                ),
-                indent(self.continuation_indent(), concat(tail)),
-            ]),
+            whole,
+            concat(vec![self.continued(head_doc), rest_docs(rest)]),
         )
     }
 
-    /// A link of a chain, `.name(args)`.
-    fn link(&self, link: &[SyntaxElement]) -> Doc {
-        let (name, arguments) = self.link_parts(link);
-        concat(vec![name, arguments])
+    /// Takes a chain apart.
+    fn links_of(&self, node: &SyntaxNode) -> Links {
+        let mut links = Vec::new();
+        let mut current = node.clone();
+        loop {
+            // `a.b[i][j]`: the indexes of a link.
+            let mut indexes = Vec::new();
+            while current.kind() == ARRAY_ACCESS {
+                let mut children = significant_children(&current);
+                let Some(NodeOrToken::Node(target)) = children.next() else {
+                    break;
+                };
+                let index: Vec<SyntaxElement> = children.collect();
+                indexes.splice(0..0, index);
+                current = target;
+            }
+            let elements: Vec<SyntaxElement> = significant_children(&current).collect();
+            match (elements.first(), elements.get(1)) {
+                (Some(NodeOrToken::Node(receiver)), Some(dot))
+                    if dot.kind() == DOT
+                        && matches!(current.kind(), METHOD_CALL | FIELD_ACCESS | CLASS_LITERAL) =>
+                {
+                    let mut parts = elements[1..].to_vec();
+                    parts.extend(indexes);
+                    links.push(Link {
+                        before: Vec::new(),
+                        parts,
+                    });
+                    current = receiver.clone();
+                }
+                _ => {
+                    links.reverse();
+                    return Links {
+                        base: Base {
+                            node: current,
+                            indexes,
+                        },
+                        links,
+                    };
+                }
+            }
+        }
     }
 
-    /// `.name`, and the `(args)` after it. The name in `.<A, B>name(args)`
-    /// moves to the next line if the type arguments wrap or leave no room
-    /// for it.
-    fn link_parts(&self, link: &[SyntaxElement]) -> (Doc, Doc) {
+    /// How many links belong to the name that a chain starts with: up to the
+    /// one after a class name, as in `java.util.Map.Entry` and
+    /// `Constants.A_NAME`, the first after `this`, and the first after a
+    /// name so short that a line break would not gain anything.
+    fn name_links(&self, base: &SyntaxNode, indexes: &[SyntaxElement], links: &[Link]) -> usize {
+        if !indexes.is_empty() {
+            return 0;
+        }
+        let head = match base.kind() {
+            NAME_EXPR => {
+                let base = base.to_string();
+                let mut names = vec![base.trim().to_string()];
+                names.extend(
+                    links
+                        .iter()
+                        .take_while(|link| link.is_plain_name())
+                        .filter_map(Link::name),
+                );
+                match names.iter().rposition(|name| is_class_name(name)) {
+                    Some(class) => class + 1,
+                    None => usize::from(width(&names[0]) <= 4),
+                }
+            }
+            // `this.x`, but not `Outer.this.x`.
+            THIS_EXPR | SUPER_EXPR => usize::from(significant_children(base).count() == 1),
+            _ => 0,
+        };
+        head.min(links.len())
+    }
+
+    /// Links that stay behind `start` for as long as they fit on the line.
+    /// Those past the first `named` ones start a line if the ones before
+    /// have wrapped. `around` is the tag of the group of the links that
+    /// follow, if any. If they are `glued`, not even the first can
+    /// start a line.
+    fn filled_head(
+        &self,
+        start: Doc,
+        links: &[Link],
+        named: usize,
+        glued: bool,
+        around: Option<Tag>,
+    ) -> Doc {
+        let continuation = self.continuation_indent();
+        let mut docs = vec![start];
+        let of_names = self.tag();
+        for (i, link) in links.iter().enumerate() {
+            let tag = self.tag();
+            // Only the last of them may wrap after its name.
+            if i + 1 < links.len() && !self.dot_is_commented(link) {
+                let line = if i == 0 && glued {
+                    concat(Vec::new())
+                } else {
+                    Doc::SoftLine
+                };
+                let link = concat(vec![line, self.link(link)]);
+                docs.push(tagged_group(tag, indent(continuation, link)));
+                if i + 1 == named {
+                    docs = vec![tagged_group(of_names, concat(docs))];
+                }
+                continue;
+            }
+            let (name, arguments, indexes) = self.link_parts(link);
+            if self.dot_is_commented(link) || (i == 0 && glued) {
+                // Type arguments that wrap are indented from the link.
+                docs.push(if link.has(TYPE_ARGS) {
+                    indent_if(around.unwrap_or(tag), continuation, name)
+                } else {
+                    name
+                });
+            } else {
+                let name = indent(continuation, concat(vec![Doc::SoftLine, name]));
+                docs.push(if i == named && named > 0 {
+                    tagged_group_if(of_names, tag, name)
+                } else {
+                    tagged_group(tag, name)
+                });
+            }
+            if i + 1 == named {
+                docs = vec![tagged_group(of_names, concat(docs))];
+            }
+            docs.push(indent_if(around.unwrap_or(tag), continuation, arguments));
+            docs.push(indent(continuation, indexes));
+        }
+        concat(docs)
+    }
+
+    /// Whether a comment ends the line after the dot of a link.
+    fn dot_is_commented(&self, link: &Link) -> bool {
+        let own_line = |part: &SyntaxElement| {
+            first_of(part)
+                .and_then(|first| self.trivia(&first))
+                .is_some_and(|trivia| trivia.leading.iter().any(|c| c.newlines_before > 0))
+        };
+        self.ends_in_line_comment(&link.parts[0]) || link.parts.get(1).is_some_and(own_line)
+    }
+
+    /// Links up to the last `.stream()`, which run up to the last of them
+    /// that is reached on one line. Each `.stream()` is in a group around
+    /// all that comes before: the outermost group that fits stays whole, and
+    /// the links of those that do not fit take a line each. What is in the
+    /// parentheses of a `.stream(..)` may wrap without breaking its group.
+    fn stream_head(&self, start: Doc, links: &[Link], around: Option<Tag>) -> Doc {
+        let continuation = self.continuation_indent();
+        let streams: Vec<usize> = (0..links.len()).filter(|&i| links[i].is_stream()).collect();
+        let tags: Vec<Tag> = streams.iter().map(|_| self.tag()).collect();
+        let mut doc = start;
+        let mut next = 0;
+        for (i, &stream) in streams.iter().enumerate() {
+            let mut loose = Vec::new();
+            for link in &links[next..stream] {
+                loose.push(Doc::SoftLine);
+                loose.push(self.link(link));
+            }
+            let (name, arguments, indexes) = self.link_parts(&links[stream]);
+            loose.push(Doc::SoftLine);
+            loose.push(name);
+            let around = tags.get(i + 1).copied().or(around).unwrap_or(tags[i]);
+            doc = concat(vec![
+                tagged_group(
+                    tags[i],
+                    concat(vec![doc, indent(continuation, concat(loose))]),
+                ),
+                indent_if(around, continuation, arguments),
+                indent(continuation, indexes),
+            ]);
+            next = stream + 1;
+        }
+        doc
+    }
+
+    /// `[i][j]`: each index moves to the next line if it does not fit.
+    fn indexes(&self, parts: &[SyntaxElement]) -> Doc {
+        let mut docs = Vec::new();
+        for part in parts {
+            docs.push(match part {
+                NodeOrToken::Token(bracket) => self.token(bracket),
+                NodeOrToken::Node(index) => group(concat(vec![Doc::SoftLine, self.node(index)])),
+            });
+        }
+        concat(docs)
+    }
+
+    /// A link of a chain, `.name(args)[i]`.
+    fn link(&self, link: &Link) -> Doc {
+        let (name, arguments, indexes) = self.link_parts(link);
+        concat(vec![name, arguments, indexes])
+    }
+
+    /// `.name`, the `(args)` after it, and the `[i]` after that. The name in
+    /// `.<A, B>name(args)` moves to the next line if the type arguments wrap
+    /// or leave no room for it.
+    fn link_parts(&self, link: &Link) -> (Doc, Doc, Doc) {
+        let before = self.indexes(&link.before);
+        let link = link.parts.as_slice();
+
         let position = |kind| link.iter().position(|el| el.kind() == kind);
+        let indexes = position(L_BRACK).unwrap_or(link.len());
+        let (link, indexes) = link.split_at(indexes);
         let arguments = position(ARG_LIST).unwrap_or(link.len());
         let (name, arguments) = link.split_at(arguments);
+        let indexes = self.indexes(indexes);
+
         let Some(types) = position(TYPE_ARGS).filter(|types| types + 1 < name.len()) else {
-            return (self.spaced(name), self.spaced(arguments));
+            return (
+                concat(vec![before, self.spaced(name)]),
+                self.spaced(arguments),
+                indexes,
+            );
         };
         let continuation = self.continuation_indent();
         let tag = self.tag();
         (
             concat(vec![
+                before,
                 self.spaced(&name[..types]),
                 tagged_group(
                     tag,
@@ -2399,6 +2486,7 @@ impl<'a> Formatter<'a> {
                 ),
             ]),
             indent_if(tag, continuation, self.spaced(arguments)),
+            indexes,
         )
     }
 
@@ -2462,19 +2550,81 @@ impl<'a> Formatter<'a> {
         )))
     }
 
-    /// `Type.class`: wraps before the `.` if not even that fits.
-    fn class_literal(&self, node: &SyntaxNode) -> Option<Doc> {
+    /// `outer.new Inner(..)`: wraps before the `.`, which is not indented.
+    fn inner_creation(&self, node: &SyntaxNode) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
-        let [ty, dot, class] = elements.as_slice() else {
+        if elements.get(1)?.kind() != DOT {
             return None;
-        };
+        }
         Some(group(concat(vec![
-            self.element(ty),
-            indent(
-                self.continuation_indent(),
-                concat(vec![Doc::SoftLine, self.element(dot), self.element(class)]),
-            ),
+            self.element(&elements[0]),
+            Doc::SoftLine,
+            self.spaced(&elements[1..]),
         ])))
+    }
+
+    /// `new Type[a][b]` or `new Type[] {..}`: a dimension that does not fit
+    /// moves to the next line as a whole.
+    fn array_creation(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let first = elements
+            .iter()
+            .skip(2)
+            .position(|el| matches!(el.kind(), DIM_EXPR | L_BRACK | ANNOTATION))?
+            + 2;
+        let (ty, rest) = elements.split_at(first);
+        let mut docs = vec![self.spaced(ty)];
+        let mut values = Vec::new();
+        let mut rest = rest.iter();
+        while let Some(part) = rest.next() {
+            if part.kind() == ARRAY_INIT {
+                values.push(space());
+                values.push(self.element(part));
+                continue;
+            }
+            let mut dimension = vec![part.clone()];
+            while dimension.last().is_some_and(|el| el.kind() == ANNOTATION) {
+                dimension.extend(rest.next().cloned());
+            }
+            if dimension.last().is_some_and(|el| el.kind() == L_BRACK) {
+                dimension.extend(rest.next().cloned());
+            }
+            if first_of(part).is_some_and(|first| first.kind() == AT) {
+                docs.push(space());
+            }
+            let commented = self.is_commented(&dimension);
+            let dimension = self.spaced(&dimension);
+            docs.push(if commented {
+                dimension
+            } else {
+                group(concat(vec![Doc::SoftLine, dimension]))
+            });
+        }
+        values.insert(0, indent(self.continuation_indent(), concat(docs)));
+        Some(self.continued(concat(values)))
+    }
+
+    /// `Outer.Inner<A>`: wraps before a `.` that is followed by a name that
+    /// does not fit.
+    fn named_type(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        if elements.iter().all(|el| el.kind() != DOT) {
+            return None;
+        }
+        let mut docs = Vec::new();
+        for (i, part) in elements.chunk_by(|_, next| next.kind() != DOT).enumerate() {
+            let types = part.iter().position(|el| el.kind() == TYPE_ARGS);
+            let (name, types) = part.split_at(types.unwrap_or(part.len()));
+            docs.push(match i {
+                0 => self.spaced(name),
+                _ => group(indent(
+                    self.continuation_indent(),
+                    concat(vec![Doc::SoftLine, self.spaced(name)]),
+                )),
+            });
+            docs.push(self.spaced(types));
+        }
+        Some(concat(docs))
     }
 
     /// `Type[][]`: the brackets move to the next line if the type wraps.
@@ -3117,6 +3267,56 @@ impl<'a> Formatter<'a> {
         last_of(element)
             .and_then(|last| self.trivia(&last))
             .is_some_and(|trivia| trivia.trailing.iter().any(|comment| comment.is_line))
+    }
+}
+
+/// A chain taken apart by [`Formatter::links_of`].
+struct Links {
+    base: Base,
+    links: Vec<Link>,
+}
+
+/// What a chain starts with, and the `[i]` behind it.
+struct Base {
+    node: SyntaxNode,
+    indexes: Vec<SyntaxElement>,
+}
+
+/// One link of a chain: `.name`, `.name(args)` or `.class`, any of them
+/// followed by `[i]`.
+struct Link {
+    /// The `[i]` of the value in front, if that is laid out with the link.
+    before: Vec<SyntaxElement>,
+    parts: Vec<SyntaxElement>,
+}
+
+impl Link {
+    /// Whether this is a call. `.name(args)[i]` is not one as far as the
+    /// layout is concerned.
+    fn is_call(&self) -> bool {
+        self.has(ARG_LIST) && !self.has(L_BRACK)
+    }
+
+    fn is_plain_name(&self) -> bool {
+        !self.has(ARG_LIST) && !self.has(L_BRACK)
+    }
+
+    fn is_stream(&self) -> bool {
+        self.is_call()
+            && self.name().is_some_and(|name| {
+                matches!(name.as_str(), "stream" | "parallelStream" | "toBuilder")
+            })
+    }
+
+    fn name(&self) -> Option<String> {
+        self.parts
+            .iter()
+            .find(|part| matches!(part.kind(), IDENT | CLASS_KW))
+            .map(|part| part.to_string())
+    }
+
+    fn has(&self, kind: SyntaxKind) -> bool {
+        self.parts.iter().any(|part| part.kind() == kind)
     }
 }
 

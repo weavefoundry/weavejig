@@ -61,8 +61,8 @@ pub(crate) enum Doc {
     /// of `a.b(...)` move further right once the chain after it wraps.
     IndentIf(Tag, u16, Box<Doc>, bool),
     /// A group that is also broken whenever the group with this tag, which
-    /// must be printed earlier, was broken.
-    GroupIf(Tag, Box<Doc>, bool),
+    /// must be printed earlier, was broken. It can have a tag of its own.
+    GroupIf(Tag, Option<Tag>, Box<Doc>, bool),
     /// A line break followed by a document. When flat, a space. Otherwise
     /// the break is taken only if the document, printed flat, does not fit
     /// on the current line. A run of these fills lines with as many items
@@ -108,7 +108,7 @@ impl Doc {
             | Doc::Group(_, forced)
             | Doc::TaggedGroup(_, _, forced)
             | Doc::IndentIf(_, _, _, forced)
-            | Doc::GroupIf(_, _, forced)
+            | Doc::GroupIf(_, _, _, forced)
             | Doc::FillBreak(_, forced)
             | Doc::NextLineIfFits(_, _, forced) => *forced,
             Doc::LineComment(_) => false,
@@ -142,7 +142,7 @@ impl Doc {
             | Doc::Group(doc, _)
             | Doc::TaggedGroup(_, doc, _)
             | Doc::IndentIf(_, _, doc, _)
-            | Doc::GroupIf(_, doc, _)
+            | Doc::GroupIf(_, _, doc, _)
             | Doc::NextLineIfFits(_, doc, _) => doc.flat_width(),
             Doc::FillBreak(doc, _) => 1 + doc.flat_width(),
         }
@@ -206,7 +206,14 @@ pub(crate) fn indent_if(tag: Tag, columns: u16, doc: Doc) -> Doc {
 
 pub(crate) fn group_if(tag: Tag, doc: Doc) -> Doc {
     let forced = doc.forces_break();
-    Doc::GroupIf(tag, Box::new(doc), forced)
+    Doc::GroupIf(tag, None, Box::new(doc), forced)
+}
+
+/// A group with the tag `own` that is also broken whenever the group with
+/// the tag `tag` was.
+pub(crate) fn tagged_group_if(tag: Tag, own: Tag, doc: Doc) -> Doc {
+    let forced = doc.forces_break();
+    Doc::GroupIf(tag, Some(own), Box::new(doc), forced)
 }
 
 pub(crate) fn next_line_if_fits(columns: u16, doc: Doc) -> Doc {
@@ -281,7 +288,7 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         Doc::Group(inner, forced)
         | Doc::TaggedGroup(_, inner, forced)
         | Doc::IndentIf(_, _, inner, forced)
-        | Doc::GroupIf(_, inner, forced)
+        | Doc::GroupIf(_, _, inner, forced)
         | Doc::FillBreak(inner, forced)
         | Doc::NextLineIfFits(_, inner, forced) => {
             let ends = hoist_comment_break(inner, columns);
@@ -315,7 +322,7 @@ fn is_empty(doc: &Doc) -> bool {
         | Doc::Group(inner, _)
         | Doc::TaggedGroup(_, inner, _)
         | Doc::IndentIf(_, _, inner, _)
-        | Doc::GroupIf(_, inner, _) => is_empty(inner),
+        | Doc::GroupIf(_, _, inner, _) => is_empty(inner),
         _ => false,
     }
 }
@@ -332,7 +339,7 @@ impl Doc {
             | Doc::Group(inner, _)
             | Doc::TaggedGroup(_, inner, _)
             | Doc::IndentIf(_, _, inner, _)
-            | Doc::GroupIf(_, inner, _)
+            | Doc::GroupIf(_, _, inner, _)
             | Doc::FillBreak(inner, _)
             | Doc::NextLineIfFits(_, inner, _) => inner.has_comment_break(),
             _ => false,
