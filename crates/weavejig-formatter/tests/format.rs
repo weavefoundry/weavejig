@@ -390,8 +390,8 @@ fn annotated_array_brackets_are_set_off() {
         "int @A [] a = new int @A [3] @B(1) [];\nObject o = (Object @A []) a;\nint b @A [];"
     );
     assert_eq!(
-        fmt("class C { void m(String @A... rest, int[] plain) {} }"),
-        "class C {\n  void m(String @A ... rest, int[] plain) {}\n}\n"
+        fmt("class C { void m(int[] plain, String @A... rest) {} }"),
+        "class C {\n  void m(int[] plain, String @A ... rest) {}\n}\n"
     );
 }
 
