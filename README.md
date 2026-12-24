@@ -48,7 +48,7 @@ Early development. Everything below runs, but nothing is at parity yet: do not r
 | Linter | 392 rules, 46 with fixes; 51 run by default and the rest are opt-in. 186 mirror Checkstyle checks as they are by default, and two more (`import-control`, `unused-local-variable`) are Checkstyle's once configured: with default options their diagnostics match Checkstyle on 3,359,674 of 3,359,889 in the dev corpus. 27 of the 186 are Checkstyle's checks about layout (indentation, whitespace, wrapping, braces, blank lines, the order of imports), each with a fix, for a project that keeps its own style: they match on 1,647,238 of 1,647,333, and `indentation`, the one with the most to get wrong, on 1,295,583 of 1,295,668. 210 mirror PMD rules, 5 of them also a Checkstyle check, matching on 1,258,974 of 1,261,317. Rules take options, a rule can run several times with different ones, and diagnostics can be suppressed in the source, by comments or by file, and have severities. Under options other than the defaults (388 settings of 139 rules, each converted by `migrate`), 2,051,540 of 2,051,988 diagnostics match on a sample of the dev corpus. Coverage: the rules account for all of what Checkstyle's `sun_checks` reports on the dev corpus, layout checks included, and for 99.7% of what `google_checks` reports; setting aside rules that need types, for 89.3% of what PMD's `quickstart` reports. The held-out corpus has not been scored since the layout rules were added. Without them, 488,514 of 488,705 diagnostics matched Checkstyle there and 331,629 of 332,788 PMD, 464,868 of 465,058 under other options, and coverage, layout checks set aside, was 100%, 98.3% and 94.1%. |
 | Takeover | Twelve dev codebases carry a Checkstyle configuration of their own (commons-lang, zxing, junit-framework, kafka, zookeeper, tomcat, rocketmq, commons-collections, commons-io, mockito, spark, iceberg) and two a PMD ruleset (commons-lang, commons-io). There is a rule for every check and every rule those fourteen configurations use. With the migrated configuration, layout checks included, WeaveJig reports what Checkstyle reports with the original on every file of eleven codebases and on all but one of spark's (25,339 of 25,340 files), and what PMD reports on 570 of 571 files of commons-io and all of commons-lang. Run over a sample of the other codebases, where a configuration has more to say, the twelve Checkstyle configurations match on 250,712 of 250,727 diagnostics, layout checks left out for their number, and commons-io's PMD ruleset on 1,838 of 1,895. The held-out corpus says how far that carries to configurations nothing was written against; what follows was measured before the layout rules, when layout checks were not taken over. Of its five Checkstyle configurations, three load and all three are taken over on every file (calcite, bookkeeper and jmeter: 6,365 files), with 99.9% and 100.0% of diagnostics matching on other code for two and 93.4% for calcite's (1,257 extra); the other two (commons-compress, commons-codec) the pinned Checkstyle cannot load as the harness runs it, so they are not scored. Its two PMD rulesets fare worse: commons-compress's on 635 of 641 files, commons-codec's on 55 of 186, because they use rules there is no counterpart for yet (`LocalVariableDeclarationShouldBeAtStartOfBlock` alone is 3,350 of its diagnostics). |
 | Not done | Checkstyle: `VariableDeclarationUsageDistance`, which `google_checks` uses, the checks of `module-info.java`, and `JavadocStyle`, which the pinned Checkstyle no longer has; `import module` is not parsed. A few of Checkstyle's own quirks are not reproduced: where `FinalLocalVariable` and `UnusedLocalVariable` lose track of a variable across a `switch` or a nested class. `indentation` is furthest from Checkstyle where the option `force-strict-condition` is set (117,333 of 117,467 diagnostics match on the dev sample) and where the offsets are set apart from each other in code that is laid out some other way; a line that a statement runs on to is not measured where a comment starts it; and in layouts no one writes on purpose (a `(` that starts a line, a type on the line after its modifiers) the two can differ. PMD: `GuardLogStatement`, by far the most frequent rule of `quickstart` without a counterpart, then `PreserveStackTrace`, `SingularField`, `UnusedReturnValue`, `UseCollectionIsEmpty`, and anything that needs the types of the whole program. Where PMD, run without the classes a project is compiled against, reports what it could not know (a wildcard import it cannot resolve as unused, `clone()` under a superclass it cannot see), WeaveJig does not follow it; where PMD knows a class only because it ships with the library (Guava, Commons IO), WeaveJig knows the JDK's and those libraries' best-known classes and no more. The PMD rules furthest from the reference on the dev corpus are `unnecessary-import` (50 of 291 diagnostics matched, the rest being imports PMD calls unused for those two reasons), `non-exhaustive-switch` (168 of 418) and `useless-overriding-method` (51 of 81). |
-| CLI | `check`, `format`, `rules`, `migrate`; text and JSON output; `weavejig.toml`, with rule selection, rule options, severities, per-file ignores and suppressions. `migrate` writes a `weavejig.toml` from a Checkstyle configuration, with its properties, suppressions file, comment filters, header and import-control files, or from a PMD ruleset, and lists what it could not carry over. |
+| CLI | `check`, `format`, `rules`, `migrate` and a language server; text, JSON, SARIF, GitHub and Checkstyle XML output; `weavejig.toml`, with rule selection, rule options, severities, per-file ignores and suppressions. `migrate` writes a `weavejig.toml` from a Checkstyle configuration, with its properties, suppressions file, comment filters, header and import-control files, or from a PMD ruleset, and lists what it could not carry over. |
 | Scoring | `cargo xtask score` for the parser (`javac`), formatter (google-java-format) and linter (Checkstyle and PMD), rule by rule, with rules under other options than their defaults, coverage against Checkstyle's bundled configurations, and takeover of the corpus's own, each on its own code and on the others'. The formatter's score is broken down by codebase and by kind of difference. The dev corpus is 15 codebases and about 29,400 files; the held-out corpus is 7. |
 
 The formatter never changes anything but whitespace, import order, the wrapping of comments, the splitting of long string literals, the indentation of text blocks, the order of modifier keywords, which imports there are and whether a few tokens that do nothing are there: it checks its own output against the input, and refuses to write a file if any token would differ or any comment would gain or lose text. A string literal may only become, or be merged from, literals joined by `+` whose text, put together, is the same. A text block may only be re-indented, or have its closing delimiter moved to a line of its own behind a `\`: the string the compiler reads from it must be the same. Modifier keywords may only trade places with keywords not separated from them by an annotation. An import may only go if nothing in the output uses its simple name, or if it imports from `java.lang` or the file's own package; any other wildcard import always stays. The tokens that may go are the `;` of an empty statement in a block or of an empty declaration, the `()` of an annotation without values, and the parentheses around a single lambda parameter that has no type.
@@ -62,25 +62,61 @@ cargo install --path crates/weavejig
 ```bash
 weavejig check                      # lint the current directory
 weavejig check --fix src/           # apply fixes
-weavejig check --output-format json # diagnostics for tools
+weavejig check --diff               # show what `--fix` would change
 weavejig check --select all         # every rule, not only the default ones
+weavejig check --output-format json # diagnostics for tools
 weavejig format                     # format in place
 weavejig format --check             # exit 1 if anything would change
-weavejig format - < Foo.java        # format standard input
+weavejig format --diff              # show what would change
+weavejig format --lines 10:20 A.java # only these lines
 weavejig rules                      # list the lint rules
+weavejig rules magic-number         # describe one, by its id or by Checkstyle's or PMD's name for it
 weavejig migrate checkstyle.xml     # print a weavejig.toml that does what a Checkstyle configuration does
+weavejig server                     # run as a language server
+weavejig completions bash           # print a script that completes commands in a shell
 ```
 
-Directories are searched for `.java` files, skipping anything in `.gitignore`.
+Directories are searched for `.java` files, skipping anything in `.gitignore`. In place of files, `-` is standard input; `--stdin-filename` says which file it is the text of, for the configuration, the rules about file names and the report:
+
+```bash
+weavejig format - --stdin-filename src/Foo.java < src/Foo.java
+```
 
 Exit status: `0` nothing to report, `1` problems found or files need formatting, `2` WeaveJig could not do what was asked.
+
+### Output
+
+`weavejig check` writes one line per problem. `--output-format` has the others:
+
+| Format | For |
+|---|---|
+| `text` | people, and editors that read `file:line:column` |
+| `summary` | seeing how many problems each rule finds, when choosing rules |
+| `json` | [tools and coding agents](#json-output) |
+| `github` | GitHub Actions, which shows the problems on the lines of a pull request |
+| `sarif` | code scanning services |
+| `checkstyle` | whatever reads the XML that Checkstyle writes |
+
+### Editors
+
+`weavejig server` speaks the Language Server Protocol on standard input and output: diagnostics as you type, a quick fix for each that has one, a `source.fixAll.weavejig` action, and formatting of a file or a selection. It uses the nearest `weavejig.toml` above each file. In Neovim, for one:
+
+```lua
+vim.lsp.config("weavejig", {
+  cmd = { "weavejig", "server" },
+  filetypes = { "java" },
+  root_markers = { "weavejig.toml", ".git" },
+})
+vim.lsp.enable("weavejig")
+```
 
 ### Configuration
 
 WeaveJig reads the nearest `weavejig.toml` in the current directory or above it. Every key is optional.
 
 ```toml
-# Paths never checked or formatted, relative to this file.
+# Paths never checked or formatted, relative to this file, even if named on
+# the command line.
 exclude = ["**/generated/**"]
 
 [format]
@@ -216,11 +252,31 @@ Code that already suppresses Checkstyle or PMD needs no changes. For the rules t
       }
     }
   ],
-  "summary": { "files_checked": 1, "files_with_diagnostics": 1, "diagnostics": 1, "fixable": 1, "fixed": 0 }
+  "errors": [],
+  "summary": {
+    "files_checked": 1,
+    "files_with_diagnostics": 1,
+    "diagnostics": 1,
+    "fixable": 1,
+    "fixed": 0,
+    "failing": 1
+  }
 }
 ```
 
-Lines and columns are 1-based; columns count Unicode code points. `offset` is a 0-based byte offset into the UTF-8 file. Ranges are half-open. `fix` is `null` when a diagnostic has no automatic fix; a fix's edits never overlap and must be applied together. Syntax errors are reported as rule `syntax-error` with severity `error`.
+Lines and columns are 1-based; columns count Unicode code points. `offset` is a 0-based byte offset into the UTF-8 file. Ranges are half-open. `fix` is `null` when a diagnostic has no automatic fix; a fix's edits never overlap and must be applied together. Syntax errors are reported as rule `syntax-error` with severity `error`. `errors` lists the files that could not be read or written, each with a `file` and a `message`. `failing` counts the diagnostics severe enough to fail the run, which is all of them unless `fail-on` is set.
+
+`weavejig format --output-format json` prints the files that change, the syntax errors of those that are not Java, and the other failures:
+
+```json
+{
+  "version": 1,
+  "changed": ["src/Foo.java"],
+  "diagnostics": [],
+  "errors": [],
+  "summary": { "changed": 1, "unchanged": 12, "failed": 0 }
+}
+```
 
 ### Rules
 

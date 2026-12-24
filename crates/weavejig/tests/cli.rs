@@ -799,6 +799,227 @@ fn migrate_fills_in_the_properties_it_is_given() {
 }
 
 #[test]
+fn diffs_show_what_would_change() {
+    let dir = project("diffs", &[("A.java", UNTIDY), ("Ok.java", "class Ok {}\n")]);
+    let output = weavejig(&dir, &["format", "--diff"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.starts_with("--- A.java\n+++ A.java\n@@ "), "{text}");
+    assert!(text.contains("\n+    if (x > 0) x++;\n"), "{text}");
+    assert!(!text.contains("Ok.java"), "{text}");
+    let output = weavejig(&dir, &["check", "--diff", "--select", "upper-ell"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("\n+class A{long x=1L;"), "{text}");
+    assert_eq!(fs::read_to_string(dir.join("A.java")).unwrap(), UNTIDY);
+    assert_eq!(
+        weavejig(&dir, &["format", "--diff", "Ok.java"])
+            .status
+            .code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn format_changes_only_the_lines_it_is_given() {
+    let text = "class A {\nint a;\nint b;\n}\n";
+    let dir = project("format_lines", &[("A.java", text)]);
+    let output = weavejig(&dir, &["format", "--lines", "3", "A.java"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let formatted = fs::read_to_string(dir.join("A.java")).unwrap();
+    assert_eq!(formatted, "class A {\nint a;\n  int b;\n}\n");
+    let output = weavejig(&dir, &["format", "--lines", "3"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn format_reports_json() {
+    let files = [
+        ("A.java", UNTIDY),
+        ("Bad.java", "class {}\n"),
+        ("Ok.java", "class Ok {}\n"),
+    ];
+    let dir = project("format_json", &files);
+    let output = weavejig(&dir, &["format", "--check", "--output-format", "json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(report["changed"], serde_json::json!(["A.java"]));
+    assert_eq!(report["diagnostics"][0]["file"], "Bad.java");
+    assert_eq!(report["diagnostics"][0]["rule"], "syntax-error");
+    assert_eq!(
+        report["summary"],
+        serde_json::json!({"changed": 1, "unchanged": 1, "failed": 1})
+    );
+}
+
+#[test]
+fn check_writes_what_services_read() {
+    let dir = project("check_services", &[("a b/A.java", UNTIDY)]);
+    let check = |format: &str| {
+        let output = weavejig(
+            &dir,
+            &["check", "--select", "upper-ell", "--output-format", format],
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        stdout(&output)
+    };
+    let github = check("github");
+    assert!(
+        github.starts_with(
+            "::warning file=a b/A.java,line=1,endLine=1,col=16,endColumn=18,title=weavejig (upper-ell)::"
+        ),
+        "{github}"
+    );
+    let checkstyle = check("checkstyle");
+    assert!(
+        checkstyle.contains(
+            "<file name=\"a b/A.java\">\n<error line=\"1\" column=\"16\" severity=\"warning\""
+        ),
+        "{checkstyle}"
+    );
+    let summary = check("summary");
+    assert!(
+        summary.starts_with("      1  upper-ell (1 fixable)\nFound 1 problem"),
+        "{summary}"
+    );
+    let sarif: serde_json::Value = serde_json::from_str(&check("sarif")).unwrap();
+    let run = &sarif["runs"][0];
+    assert_eq!(run["tool"]["driver"]["rules"][0]["id"], "upper-ell");
+    let result = &run["results"][0];
+    assert_eq!(result["ruleId"], "upper-ell");
+    let location = &result["locations"][0]["physicalLocation"];
+    assert_eq!(location["artifactLocation"]["uri"], "a%20b/A.java");
+    assert_eq!(location["region"]["startColumn"], 16);
+    assert_eq!(
+        result["fixes"][0]["artifactChanges"][0]["replacements"][0]["insertedContent"]["text"],
+        "L"
+    );
+}
+
+#[test]
+fn stdin_can_stand_for_a_file() {
+    let config = "exclude = [\"gen\"]\n[lint]\nselect = [\"upper-ell\"]\n\
+                  [lint.per-file-ignores]\n\"**/test/**\" = [\"all\"]\n[format]\nstyle = \"aosp\"\n";
+    let dir = project("stdin_filename", &[("sub/weavejig.toml", config)]);
+    let check = |name: &str| {
+        let output = weavejig_stdin(&dir, &["check", "-", "--stdin-filename", name], UNTIDY);
+        (output.status.code(), stdout(&output))
+    };
+    let (code, text) = check("sub/A.java");
+    assert_eq!(code, Some(1));
+    assert!(text.starts_with("sub/A.java:1:16: upper-ell: "), "{text}");
+    assert_eq!(check("sub/test/A.java").0, Some(0));
+    assert_eq!(check("sub/gen/A.java").0, Some(0));
+    let format = |name: &str| {
+        let args = ["format", "-", "--stdin-filename", name];
+        stdout(&weavejig_stdin(&dir, &args, "class A {\nint x;\n}\n"))
+    };
+    assert_eq!(format("sub/A.java"), "class A {\n    int x;\n}\n");
+    assert_eq!(format("sub/gen/A.java"), "class A {\nint x;\n}\n");
+}
+
+#[test]
+fn excluded_files_stay_out_even_when_named() {
+    let config = "exclude = [\"gen/**\"]\n";
+    let dir = project(
+        "exclude_named",
+        &[("weavejig.toml", config), ("gen/A.java", UNTIDY)],
+    );
+    let output = weavejig(&dir, &["check", "gen/A.java"]);
+    assert_eq!(stdout(&output), "No problems in 0 files.\n");
+}
+
+#[test]
+fn rules_are_described_by_any_of_their_names() {
+    let dir = project("rules_describe", &[]);
+    for name in ["magic-number", "MagicNumber", "MagicNumberCheck"] {
+        let text = stdout(&weavejig(&dir, &["rules", name]));
+        assert!(text.starts_with("magic-number\n"), "{text}");
+        assert!(text.contains("Mirrors Checkstyle's MagicNumber."), "{text}");
+        assert!(text.contains("ignore-hash-code-method = false"), "{text}");
+    }
+    let output = weavejig(&dir, &["rules", "no-such-rule"]);
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn completions_are_for_the_command() {
+    let dir = project("completions", &[]);
+    let text = stdout(&weavejig(&dir, &["completions", "bash"]));
+    assert!(text.contains("--output-format"), "{text}");
+}
+
+#[test]
+fn language_server() {
+    let dir = project(
+        "server",
+        &[("weavejig.toml", "[lint]\nselect = [\"upper-ell\"]\n")],
+    );
+    let uri = format!("file://{}/A.java", dir.display());
+    let document = serde_json::json!({ "uri": uri });
+    let all = serde_json::json!({
+        "start": { "line": 0, "character": 0 },
+        "end": { "line": 9, "character": 0 },
+    });
+    let messages = [
+        serde_json::json!({ "id": 1, "method": "initialize", "params": { "capabilities": {} } }),
+        serde_json::json!({ "method": "initialized", "params": {} }),
+        serde_json::json!({ "method": "textDocument/didOpen", "params": { "textDocument": {
+            "uri": uri, "languageId": "java", "version": 1,
+            "text": "class A {\n  String s = \"𝄞\"; long x = 1l;\n}\n",
+        } } }),
+        serde_json::json!({ "id": 2, "method": "textDocument/formatting",
+            "params": { "textDocument": document } }),
+        serde_json::json!({ "id": 3, "method": "textDocument/codeAction",
+            "params": { "textDocument": document, "range": all, "context": { "diagnostics": [] } } }),
+        serde_json::json!({ "id": 4, "method": "textDocument/hover", "params": {} }),
+        serde_json::json!({ "id": 5, "method": "shutdown" }),
+    ];
+    let mut input = String::new();
+    for mut message in messages {
+        message["jsonrpc"] = "2.0".into();
+        let body = message.to_string();
+        input.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    }
+    let output = weavejig_stdin(&dir, &["server"], &input);
+    let text = stdout(&output);
+    let answers: Vec<serde_json::Value> = text
+        .split("Content-Length: ")
+        .skip(1)
+        .map(|part| serde_json::from_str(part.split_once("\r\n\r\n").unwrap().1).unwrap())
+        .collect();
+    let answer = |id: u32| answers.iter().find(|answer| answer["id"] == id).unwrap();
+    assert_eq!(
+        answer(1)["result"]["capabilities"]["positionEncoding"],
+        "utf-16"
+    );
+    assert_eq!(
+        answer(2)["result"],
+        serde_json::json!([{
+            "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 2, "character": 0 } },
+            "newText": "  String s = \"𝄞\";\n  long x = 1l;\n",
+        }])
+    );
+    let action = &answer(3)["result"][0];
+    assert_eq!(action["kind"], "quickfix");
+    // The clef is two UTF-16 code units.
+    assert_eq!(
+        action["edit"]["changes"][&uri][0],
+        serde_json::json!({
+            "range": { "start": { "line": 1, "character": 29 }, "end": { "line": 1, "character": 30 } },
+            "newText": "L",
+        })
+    );
+    assert_eq!(answer(4)["error"]["code"], -32601);
+    let published = answers
+        .iter()
+        .find(|answer| answer["method"] == "textDocument/publishDiagnostics")
+        .unwrap();
+    assert_eq!(published["params"]["version"], 1);
+    assert_eq!(published["params"]["diagnostics"][0]["code"], "upper-ell");
+}
+
+#[test]
 fn readme_lists_every_rule() {
     let readme =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md")).unwrap();

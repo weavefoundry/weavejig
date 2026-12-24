@@ -402,15 +402,20 @@ impl Config {
     }
 }
 
+/// The configuration file that applies in `start`: the nearest in it or above.
+pub fn find(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .map(|dir| dir.join(FILE_NAME))
+        .find(|path| path.is_file())
+}
+
 /// Loads `explicit` if given; otherwise the nearest `weavejig.toml` in
 /// `start` or a directory above it; otherwise the defaults.
 pub fn load(explicit: Option<&Path>, start: &Path) -> Result<Loaded> {
     let path = match explicit {
         Some(path) => Some(path.to_path_buf()),
-        None => start
-            .ancestors()
-            .map(|dir| dir.join(FILE_NAME))
-            .find(|path| path.is_file()),
+        None => find(start),
     };
     let Some(path) = path else {
         return Ok(Loaded {
