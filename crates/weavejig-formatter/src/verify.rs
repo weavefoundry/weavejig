@@ -127,6 +127,12 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
         .strip_prefix("/*")
         .and_then(|body| body.strip_suffix("*/"))
         .unwrap_or(comment);
+    // `/** ... **/` ends like any other Javadoc.
+    let body = if body.starts_with('*') && body.len() > 1 {
+        &body[..body.trim_end_matches('*').len().max(1)]
+    } else {
+        body
+    };
     for line in body.lines() {
         let line = line.trim();
         let line = if is_line_comment {

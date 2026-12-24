@@ -1,8 +1,10 @@
 //! Decides which token each comment belongs to.
 //!
 //! Comments are not part of the grammar, so the formatter carries them along
-//! with tokens: a comment that ends the line a token is on trails that token,
-//! and any other comment leads the next token.
+//! with tokens: a comment on the line of a token trails that token, and one on
+//! a line of its own leads the next token. Some comments that have code on both
+//! sides lead as well: after an opening bracket, one that names a parameter
+//! (`/* name= */ value`), one of several lines, and Javadoc.
 
 use std::collections::HashMap;
 
@@ -21,6 +23,23 @@ impl Comment {
     pub(crate) fn is_javadoc(&self) -> bool {
         self.text.starts_with("/**") && self.text.len() > 4
     }
+
+    /// Whether this names the argument after it: `/* name= */ value`. Any
+    /// words will do as a name.
+    fn names_argument(&self) -> bool {
+        self.text
+            .strip_prefix("/*")
+            .and_then(|text| text.strip_suffix("*/"))
+            .and_then(|body| body.trim_end().strip_suffix('='))
+            .is_some_and(|name| {
+                !name.is_empty()
+                    && name.chars().all(|c| {
+                        c.is_ascii_alphanumeric()
+                            || c.is_ascii_whitespace()
+                            || matches!(c, '_' | '-')
+                    })
+            })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -29,6 +48,9 @@ pub(crate) struct TokenTrivia {
     pub(crate) leading: Vec<Comment>,
     /// Comments printed after the token, on its line.
     pub(crate) trailing: Vec<Comment>,
+    /// `{ /* ... */`: comments that follow an opening brace on its line, but
+    /// are printed on lines of their own.
+    pub(crate) after_brace: Vec<Comment>,
     /// Line breaks between the last leading comment (or, without one, the
     /// previous token) and the token.
     pub(crate) newlines_before: u32,
@@ -60,7 +82,7 @@ impl Comments {
 
     pub(crate) fn collect(root: &SyntaxNode) -> Comments {
         let mut comments = Comments::default();
-        let mut previous: Option<TextSize> = None;
+        let mut previous: Option<(TextSize, SyntaxKind)> = None;
         let mut pending: Vec<Comment> = Vec::new();
         let mut newlines = 0u32;
 
@@ -78,16 +100,13 @@ impl Comments {
                 }
                 _ => {
                     let start = current.text_range().start();
-                    let trailing = split_trailing(&mut pending, newlines, previous.is_some());
-                    if let (Some(previous), false) = (previous, trailing.is_empty()) {
-                        comments.tokens.entry(previous).or_default().trailing = trailing;
-                    }
+                    comments.attach_to_previous(previous, &mut pending, &mut newlines);
                     if !pending.is_empty() || newlines > 0 {
                         let trivia = comments.tokens.entry(start).or_default();
                         trivia.leading = std::mem::take(&mut pending);
                         trivia.newlines_before = newlines;
                     }
-                    previous = Some(start);
+                    previous = Some((start, current.kind()));
                     newlines = 0;
                 }
             }
@@ -95,27 +114,45 @@ impl Comments {
         }
 
         // End of input ends the line, so same-line comments trail the last token.
-        let trailing = split_trailing(&mut pending, 1, previous.is_some());
-        if let (Some(previous), false) = (previous, trailing.is_empty()) {
-            comments.tokens.entry(previous).or_default().trailing = trailing;
-        }
+        comments.attach_to_previous(previous, &mut pending, &mut 1);
         comments.at_end = pending;
         comments
     }
+
+    /// Moves the comments at the front of `pending` that belong to the token
+    /// before them to that token. `newlines_after` is the number of line
+    /// breaks after the last pending comment.
+    fn attach_to_previous(
+        &mut self,
+        previous: Option<(TextSize, SyntaxKind)>,
+        pending: &mut Vec<Comment>,
+        newlines_after: &mut u32,
+    ) {
+        let Some((start, kind)) = previous else {
+            return;
+        };
+        let count = count_trailing(kind, pending, *newlines_after);
+        if count == 0 {
+            return;
+        }
+        let trailing: Vec<Comment> = pending.drain(..count).collect();
+        let trivia = self.tokens.entry(start).or_default();
+        if kind == SyntaxKind::L_BRACE && !trailing[0].is_line {
+            trivia.after_brace = trailing;
+            // What follows starts a new line, whether or not it did before.
+            let next = pending
+                .first_mut()
+                .map_or(newlines_after, |comment| &mut comment.newlines_before);
+            *next = (*next).max(1);
+        } else {
+            trivia.trailing = trailing;
+        }
+    }
 }
 
-/// Removes and returns the comments at the front of `pending` that trail the
-/// previous token: those on its line, provided the line ends after them.
-/// `newlines_after` is the number of line breaks after the last pending
-/// comment.
-fn split_trailing(
-    pending: &mut Vec<Comment>,
-    newlines_after: u32,
-    has_previous: bool,
-) -> Vec<Comment> {
-    if !has_previous {
-        return Vec::new();
-    }
+/// How many of the `pending` comments trail the token of kind `previous` that
+/// comes before them.
+fn count_trailing(previous: SyntaxKind, pending: &[Comment], newlines_after: u32) -> usize {
     let same_line = pending
         .iter()
         .take_while(|c| c.newlines_before == 0)
@@ -124,10 +161,16 @@ fn split_trailing(
         Some(next) => next.newlines_before > 0,
         None => newlines_after > 0,
     };
-    if same_line == 0 || !line_ends {
-        return Vec::new();
+    if line_ends {
+        same_line
+    } else if matches!(previous, SyntaxKind::L_PAREN | SyntaxKind::LT) {
+        0
+    } else {
+        pending
+            .iter()
+            .take_while(|c| !c.is_javadoc() && !c.names_argument() && !c.text.contains('\n'))
+            .count()
     }
-    pending.drain(..same_line).collect()
 }
 
 fn count_newlines(text: &str) -> u32 {

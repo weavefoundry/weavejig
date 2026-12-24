@@ -27,7 +27,8 @@ pub(crate) fn format(comment: &str, column: usize, line_width: usize) -> Vec<Str
     else {
         return comment.lines().map(str::to_string).collect();
     };
-    let input = strip_stars(body);
+    // Stars right before the `*/` close the comment too: `/** ... **/`.
+    let input = strip_stars(body.trim_end_matches('*'));
     let tokens = tokenize(&input);
 
     let mut writer = Writer::new(line_width.saturating_sub(column + 3));
