@@ -64,10 +64,13 @@ fn top_level_item(p: &mut Parser<'_>, section: &mut Section, has_package: &mut b
                 MODULE_IMPORT_DECL
             } else {
                 p.eat(STATIC_KW);
+                let start = p.pos();
                 name(p);
                 if p.at(DOT) && p.nth(1) == STAR {
                     p.bump();
                     p.bump();
+                } else if p.pos() == start + 1 {
+                    p.expect(DOT);
                 }
                 IMPORT_DECL
             };
@@ -83,6 +86,9 @@ fn top_level_item(p: &mut Parser<'_>, section: &mut Section, has_package: &mut b
                 }
                 *section = Section::Imports;
                 *has_package = true;
+                if p.kind_at(p.pos().wrapping_sub(1)).is_modifier_keyword() {
+                    p.error("a package declaration can only have annotations");
+                }
                 p.bump();
                 name(p);
                 p.expect(SEMI);
@@ -146,8 +152,6 @@ fn at_module_decl(p: &Parser<'_>) -> bool {
     p.is_word_at(i, "module") && p.kind_at(i + 1) == IDENT
 }
 
-/// Module declarations are parsed loosely: each directive is a run of tokens
-/// up to its `;`.
 fn module_decl(p: &mut Parser<'_>, m: Marker) {
     if p.at_word("open") {
         p.bump();
@@ -156,16 +160,69 @@ fn module_decl(p: &mut Parser<'_>, m: Marker) {
     name(p);
     if p.expect(L_BRACE) {
         while !p.at(R_BRACE) && !p.at_end() {
-            let directive = p.start();
-            while !p.at(SEMI) && !p.at(R_BRACE) && !p.at_end() {
-                p.bump();
-            }
-            p.expect(SEMI);
-            directive.complete(p, MODULE_DIRECTIVE);
+            module_directive(p);
         }
         p.expect(R_BRACE);
     }
     m.complete(p, MODULE_DECL);
+}
+
+/// `requires static a.b;`, `exports a.b to c, d;` and the like: a flat list
+/// of tokens.
+fn module_directive(p: &mut Parser<'_>) {
+    let m = p.start();
+    let start = p.pos();
+    let mut list_word = None;
+    if p.at_word("requires") {
+        p.bump();
+        let mut seen = Vec::new();
+        while p.at(STATIC_KW) || (p.at_word("transitive") && !matches!(p.nth(1), SEMI | DOT)) {
+            check_repeated(p, &mut seen);
+            p.bump();
+        }
+    } else if p.at_word("exports") || p.at_word("opens") {
+        p.bump();
+        list_word = Some("to");
+    } else if p.at_word("uses") {
+        p.bump();
+    } else if p.at_word("provides") {
+        p.bump();
+        list_word = Some("with");
+    } else {
+        p.error("expected a module directive");
+    }
+    let tokens = p.pos();
+    if tokens > start {
+        let provides = list_word == Some("with");
+        flat_name(p);
+        if let Some(word) = list_word {
+            if p.at_word(word) {
+                p.bump();
+                flat_name(p);
+                while p.eat(COMMA) {
+                    flat_name(p);
+                }
+            } else if provides {
+                p.error("expected `with`");
+            }
+        }
+    }
+    if !p.at(SEMI) {
+        p.expect(SEMI);
+        while !p.at(SEMI) && !p.at(R_BRACE) && !p.at_end() {
+            p.bump();
+        }
+    }
+    p.eat(SEMI);
+    m.complete(p, MODULE_DIRECTIVE);
+}
+
+/// A possibly qualified name, without a node of its own.
+fn flat_name(p: &mut Parser<'_>) {
+    p.expect(IDENT);
+    while p.eat(DOT) {
+        p.expect(IDENT);
+    }
 }
 
 /// A possibly qualified name: `a.b.c`.
@@ -196,7 +253,7 @@ fn at_modifier(p: &Parser<'_>, in_member: bool) -> bool {
 /// `sealed` is only a modifier when a declaration can follow it.
 fn at_sealed(p: &Parser<'_>) -> bool {
     p.at_word("sealed")
-        && (matches!(p.nth(1), CLASS_KW | INTERFACE_KW | AT)
+        && (matches!(p.nth(1), CLASS_KW | INTERFACE_KW | ENUM_KW | AT)
             || p.nth(1).is_modifier_keyword()
             || p.is_word_at(p.pos() + 1, "non"))
 }
@@ -222,11 +279,10 @@ fn modifiers(p: &mut Parser<'_>, in_member: bool) -> bool {
             annotation(p);
             continue;
         }
-        let word = p.text_at(p.pos());
-        if seen.contains(&word) {
-            p.error("repeated modifier");
+        check_repeated(p, &mut seen);
+        if !in_member && !matches!(p.current(), FINAL_KW | ABSTRACT_KW | STRICTFP_KW) {
+            p.error("this modifier is not allowed here");
         }
-        seen.push(word);
         if at_non_sealed(p) {
             p.bump();
             p.bump();
@@ -235,6 +291,15 @@ fn modifiers(p: &mut Parser<'_>, in_member: bool) -> bool {
     }
     m.complete(p, MODIFIERS);
     true
+}
+
+/// Reports the modifier here if it is one of those `seen` before it.
+fn check_repeated<'t>(p: &mut Parser<'t>, seen: &mut Vec<&'t str>) {
+    let word = p.text_at(p.pos());
+    if seen.contains(&word) {
+        p.error("repeated modifier");
+    }
+    seen.push(word);
 }
 
 fn annotation(p: &mut Parser<'_>) {
@@ -298,6 +363,9 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     // Constructors are told from methods without a type by it.
     let name = p.text_at(p.pos() + if p.at(AT) { 2 } else { 1 });
     let outer = p.type_name.replace(name);
+    if types::is_restricted(name) {
+        p.error(&format!("`{name}` cannot be the name of a type"));
+    }
     let kind = match p.current() {
         CLASS_KW => {
             p.bump();
@@ -305,7 +373,12 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
             if p.at(LT) {
                 types::type_params(p);
             }
-            type_list_clause(p, EXTENDS_CLAUSE);
+            if p.at(EXTENDS_KW) {
+                let clause = p.start();
+                p.bump();
+                types::type_(p);
+                clause.complete(p, EXTENDS_CLAUSE);
+            }
             type_list_clause(p, IMPLEMENTS_CLAUSE);
             type_list_clause(p, PERMITS_CLAUSE);
             class_body(p);
@@ -342,7 +415,9 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
             if p.at(LT) {
                 types::type_params(p);
             }
+            let start = p.pos();
             param_list(p);
+            check_components(p, start);
             type_list_clause(p, IMPLEMENTS_CLAUSE);
             class_body(p);
             RECORD_DECL
@@ -350,6 +425,25 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     };
     p.type_name = outer;
     m.complete(p, kind)
+}
+
+/// Reports what a record's components cannot have though a method's parameters
+/// can. They start at the `(` at token `start`.
+fn check_components(p: &mut Parser<'_>, start: usize) {
+    for i in start..p.pos() {
+        if p.kind_at(i) == FINAL_KW {
+            p.error_at_token(i, "a record component cannot have modifiers");
+        }
+        if p.kind_at(i) == L_BRACK && p.kind_at(i - 1) == IDENT && p.kind_at(i + 1) == R_BRACK {
+            let mut next = i;
+            while p.kind_at(next) == L_BRACK {
+                next += 2;
+            }
+            if matches!(p.kind_at(next), COMMA | R_PAREN) {
+                p.error_at_token(i, "the brackets of a record component go on its type");
+            }
+        }
+    }
 }
 
 /// An optional `extends`, `implements`, `permits` or `throws` clause.
@@ -408,6 +502,10 @@ fn enum_body(p: &mut Parser<'_>) {
     }
     let m = p.start();
     p.bump();
+    // `enum E {,}`
+    if p.at(COMMA) && matches!(p.nth(1), SEMI | R_BRACE) {
+        p.bump();
+    }
     while p.at(IDENT) || p.at(AT) {
         let constant = p.start();
         modifiers(p, true);
@@ -453,8 +551,12 @@ fn member(p: &mut Parser<'_>) {
         return;
     }
     let m = p.start();
+    let start = p.pos();
     let has_modifiers = modifiers(p, true);
     if p.at(L_BRACE) {
+        if has_modifiers && !(p.kind_at(start) == STATIC_KW && p.pos() == start + 1) {
+            p.error("an initializer can only be `static`");
+        }
         stmts::block(p);
         m.complete(p, INITIALIZER_BLOCK);
         return;
@@ -509,8 +611,9 @@ fn field_or_method(p: &mut Parser<'_>, m: Marker) {
     if p.at(LT) {
         types::type_params(p);
     }
+    let void = p.at(VOID_KW);
     types::type_or_void(p);
-    if p.at(IDENT) && p.nth(1) == L_PAREN {
+    if p.at(IDENT) && (void || p.nth(1) == L_PAREN) {
         p.expect_name();
         param_list(p);
         dims(p);
@@ -542,8 +645,11 @@ fn field_or_method(p: &mut Parser<'_>, m: Marker) {
 /// that is not used.
 pub(crate) const UNNAMED_NOT_ALLOWED: &str = "`_` cannot be used as a name here";
 
-fn declarators(p: &mut Parser<'_>) {
+/// Returns how many there are.
+fn declarators(p: &mut Parser<'_>) -> usize {
+    let mut count = 0;
     loop {
+        count += 1;
         let m = p.start();
         p.expect(IDENT);
         dims(p);
@@ -556,7 +662,7 @@ fn declarators(p: &mut Parser<'_>) {
         }
         m.complete(p, VARIABLE_DECLARATOR);
         if !p.eat(COMMA) {
-            break;
+            return count;
         }
     }
 }
@@ -573,14 +679,24 @@ fn param_list(p: &mut Parser<'_>) {
     p.expect(L_PAREN);
     if !p.at(R_PAREN) {
         loop {
+            let last = p.pos();
             param(p, false);
             if !p.eat(COMMA) {
                 break;
             }
+            check_varargs(p, last);
         }
     }
     p.expect(R_PAREN);
     m.complete(p, PARAM_LIST);
+}
+
+/// After the `,` that follows a parameter, which starts at token `start`: only
+/// the last can take any number of arguments.
+fn check_varargs(p: &mut Parser<'_>, start: usize) {
+    if let Some(i) = (start..p.pos()).find(|i| p.kind_at(*i) == ELLIPSIS) {
+        p.error_at_token(i, "only the last parameter can have `...`");
+    }
 }
 
 /// A formal parameter, record component, or receiver parameter. A lambda's
@@ -588,11 +704,20 @@ fn param_list(p: &mut Parser<'_>) {
 fn param(p: &mut Parser<'_>, unnamed: bool) {
     let m = p.start();
     modifiers(p, false);
-    types::type_(p);
+    if unnamed {
+        types::type_or_var(p);
+    } else {
+        types::type_(p);
+    }
+    let annotated = p.at(AT);
     while p.at(AT) {
         annotation(p); // annotations on a varargs ellipsis
     }
-    p.eat(ELLIPSIS);
+    let varargs = if annotated {
+        p.expect(ELLIPSIS)
+    } else {
+        p.eat(ELLIPSIS)
+    };
     if !p.eat(THIS_KW) {
         if unnamed {
             p.expect(IDENT);
@@ -602,6 +727,9 @@ fn param(p: &mut Parser<'_>, unnamed: bool) {
         if p.at(DOT) && p.nth(1) == THIS_KW {
             p.bump();
             p.bump();
+        }
+        if varargs && types::at_dim(p) {
+            p.error("expected `,` or `)`");
         }
         dims(p);
     }

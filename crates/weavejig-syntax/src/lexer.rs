@@ -80,6 +80,24 @@ impl Lexer<'_> {
         self.pos - start
     }
 
+    /// Lexes digits, with any underscores between them. `from` is where they
+    /// start and `start` where the number does. Returns whether there are any.
+    fn digits(&mut self, start: usize, from: usize, radix: u32) -> bool {
+        self.eat_while(|c| c.is_digit(radix.max(10)) || c == '_');
+        let text = &self.text[from..self.pos];
+        let (any, underscore) = (
+            !text.is_empty(),
+            text.starts_with('_') || text.ends_with('_'),
+        );
+        let foreign = text.contains(|c: char| c != '_' && !c.is_digit(radix));
+        if underscore {
+            self.error(start, "illegal underscore");
+        } else if foreign {
+            self.error(start, "illegal digit in a binary number");
+        }
+        any
+    }
+
     fn error(&mut self, start: usize, message: &str) {
         let range = TextRange::new(TextSize::new(start as u32), TextSize::new(self.pos as u32));
         self.errors.push(SyntaxError {
@@ -128,6 +146,7 @@ impl Lexer<'_> {
                     self.error(start, "empty character literal");
                 } else {
                     self.quoted(start, '\'', "unterminated character literal");
+                    self.check_char(start);
                 }
                 CHAR_LITERAL
             }
@@ -165,6 +184,7 @@ impl Lexer<'_> {
                     return;
                 }
                 Some('\\') => {
+                    let escape = self.pos;
                     self.pos += 1;
                     // `\u005c` is a backslash itself, and escapes what
                     // follows it: `'\u005c''` is `'\''`.
@@ -173,6 +193,7 @@ impl Lexer<'_> {
                         self.unicode_backslash();
                     } else if !matches!(self.peek(), None | Some('\n' | '\r')) {
                         self.bump();
+                        self.check_escape(escape);
                     }
                 }
                 Some(c) => {
@@ -182,6 +203,47 @@ impl Lexer<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Reports the escape sequence that starts at `escape` and whose first
+    /// character has just been taken if Java has no such sequence.
+    fn check_escape(&mut self, escape: usize) {
+        let known = "btnfrs\"'\\01234567";
+        let rest = &self.text[escape + 1..];
+        if rest.starts_with('u') {
+            let digits = rest.trim_start_matches('u');
+            if digits.len() < 4 || !digits.bytes().take(4).all(|b| b.is_ascii_hexdigit()) {
+                self.error(escape, "illegal unicode escape");
+            }
+        } else if !rest.starts_with(|c| known.contains(c)) {
+            self.error(escape, "illegal escape character");
+        }
+    }
+
+    /// Reports a character literal, which starts at `start` and has just been
+    /// taken, that holds more than one character.
+    fn check_char(&mut self, start: usize) {
+        let text = &self.text[start..self.pos];
+        let Some(inner) = text[1..].strip_suffix('\'') else {
+            return;
+        };
+        let one = match inner.strip_prefix('\\') {
+            Some(escape) if escape.starts_with(|c: char| c.is_digit(8)) => {
+                let most = if escape.starts_with(['0', '1', '2', '3']) {
+                    3
+                } else {
+                    2
+                };
+                escape.len() <= most && escape.chars().all(|c| c.is_digit(8))
+            }
+            // Unicode escapes can stand for any part of an escape sequence.
+            Some(escape) if escape.starts_with('u') => true,
+            Some(escape) => escape.chars().count() == 1,
+            None => inner.chars().map(char::len_utf16).sum::<usize>() == 1,
+        };
+        if !one {
+            self.error(start, "unclosed character literal");
         }
     }
 
@@ -198,7 +260,10 @@ impl Lexer<'_> {
                     return TEXT_BLOCK;
                 }
                 Some('\\') => {
-                    self.bump();
+                    let escape = self.pos - 1;
+                    if !matches!(self.bump(), None | Some('\n' | '\r')) {
+                        self.check_escape(escape);
+                    }
                 }
                 Some(_) => {}
             }
@@ -206,86 +271,91 @@ impl Lexer<'_> {
     }
 
     fn number(&mut self, start: usize, first: char) -> SyntaxKind {
-        let digits = |c: char| c.is_ascii_digit() || c == '_';
-        let hex_digits = |c: char| c.is_ascii_hexdigit() || c == '_';
-
         if first == '0' && matches!(self.peek(), Some('x' | 'X')) {
             self.pos += 1;
-            let mut any = self.eat_while(hex_digits) > 0;
-            let mut float = false;
-            if self.peek() == Some('.') {
-                self.pos += 1;
-                any |= self.eat_while(hex_digits) > 0;
-                float = true;
+            let mut any = self.digits(start, self.pos, 16);
+            let float = self.eat('.');
+            if float {
+                any |= self.digits(start, self.pos, 16);
             }
-            if matches!(self.peek(), Some('p' | 'P')) {
-                self.pos += 1;
-                if matches!(self.peek(), Some('+' | '-')) {
-                    self.pos += 1;
-                }
-                if self.eat_while(digits) == 0 {
-                    self.error(start, "malformed floating-point literal");
-                }
-                if matches!(self.peek(), Some('f' | 'F' | 'd' | 'D')) {
-                    self.pos += 1;
-                }
-                if !any {
-                    self.error(start, "hexadecimal numbers must contain at least one digit");
-                }
+            if !any {
+                self.error(start, "hexadecimal numbers must contain at least one digit");
+            }
+            if self.exponent(start, ['p', 'P']) {
+                self.eat_any(['f', 'F', 'd', 'D']);
                 return FLOAT_LITERAL;
             }
             if float {
                 self.error(start, "malformed floating-point literal");
                 return FLOAT_LITERAL;
             }
-            if !any {
-                self.error(start, "hexadecimal numbers must contain at least one digit");
-            }
-            if matches!(self.peek(), Some('l' | 'L')) {
-                self.pos += 1;
-            }
+            self.eat_any(['l', 'L']);
             return INT_LITERAL;
         }
 
         if first == '0' && matches!(self.peek(), Some('b' | 'B')) {
             self.pos += 1;
-            if self.eat_while(digits) == 0 {
+            if !self.digits(start, self.pos, 2) {
                 self.error(start, "binary numbers must contain at least one digit");
             }
-            if matches!(self.peek(), Some('l' | 'L')) {
-                self.pos += 1;
-            }
+            self.eat_any(['l', 'L']);
             return INT_LITERAL;
         }
 
         let mut float = first == '.';
-        self.eat_while(digits);
-        if !float && self.peek() == Some('.') {
-            self.pos += 1;
-            self.eat_while(digits);
+        self.digits(start, start + usize::from(float), 10);
+        if !float && self.eat('.') {
+            self.digits(start, self.pos, 10);
             float = true;
         }
-        if matches!(self.peek(), Some('e' | 'E')) {
-            self.pos += 1;
-            if matches!(self.peek(), Some('+' | '-')) {
-                self.pos += 1;
-            }
-            if self.eat_while(digits) == 0 {
-                self.error(start, "malformed floating-point literal");
-            }
-            float = true;
-        }
-        if matches!(self.peek(), Some('f' | 'F' | 'd' | 'D')) {
-            self.pos += 1;
-            float = true;
-        }
+        float |= self.exponent(start, ['e', 'E']);
+        let digits = start..self.pos;
+        let single = matches!(self.peek(), Some('f' | 'F'));
+        float |= self.eat_any(['f', 'F', 'd', 'D']);
         if float {
+            self.check_float(start, &self.text[digits].replace('_', ""), single);
             return FLOAT_LITERAL;
         }
-        if matches!(self.peek(), Some('l' | 'L')) {
-            self.pos += 1;
+        self.eat_any(['l', 'L']);
+        if first == '0' && self.text[digits].contains(['8', '9']) {
+            self.error(start, "illegal digit in an octal number");
         }
         INT_LITERAL
+    }
+
+    fn eat_any<const N: usize>(&mut self, chars: [char; N]) -> bool {
+        chars.into_iter().any(|c| self.eat(c))
+    }
+
+    /// Lexes the exponent of a floating-point number, if there is one.
+    fn exponent(&mut self, start: usize, markers: [char; 2]) -> bool {
+        if !self.eat_any(markers) {
+            return false;
+        }
+        self.eat_any(['+', '-']);
+        if !self.digits(start, self.pos, 10) {
+            self.error(start, "malformed floating-point literal");
+        }
+        true
+    }
+
+    /// Reports a decimal floating-point number that rounds to infinity, or to
+    /// zero when it is not zero.
+    fn check_float(&mut self, start: usize, digits: &str, single: bool) {
+        let value = if single {
+            digits.parse::<f32>().map(f64::from)
+        } else {
+            digits.parse::<f64>()
+        };
+        let Ok(value) = value else {
+            return;
+        };
+        let mantissa = digits.split(['e', 'E']).next().unwrap_or_default();
+        if value.is_infinite() {
+            self.error(start, "floating-point number too large");
+        } else if value == 0.0 && mantissa.contains(|c| ('1'..='9').contains(&c)) {
+            self.error(start, "floating-point number too small");
+        }
     }
 
     fn punctuation(&mut self, start: usize, first: char) -> SyntaxKind {

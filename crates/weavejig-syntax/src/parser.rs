@@ -49,6 +49,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) type_name: Option<&'t str>,
     /// Set while parsing `case` labels, where `x -> ...` is not a lambda.
     pub(crate) no_lambda: bool,
+    /// Set from a `-` to the integer literal right after it.
+    pub(crate) negated: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -75,6 +77,7 @@ impl<'t> Parser<'t> {
             skipped_to: None,
             type_name: None,
             no_lambda: false,
+            negated: false,
         }
     }
 
@@ -173,9 +176,22 @@ impl<'t> Parser<'t> {
         self.expect(IDENT)
     }
 
+    /// Whether an error was reported at or after the token with this index.
+    pub(crate) fn has_error_since(&self, i: usize) -> bool {
+        let start = self.ranges.get(i).map(|range| range.start());
+        self.errors
+            .last()
+            .is_some_and(|last| start.is_some_and(|start| last.range.end() >= start))
+    }
+
     /// Reports an error at the current token.
     pub(crate) fn error(&mut self, message: &str) {
-        let range = match self.ranges.get(self.pos) {
+        self.error_at_token(self.pos, message);
+    }
+
+    /// Reports an error at the token with this index.
+    pub(crate) fn error_at_token(&mut self, i: usize, message: &str) {
+        let range = match self.ranges.get(i) {
             Some(range) => *range,
             None => TextRange::empty(TextSize::new(self.text.len() as u32)),
         };

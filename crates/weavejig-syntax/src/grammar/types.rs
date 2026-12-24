@@ -20,6 +20,29 @@ pub(super) fn type_(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     Some(ty)
 }
 
+/// The type of a local variable, a lambda parameter or a component of a record
+/// pattern, which can be `var`.
+pub(super) fn type_or_var(p: &mut Parser<'_>) {
+    if p.at_word("var") && !matches!(p.nth(1), DOT | LT) {
+        let m = p.start();
+        p.bump();
+        m.complete(p, NAMED_TYPE);
+        if at_dim(p) || p.at(ELLIPSIS) || (p.at(IDENT) && p.nth(1) == L_BRACK) {
+            p.error("`var` cannot be the element type of an array");
+            while at_dim(p) {
+                dim(p);
+            }
+        }
+        return;
+    }
+    type_(p);
+}
+
+/// Words that can name a variable or a method but not a type.
+pub(super) fn is_restricted(word: &str) -> bool {
+    matches!(word, "var" | "yield" | "record" | "sealed" | "permits")
+}
+
 /// Whether `[` comes next, possibly after annotations: `int @Nullable []`.
 pub(super) fn at_bracket(p: &Parser<'_>) -> bool {
     p.kind_at(la_annotations(p, p.pos())) == L_BRACK
@@ -51,8 +74,17 @@ pub(super) fn type_or_void(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     type_(p)
 }
 
-/// A primitive or class type without array dimensions, as after `new`.
-pub(super) fn type_no_dims(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+/// A primitive or class type without array dimensions.
+fn type_no_dims(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    element_type(p, false)
+}
+
+/// The type after `new`, without array dimensions. It can end in `<>`.
+pub(super) fn created_type(p: &mut Parser<'_>) {
+    element_type(p, true);
+}
+
+fn element_type(p: &mut Parser<'_>, diamond: bool) -> Option<CompletedMarker> {
     if !p.enter() {
         return None;
     }
@@ -66,10 +98,21 @@ pub(super) fn type_no_dims(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         p.bump();
         Some(m.complete(p, PRIMITIVE_TYPE))
     } else if p.at(IDENT) {
+        let word = p.text_at(p.pos());
+        if is_restricted(word) && p.nth(1) != DOT {
+            p.error(&format!("`{word}` is not allowed as a type"));
+        }
         loop {
             p.bump();
             if p.at(LT) {
-                type_args(p);
+                if diamond && p.nth(1) == GT && p.nth(2) != DOT {
+                    let m = p.start();
+                    p.bump();
+                    p.bump();
+                    m.complete(p, TYPE_ARGS);
+                } else {
+                    type_args(p);
+                }
             }
             if p.at(DOT) && matches!(p.nth(1), IDENT | AT) {
                 p.bump();
@@ -101,22 +144,23 @@ pub(super) fn type_no_dims(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 pub(super) fn type_args(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump();
-    if !p.at(GT) {
-        loop {
-            if p.at(QUESTION) {
-                let wildcard = p.start();
+    loop {
+        if p.at(QUESTION) || (p.at(AT) && p.kind_at(la_annotations(p, p.pos())) == QUESTION) {
+            let wildcard = p.start();
+            while p.at(AT) {
+                annotation(p);
+            }
+            p.bump();
+            if p.at(EXTENDS_KW) || p.at(SUPER_KW) {
                 p.bump();
-                if p.at(EXTENDS_KW) || p.at(SUPER_KW) {
-                    p.bump();
-                    type_(p);
-                }
-                wildcard.complete(p, WILDCARD_TYPE);
-            } else {
                 type_(p);
             }
-            if !p.eat(COMMA) {
-                break;
-            }
+            wildcard.complete(p, WILDCARD_TYPE);
+        } else {
+            type_(p);
+        }
+        if !p.eat(COMMA) {
+            break;
         }
     }
     p.expect(GT);

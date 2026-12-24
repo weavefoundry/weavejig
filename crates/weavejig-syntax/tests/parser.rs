@@ -83,7 +83,7 @@ fn declaration_or_expression() {
             VARIABLE_DECLARATOR
         ]
     );
-    assert_eq!(kinds_in_method("a < b;").first(), Some(&EXPR_STMT));
+    assert_eq!(kinds_in_method("a(b < c);")[0], EXPR_STMT);
 }
 
 #[test]
@@ -200,14 +200,15 @@ fn casts_lambdas_and_parens() {
 #[test]
 fn calls_and_references() {
     assert_eq!(
-        kinds_in_method("a.b(c).d;"),
+        kinds_in_method("a.b(c).d();"),
         [
             EXPR_STMT,
-            FIELD_ACCESS,
+            METHOD_CALL,
             METHOD_CALL,
             NAME_EXPR,
             ARG_LIST,
-            NAME_EXPR
+            NAME_EXPR,
+            ARG_LIST
         ]
     );
     assert_eq!(
@@ -406,4 +407,200 @@ fn deep_nesting_does_not_overflow() {
     // Long chains are loops, not recursion, so they are fine at any length.
     let text = format!("class C {{ int x = 1{}; }}", " + 1".repeat(depth));
     assert!(weavejig_syntax::parse(&text).is_ok());
+}
+
+/// What reads well enough but `javac` does not take: each of these was checked
+/// against it.
+#[test]
+fn rejects_what_javac_rejects_in_a_method() {
+    for statement in [
+        // Not a statement.
+        "a;",
+        "(a);",
+        "a[0];",
+        "this.x;",
+        "a.b(1) > c;",
+        "(a++);",
+        "-a;",
+        "!f();",
+        "a::b;",
+        "a++.b();",
+        "List<List<A> a = b;",
+        "a ? b : c;",
+        "new A[3];",
+        "\"a\".b;",
+        "this;",
+        "int;",
+        "for (;; i) {}",
+        "switch (a) { case 1 -> b; }",
+        "switch (a) { default -> 1; }",
+        // Not a statement of its own.
+        "if (a) int x = 1;",
+        "for (;;) int x;",
+        "while (a) class B {}",
+        "a: int x;",
+        // Resources.
+        "try (a = new A()) {}",
+        "try (a()) {}",
+        // `<>` and arrays.
+        "A<> a;",
+        "a = (A<>) b;",
+        "a = new A<B<>>();",
+        "a = new A<>[1];",
+        "a = A<>::new;",
+        "a = new A[];",
+        "a = new int[][3];",
+        "a = new int[3] {1};",
+        "a = A<B>.class;",
+        // `var` and the other words that cannot be types.
+        "var x = 1, y = 2;",
+        "var[] x = a;",
+        "var x[] = a;",
+        "a = (var) b;",
+        "a = b instanceof var c;",
+        "switch (a) { case var x -> f(); }",
+        "f((var a, int b) -> 1);",
+        "f((var... a) -> 1);",
+        "record x = 1;",
+        "sealed x = 1;",
+        "yield x[];",
+        // Labels.
+        "switch (a) { case default -> f(); }",
+        "switch (a) { case 1 when b -> f(); }",
+        // `super`, `this` and `void`.
+        "a = super;",
+        "a = A.super;",
+        "a.this();",
+        "void.foo();",
+        // Modifiers.
+        "public int x;",
+        "static int x;",
+        "private class B {}",
+        "int _;",
+        // Literals.
+        "a = 09;",
+        "a = 0b2;",
+        "a = 1_;",
+        "a = 0x_1;",
+        "a = 'ab';",
+        "a = \"\\q\";",
+        "a = 1e999;",
+        "a = 1e-999;",
+        "a = 2147483648;",
+        "a = b -2147483648;",
+        "a = 0x1FFFFFFFF;",
+        "a = 9223372036854775808L;",
+    ] {
+        rejects(&format!("class C {{ void m() {{ {statement} }} }}"));
+    }
+}
+
+#[test]
+fn rejects_what_javac_rejects_in_a_declaration() {
+    for text in [
+        "class C extends A, B {}",
+        "class C extends A<> {}",
+        "class C<T extends A<>> {}",
+        "class var {}",
+        "class record {}",
+        "class yield {}",
+        "enum E { , A }",
+        "enum E { A B }",
+        "record R(int a[]) {}",
+        "record R(final int a) {}",
+        "class C { var x; }",
+        "class C { var f() {} }",
+        "class C { void f(var x) {} }",
+        "class C { A<var> x; }",
+        "class C { void x; }",
+        "class C { public {} }",
+        "class C { void f(int... a, int b) {} }",
+        "class C { void f(int... a[]) {} }",
+        "class C { void f(A @B c) {} }",
+        "import a;",
+        "import static a;",
+        "public package a;",
+        "module m { requires .a; }",
+        "module m { requires static static a; }",
+        "module m { provides a; }",
+        "module m { exports a with b; }",
+        "module m { uses a, b; }",
+        "module m { foo a; }",
+    ] {
+        rejects(text);
+    }
+}
+
+#[test]
+fn accepts_what_is_close_to_that() {
+    for statement in [
+        "a++;",
+        "--a;",
+        "a = b;",
+        "f();",
+        "new A();",
+        "a.new B();",
+        "this.f();",
+        "super.f();",
+        "for (i = 0, j++; ; i--, f()) {}",
+        "x = switch (a) { default -> 1; };",
+        "switch (a) { case 1 -> f(); default -> throw b; }",
+        "switch (a) { case null, default -> f(); }",
+        "switch (a) { case A(var x) when x -> f(); }",
+        "a: for (;;) {}",
+        "if (a) { int x; }",
+        "try (a; b.c; this.d; var e = f()) {}",
+        "a = new A<>() {};",
+        "a = b.new C<>();",
+        "a = new int[3][][];",
+        "a = new int[][] {{1}};",
+        "a = A.super::f;",
+        "a = int[].class;",
+        "var x = 1;",
+        "final var x = 1;",
+        "var = 1;",
+        "f((var a, var b) -> 1);",
+        "record.foo(1);",
+        "a = record.class;",
+        "yield[1] = 2;",
+        "int _ = 1;",
+        "A<@B ? extends C> a;",
+        "abstract class B {}",
+        "final @A int x;",
+        "enum E {}",
+        "a = 0;",
+        "a = 0_7;",
+        "a = 1__0;",
+        "a = 09.5;",
+        "a = 08f;",
+        "a = -2147483648;",
+        "a = - 2147483648;",
+        "a = 0xFFFFFFFF;",
+        "a = -9223372036854775808L;",
+        "a = 0e0;",
+        "a = 0x1.8p1;",
+        "a = 1.e3;",
+        "a = .5f;",
+        "a = \"\\s\\377\\u0041\\\"\";",
+        "a = '\\u0041';",
+        "a = '\\377';",
+        "a = 'é';",
+    ] {
+        accepts(&format!("class C {{ void m() {{ {statement} }} }}"));
+    }
+    for text in [
+        "class C { <T> C() { <T>this(); } }",
+        "class C { static {} {} }",
+        "enum E { , }",
+        "class C { int var, record, yield; }",
+        "class C { void f(int[]... a) {} }",
+        "class C { void f(A @B... c) {} }",
+        "record R(@A int[] a, int... b) {}",
+        "sealed enum E {}",
+        "module m { requires transitive; }",
+        "module m { requires static transitive a.b; }",
+        "open module m { exports a.b to c, d; opens a; uses a.B; provides a.B with c.D, e.F; }",
+    ] {
+        accepts(text);
+    }
 }
