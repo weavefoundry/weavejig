@@ -95,8 +95,8 @@ pub fn between(old: &str, new: &str) -> Vec<Edit> {
 
 /// Of the edits that make `new`, which is `old` with another layout, those
 /// that change something from one of the given lines, counted from 1, to
-/// another. What moved from
-/// one place to another is changed in both or in neither.
+/// another. What moved from one place to another is changed in both or in
+/// neither.
 pub fn layout_edits(old: &str, new: &str, lines: &[(u32, u32)]) -> Vec<Edit> {
     let hunks = hunks(old, new);
     let mut edits = Vec::new();

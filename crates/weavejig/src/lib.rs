@@ -9,3 +9,4 @@ pub mod edits;
 pub mod files;
 pub mod migrate;
 pub mod output;
+pub mod reference;
