@@ -2,6 +2,7 @@
 
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
+use weavejig::reference;
 use weavejig_linter::{OptionDefault, RuleMeta, all_rules};
 
 use super::EXIT_OK;
@@ -97,9 +98,7 @@ fn description(meta: &RuleMeta) -> String {
             out.push_str(&format!(
                 "    {} = {}\n        {}\n",
                 option.name,
-                default(&option.default)
-                    .to_string()
-                    .replace("\",\"", "\", \""),
+                reference::default(&option.default),
                 option.help
             ));
         }
@@ -107,7 +106,6 @@ fn description(meta: &RuleMeta) -> String {
     out
 }
 
-/// As JSON and, for these types, TOML write it.
 fn default(default: &OptionDefault) -> serde_json::Value {
     match default {
         OptionDefault::Bool(value) => serde_json::json!(value),

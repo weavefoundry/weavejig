@@ -1020,21 +1020,13 @@ fn language_server() {
 }
 
 #[test]
-fn readme_lists_every_rule() {
-    let readme =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md")).unwrap();
-    let dir = project("readme_rules", &[]);
-    let output = weavejig(&dir, &["rules", "--output-format", "json"]);
-    let rules: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
-    for rule in rules.as_array().unwrap() {
-        let id = rule["id"].as_str().unwrap();
-        let row = readme
-            .lines()
-            .find(|line| line.starts_with(&format!("| `{id}` |")))
-            .unwrap_or_else(|| panic!("README.md has no row for `{id}` in its table of rules"));
-        // The row says the same as the rule about its default and its fix.
-        let cells: Vec<&str> = row.split('|').map(str::trim).collect();
-        assert_eq!(cells[3] == "yes", rule["default"] == true, "{id}: default");
-        assert_eq!(cells[4] == "yes", rule["fixable"] == true, "{id}: fix");
-    }
+fn the_reference_of_rules_is_up_to_date() {
+    use weavejig::reference::{MARKER, rules_markdown};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/rules.md");
+    let text = fs::read_to_string(path).unwrap();
+    let (_, rules) = text.split_once(MARKER).unwrap();
+    assert!(
+        rules == rules_markdown(),
+        "run `cargo xtask docs` to bring docs/rules.md up to date"
+    );
 }

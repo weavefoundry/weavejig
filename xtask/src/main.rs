@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
+use weavejig::reference::{MARKER, rules_markdown};
+
 use crate::manifest::{Manifest, repo_root};
 
 /// See `STACK_SIZE` in the `weavejig` binary.
@@ -76,6 +78,8 @@ enum Task {
         /// A Java file
         file: PathBuf,
     },
+    /// Bring the list of rules in `docs/rules.md` up to date
+    Docs,
     /// Download what scoring needs into `.weavejig/`
     Fetch {
         what: FetchTarget,
@@ -150,6 +154,15 @@ fn run(cli: Cli) -> Result<()> {
                 use_cache: !no_cache,
             };
             score(&manifest, &set, corpus, &options)
+        }
+        Task::Docs => {
+            let path = repo_root().join("docs/rules.md");
+            let text = std::fs::read_to_string(&path)?;
+            let Some((introduction, _)) = text.split_once(MARKER) else {
+                bail!("{} lost its marker, {MARKER}", path.display());
+            };
+            std::fs::write(&path, introduction.to_string() + MARKER + &rules_markdown())?;
+            Ok(())
         }
         Task::Scramble { file } => {
             let text = std::fs::read_to_string(&file)
