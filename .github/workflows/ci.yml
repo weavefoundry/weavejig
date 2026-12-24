@@ -61,7 +61,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
       - name: Download google-java-format, Checkstyle and PMD
         run: cargo xtask fetch references
       # The smoke corpus is small; this checks that the harness works end to

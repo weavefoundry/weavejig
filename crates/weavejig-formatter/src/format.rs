@@ -19,7 +19,7 @@ use crate::doc::{
     Doc, Tag, concat, fill_break, group, group_if, indent, indent_if, next_line_if_fits, space,
     tagged_group, text,
 };
-use crate::imports::import_name;
+use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
 
 pub(crate) struct Formatter<'a> {
@@ -131,9 +131,11 @@ impl<'a> Formatter<'a> {
     pub(crate) fn new(root: &SyntaxNode, options: &'a FormatOptions) -> Formatter<'a> {
         let type_annotations = root
             .children()
-            .filter(|child| child.kind() == IMPORT_DECL)
+            .filter(is_import)
             .map(|import| import_name(&import))
-            .filter(|(is_static, name)| !is_static && TYPE_ANNOTATIONS.contains(&name.as_str()))
+            .filter(|(kind, name)| {
+                *kind == ImportKind::Type && TYPE_ANNOTATIONS.contains(&name.as_str())
+            })
             .filter_map(|(_, name)| name.rsplit('.').next().map(str::to_string))
             .collect();
         let source = root.text().to_string();
@@ -276,7 +278,7 @@ impl<'a> Formatter<'a> {
                 }
             } else if newlines_after >= 2 && !(comment.is_javadoc() && before.is_some()) {
                 docs.push(Doc::BlankLine);
-            } else if newlines_after >= 1 || comment.is_line {
+            } else if newlines_after >= 1 || comment.is_line || comment.is_javadoc() {
                 docs.push(Doc::HardLine);
             } else if !matches!(before, Some(COMMA | SEMI | R_PAREN | R_BRACK)) {
                 docs.push(space());
@@ -447,14 +449,17 @@ impl<'a> Formatter<'a> {
 
     fn compilation_unit(&self, root: &SyntaxNode) -> Doc {
         let children: Vec<SyntaxNode> = root.children().collect();
-        let imports: Vec<&SyntaxNode> = children
+        let imports: Vec<&SyntaxNode> = children.iter().filter(|child| is_import(child)).collect();
+        // The members of a compact source file are spaced like those of a
+        // class.
+        let compact = children
             .iter()
-            .filter(|child| child.kind() == IMPORT_DECL)
-            .collect();
+            .any(|child| matches!(child.kind(), FIELD_DECL | METHOD_DECL));
         let mut docs = Vec::new();
         let mut imports_done = false;
+        let mut previous: Option<&SyntaxNode> = None;
         for child in &children {
-            if child.kind() == IMPORT_DECL {
+            if is_import(child) {
                 if !imports_done {
                     docs.push(Doc::BlankLine);
                     docs.push(self.imports(&imports));
@@ -462,8 +467,12 @@ impl<'a> Formatter<'a> {
                 }
                 continue;
             }
-            docs.push(Doc::BlankLine);
+            docs.push(match previous {
+                Some(previous) if compact => self.member_separator(Some(previous), child),
+                _ => Doc::BlankLine,
+            });
             docs.push(self.with_comments(&NodeOrToken::Node(child.clone())));
+            previous = Some(child);
         }
         for comment in &self.comments.at_end {
             docs.push(if comment.newlines_before >= 2 {
@@ -476,8 +485,9 @@ impl<'a> Formatter<'a> {
         concat(docs)
     }
 
-    /// Imports in google-java-format order: static imports, a blank line,
-    /// then the rest; each block sorted by name, duplicates removed.
+    /// Imports in google-java-format order: static imports, module imports,
+    /// then the rest, with a blank line between; each block sorted by name,
+    /// duplicates removed.
     fn imports(&self, imports: &[&SyntaxNode]) -> Doc {
         let mut docs = Vec::new();
         // Comments above the first import usually describe the file or the
@@ -489,28 +499,28 @@ impl<'a> Formatter<'a> {
         self.skip_leading
             .set(first.map(|first| first.text_range().start()));
 
-        let mut entries: Vec<(bool, String, &SyntaxNode)> = imports
+        let mut entries: Vec<(ImportKind, String, &SyntaxNode)> = imports
             .iter()
             .map(|import| {
-                let (is_static, name) = import_name(import);
-                (!is_static, name, *import)
+                let (kind, name) = import_name(import);
+                (kind, name, *import)
             })
             .collect();
         entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         entries.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
 
-        let mut previous_static = None;
-        for (non_static, _, import) in entries {
-            let changed_block = previous_static.is_some_and(|previous| previous != non_static);
-            previous_static = Some(non_static);
+        let mut previous_kind = None;
+        for (kind, _, import) in entries {
+            let changed_block = previous_kind.is_some_and(|previous| previous != kind);
+            previous_kind = Some(kind);
             if !changed_block {
                 docs.push(Doc::HardLine);
                 docs.push(self.generic(import));
                 continue;
             }
             // Comments between imports belong to the import above them (see
-            // `imports`), so those before the first non-static import stay
-            // with the static ones, above the blank line.
+            // `imports`), so those before the first of a block stay with the
+            // block before, above the blank line.
             let start = first_token(import).map(|token| token.text_range().start());
             if let Some(start) = start.filter(|start| self.skip_leading.get() != Some(*start))
                 && let Some(trivia) = self.comments.of(start)
@@ -1137,28 +1147,15 @@ impl<'a> Formatter<'a> {
                 }
                 NodeOrToken::Node(member) => member,
             };
-            // Enum constants, and fields without Javadoc or annotation lines,
-            // may be packed together or spaced out as the author chose;
-            // everything else gets a blank line.
-            let separator = match previous.as_ref().map(|p| (p.kind(), p)) {
-                // A blank line before the first enum constant is dropped,
-                // unless a comment comes first.
-                None if in_enum && !self.has_leading_comments(member) => Doc::HardLine,
-                None => self.separator(member),
-                Some((ENUM_CONSTANT, _)) if member.kind() == ENUM_CONSTANT => {
-                    self.separator(member)
-                }
-                Some((ENUM_CONSTANT | FIELD_DECL, previous))
-                    if member.kind() == FIELD_DECL
-                        && !self.is_spaced_out(previous)
-                        && !self.is_spaced_out(member) =>
-                {
-                    self.separator(member)
-                }
-                Some((EMPTY_DECL, _)) if member.kind() == EMPTY_DECL => self.separator(member),
-                Some(_) => Doc::BlankLine,
-            };
-            body.push(separator);
+            // A blank line before the first enum constant is dropped, unless
+            // a comment comes first.
+            body.push(
+                if previous.is_none() && in_enum && !self.has_leading_comments(member) {
+                    Doc::HardLine
+                } else {
+                    self.member_separator(previous.as_ref(), member)
+                },
+            );
             body.push(self.with_comments(&NodeOrToken::Node(member.clone())));
             previous = Some(member.clone());
         }
@@ -1169,6 +1166,28 @@ impl<'a> Formatter<'a> {
             Doc::HardLine,
             self.token_without_leading(close),
         ]))
+    }
+
+    /// What goes between a member of a class and the one before it. Enum
+    /// constants, and fields without Javadoc or annotation lines, may be
+    /// packed together or spaced out as the author chose; everything else
+    /// gets a blank line.
+    fn member_separator(&self, previous: Option<&SyntaxNode>, member: &SyntaxNode) -> Doc {
+        let Some(previous) = previous else {
+            return self.separator(member);
+        };
+        let as_written = match (previous.kind(), member.kind()) {
+            (ENUM_CONSTANT, ENUM_CONSTANT) | (EMPTY_DECL, EMPTY_DECL) => true,
+            (ENUM_CONSTANT | FIELD_DECL, FIELD_DECL) => {
+                !self.is_spaced_out(previous) && !self.is_spaced_out(member)
+            }
+            _ => false,
+        };
+        if as_written {
+            self.separator(member)
+        } else {
+            Doc::BlankLine
+        }
     }
 
     /// Whether a field always has blank lines around it: one with Javadoc,

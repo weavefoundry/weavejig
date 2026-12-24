@@ -10,7 +10,7 @@
 //!   `@see Name#member(Name)`, and so on). Javadoc elsewhere, ordinary
 //!   comments, `{@code Name}`, member names (`x.Name`) and the names
 //!   declarations introduce do not count.
-//! - Wildcard imports always stay. Non-static imports from `java.lang` or
+//! - Wildcard and module imports always stay. Non-static imports from `java.lang` or
 //!   from the file's own package always go, used or not.
 //! - Each import carries the comments that follow it: a `//` comment on its
 //!   line, then `//` comments that start in the first column of each line
@@ -67,18 +67,39 @@ const DOCUMENTED: [SyntaxKind; 11] = [
     ENUM_CONSTANT,
 ];
 
-/// The dotted name an import declaration names, and whether it is static.
-pub(crate) fn import_name(import: &SyntaxNode) -> (bool, String) {
-    let mut is_static = false;
+/// The kinds of import, in the order their blocks come in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ImportKind {
+    /// `import static a.B.c;`
+    Static,
+    /// `import module a.b;`
+    Module,
+    /// `import a.B;`
+    Type,
+}
+
+/// Whether `node` is an import declaration of any kind.
+pub(crate) fn is_import(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), IMPORT_DECL | MODULE_IMPORT_DECL)
+}
+
+/// The kind of an import declaration and the dotted name it names.
+pub(crate) fn import_name(import: &SyntaxNode) -> (ImportKind, String) {
+    let mut kind = ImportKind::Type;
     let mut name = String::new();
-    for element in significant_children(import) {
-        match element.kind() {
-            IMPORT_KW | SEMI => {}
-            STATIC_KW => is_static = true,
-            _ => name.push_str(&element.to_string()),
+    if import.kind() == MODULE_IMPORT_DECL {
+        kind = ImportKind::Module;
+        name.extend(child_node(import, NAME).map(|name| name.to_string()));
+    } else {
+        for element in significant_children(import) {
+            match element.kind() {
+                IMPORT_KW | SEMI => {}
+                STATIC_KW => kind = ImportKind::Static,
+                _ => name.push_str(&element.to_string()),
+            }
         }
     }
-    (is_static, name.split_whitespace().collect())
+    (kind, name.split_whitespace().collect())
 }
 
 /// The package the file declares.
@@ -95,9 +116,9 @@ pub(crate) fn package_name(root: &SyntaxNode) -> Option<String> {
 
 /// Whether an import does nothing: it imports a class, or every class, from
 /// `java.lang` or from the file's own package, which are in scope anyway.
-pub(crate) fn is_redundant(is_static: bool, name: &str, package: Option<&str>) -> bool {
+pub(crate) fn is_redundant(kind: ImportKind, name: &str, package: Option<&str>) -> bool {
     match name.rsplit_once('.') {
-        Some((qualifier, _)) if !is_static => {
+        Some((qualifier, _)) if kind == ImportKind::Type => {
             qualifier == "java.lang" || Some(qualifier) == package
         }
         _ => false,
@@ -118,7 +139,7 @@ pub(crate) fn code_names(root: &SyntaxNode) -> HashSet<String> {
             continue;
         };
         let in_header = parent.ancestors().any(|node| {
-            node.kind() == IMPORT_DECL
+            is_import(&node)
                 || (node.kind() == NAME && node.parent().is_some_and(|p| p.kind() == PACKAGE_DECL))
         });
         let is_member = prev_significant_token(&token)
@@ -214,7 +235,7 @@ fn leading_identifier(text: &str) -> Option<String> {
 
 /// An import declaration and the comments that travel with it.
 struct Entry {
-    is_static: bool,
+    kind: ImportKind,
     name: String,
     /// The declaration as written, `import` to `;`.
     range: TextRange,
@@ -265,10 +286,7 @@ fn trailing(semi: &SyntaxToken) -> (Vec<(bool, String)>, TextSize, Option<Syntax
 
 /// The edits that remove unused imports and sort the import section.
 pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
-    let imports: Vec<SyntaxNode> = root
-        .children()
-        .filter(|child| child.kind() == IMPORT_DECL)
-        .collect();
+    let imports: Vec<SyntaxNode> = root.children().filter(is_import).collect();
     if imports.is_empty() {
         return Vec::new();
     }
@@ -283,9 +301,10 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
         let (Some(first), Some(semi)) = (first_token(import), last_token(import)) else {
             return Vec::new();
         };
-        let (is_static, name) = import_name(import);
-        let keep = !is_redundant(is_static, &name, package.as_deref())
-            && (name.ends_with('*')
+        let (kind, name) = import_name(import);
+        let keep = !is_redundant(kind, &name, package.as_deref())
+            && (kind == ImportKind::Module
+                || name.ends_with('*')
                 || name
                     .rsplit('.')
                     .next()
@@ -297,7 +316,7 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
         }
         section_end = end;
         entries.push(Entry {
-            is_static,
+            kind,
             name,
             range: TextRange::new(first.text_range().start(), semi.text_range().end()),
             comments,
@@ -330,12 +349,12 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
             None => top.extend(moved),
         }
     }
-    kept.sort_by(|a, b| (!a.is_static, &a.name).cmp(&(!b.is_static, &b.name)));
+    kept.sort_by(|a, b| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
     // Of duplicates, the first stays, and keeps the comments of the others.
     let mut unique: Vec<Entry> = Vec::new();
     for entry in kept {
         match unique.last_mut() {
-            Some(last) if last.is_static == entry.is_static && last.name == entry.name => {
+            Some(last) if last.kind == entry.kind && last.name == entry.name => {
                 last.comments.extend(
                     entry
                         .comments
@@ -355,7 +374,7 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
     for (i, entry) in unique.iter().enumerate() {
         if i > 0 {
             out.push('\n');
-            if unique[i - 1].is_static != entry.is_static {
+            if unique[i - 1].kind != entry.kind {
                 out.push('\n');
             }
         }

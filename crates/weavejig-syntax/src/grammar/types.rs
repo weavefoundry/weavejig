@@ -230,7 +230,7 @@ pub(super) fn la_matching_paren(p: &Parser<'_>, mut i: usize) -> Option<usize> {
 
 /// If balanced type arguments start at the `<` at token `i`, returns the
 /// index just past the closing `>`.
-fn la_type_args(p: &Parser<'_>, mut i: usize) -> Option<usize> {
+pub(super) fn la_type_args(p: &Parser<'_>, mut i: usize) -> Option<usize> {
     let mut depth = 0u32;
     loop {
         match p.kind_at(i) {
@@ -241,8 +241,16 @@ fn la_type_args(p: &Parser<'_>, mut i: usize) -> Option<usize> {
                     return Some(i + 1);
                 }
             }
-            IDENT | DOT | COMMA | QUESTION | EXTENDS_KW | SUPER_KW | AMP | L_BRACK | R_BRACK
-            | AT => {}
+            // With its arguments: `List<@Size(max = 3) String>`.
+            AT => {
+                let end = la_annotations(p, i);
+                if end == i {
+                    return None;
+                }
+                i = end;
+                continue;
+            }
+            IDENT | DOT | COMMA | QUESTION | EXTENDS_KW | SUPER_KW | AMP | L_BRACK | R_BRACK => {}
             kind if kind.is_primitive_type() => {}
             _ => return None,
         }

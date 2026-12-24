@@ -42,6 +42,11 @@ pub(crate) struct Parser<'t> {
     events: Vec<Event>,
     errors: Vec<SyntaxError>,
     depth: u32,
+    /// Where the last run of skipped tokens ended.
+    skipped_to: Option<usize>,
+    /// The name of the type whose members are being parsed; `None` in the
+    /// body of an anonymous class.
+    pub(crate) type_name: Option<&'t str>,
     /// Set while parsing `case` labels, where `x -> ...` is not a lambda.
     pub(crate) no_lambda: bool,
 }
@@ -67,6 +72,8 @@ impl<'t> Parser<'t> {
             events: Vec::new(),
             errors: Vec::new(),
             depth: 0,
+            skipped_to: None,
+            type_name: None,
             no_lambda: false,
         }
     }
@@ -158,6 +165,14 @@ impl<'t> Parser<'t> {
         false
     }
 
+    /// Consumes an identifier that names something, which `_` does not.
+    pub(crate) fn expect_name(&mut self) -> bool {
+        if self.at_word("_") {
+            self.error(grammar::UNNAMED_NOT_ALLOWED);
+        }
+        self.expect(IDENT)
+    }
+
     /// Reports an error at the current token.
     pub(crate) fn error(&mut self, message: &str) {
         let range = match self.ranges.get(self.pos) {
@@ -180,13 +195,26 @@ impl<'t> Parser<'t> {
 
     /// Reports an error and wraps the current token in an `ERROR` node, so
     /// that the caller is guaranteed to make progress.
+    ///
+    /// A run of tokens that are skipped one after another is one mistake, so
+    /// only the first is reported.
     pub(crate) fn err_and_bump(&mut self, message: &str) {
-        self.error(message);
+        let last = self.errors.last().map(|error| error.range.start());
+        if self.skipped_to == Some(self.pos) {
+            // The caller may have reported the token itself, on its way here.
+            let here = self.ranges.get(self.pos).map(|range| range.start());
+            if last.is_some() && last == here {
+                self.errors.pop();
+            }
+        } else {
+            self.error(message);
+        }
         if !self.at_end() {
             let m = self.start();
             self.bump();
             m.complete(self, ERROR);
         }
+        self.skipped_to = Some(self.pos);
     }
 
     // --- Building nodes ------------------------------------------------
