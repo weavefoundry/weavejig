@@ -59,7 +59,9 @@ pub(crate) fn space_between(left: &SyntaxToken, right: &SyntaxToken) -> bool {
         L_PAREN | L_BRACK | DOT | AT | COLON_COLON => false,
         LT if matches!(lp, TYPE_ARGS | TYPE_PARAMS) => false,
         // `List<String> names` but `Collections.<String>emptyList()`.
-        GT if lp == TYPE_ARGS => !matches!(grandparent_kind(left), METHOD_CALL | METHOD_REF),
+        GT if lp == TYPE_ARGS => {
+            !matches!(grandparent_kind(left), METHOD_CALL | METHOD_REF | NEW_EXPR)
+        }
         _ => true,
     }
 }

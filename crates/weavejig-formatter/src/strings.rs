@@ -565,8 +565,7 @@ fn reflow_run(text: &str, run: &Run, line_width: usize) -> Option<(usize, usize,
         trailing,
     };
     let pieces = split(&merged, &boundaries, &columns, line_width);
-    if pieces.is_empty() || pieces == contents || concat_value(pieces.iter().copied())? != expected
-    {
+    if pieces.is_empty() || concat_value(pieces.iter().copied())? != expected {
         return None;
     }
     let mut replacement = String::new();

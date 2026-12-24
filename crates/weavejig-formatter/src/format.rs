@@ -494,7 +494,8 @@ impl<'a> Formatter<'a> {
             }
             METHOD_DECL | CONSTRUCTOR_DECL => self.method_decl(node),
             FIELD_DECL | LOCAL_VAR_DECL => self.var_decl(node),
-            PARAM => self.param(node),
+            PARAM | TYPE_PATTERN => self.param(node),
+            RECORD_PATTERN => self.record_pattern(node),
             TYPE_ARGS | TYPE_PARAMS => self.angle_list(node),
             UNION_TYPE => self.union_type(node),
             CLASS_BODY => self.class_body(node),
@@ -523,6 +524,8 @@ impl<'a> Formatter<'a> {
             TYPE_PARAM => self.type_param(node),
             ARRAY_INIT => self.array_init(node),
             LAMBDA_EXPR => self.lambda(node),
+            ARRAY_TYPE => self.array_type(node),
+            INTERSECTION_TYPE => self.intersection_type(node),
             _ => None,
         };
         // A rule returns `None` for a shape it does not expect, which the
@@ -821,6 +824,7 @@ impl<'a> Formatter<'a> {
         };
         let split = elements.iter().position(|el| is_tail(el.kind()))?;
         let mut docs = vec![self.spaced(&elements[..split])];
+        let components_wrap = self.tag();
         // Type parameters, which the first clause is grouped with: if they
         // wrap, so does it.
         let mut before_clauses = Vec::new();
@@ -836,7 +840,10 @@ impl<'a> Formatter<'a> {
                         self.continuation_indent(),
                         concat(vec![Doc::Line, self.type_list_clause(clause)?]),
                     ));
-                    docs.push(group(concat(std::mem::take(&mut before_clauses))));
+                    docs.push(group_if(
+                        components_wrap,
+                        concat(std::mem::take(&mut before_clauses)),
+                    ));
                 }
                 NodeOrToken::Node(body) if body.kind() == CLASS_BODY => {
                     docs.append(&mut before_clauses);
@@ -844,10 +851,11 @@ impl<'a> Formatter<'a> {
                     docs.push(self.node(body));
                 }
                 // Record components wrap on their own: `implements` stays
-                // after their `)` if it fits there.
+                // after their `)` if it fits there, unless they take a line
+                // each.
                 NodeOrToken::Node(components) if components.kind() == PARAM_LIST => {
                     docs.append(&mut before_clauses);
-                    docs.push(self.node(components));
+                    docs.push(self.list(components, Some(components_wrap))?);
                 }
                 NodeOrToken::Node(node) if is_tail(node.kind()) => {
                     before_clauses.push(self.node(node));
@@ -869,7 +877,11 @@ impl<'a> Formatter<'a> {
             self.element(keyword),
             space(),
             group(concat(vec![
-                self.element(first),
+                if others.is_empty() {
+                    self.element(first)
+                } else {
+                    indent(self.continuation_indent(), self.element(first))
+                },
                 indent(self.continuation_indent(), self.comma_separated(others)),
             ])),
         ]))
@@ -885,15 +897,21 @@ impl<'a> Formatter<'a> {
             return Some(concat(vec![self.element(open), self.element(close)]));
         }
         let parent = node.parent()?;
-        // `this.<T>f()`: the type arguments of a call stay with its name.
+        // `this.<T>f()`: the type arguments of a call fill lines.
         if matches!(parent.kind(), METHOD_CALL | NEW_EXPR | METHOD_REF)
             && node.next_sibling_or_token().is_some_and(|next| {
                 std::iter::successors(Some(next), |el| el.next_sibling_or_token())
                     .find(|el| !el.kind().is_trivia())
-                    .is_some_and(|el| el.kind() == IDENT)
+                    .is_some_and(|el| el.kind() == IDENT || parent.kind() == NEW_EXPR)
             })
         {
-            return None;
+            let items: Vec<&[SyntaxElement]> =
+                items.split_inclusive(|el| el.kind() == COMMA).collect();
+            return Some(group(concat(vec![
+                self.element(open),
+                indent(self.continuation_indent(), self.filled(&items)),
+                self.element(close),
+            ])));
         }
         // Parameters that are followed by more of the declaration's header
         // are indented twice, to set them apart from it.
@@ -991,7 +1009,7 @@ impl<'a> Formatter<'a> {
             };
             tagged_group(
                 after_type,
-                concat(vec![ty, indent(continuation, Doc::Line)]),
+                indent(continuation, concat(vec![ty, Doc::Line])),
             )
         });
         let tail = indent_if(after_type, continuation, concat(tail));
@@ -1068,8 +1086,7 @@ impl<'a> Formatter<'a> {
             let modifiers = modifiers.as_node()?;
             let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
             let declaration_annotations = self.declaration_annotations(modifiers);
-            let in_foreach = node.parent().is_some_and(|p| p.kind() == FOREACH_STMT);
-            if !in_foreach && self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
+            if self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
                 inline_annotations = Some(self.spaced(&parts[..declaration_annotations]));
                 if parts.len() > declaration_annotations {
                     docs.push(self.spaced(&parts[declaration_annotations..]));
@@ -1140,58 +1157,111 @@ impl<'a> Formatter<'a> {
     }
 
     /// A parameter: the name moves to the next line if the type leaves no
-    /// room for it. After modifiers, the lines the parameter goes on to are
-    /// indented once more, and annotations in front of the type leave it
-    /// the next line if the parameter does not fit on one.
+    /// room for it. Annotations in front of it leave it the next line if it
+    /// does not fit on theirs.
     fn param(&self, node: &SyntaxNode) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let (name, before) = elements.split_last()?;
-        let (ty, modifiers) = before.split_last()?;
-        if name.kind() != IDENT || ty.as_node().is_none_or(|ty| ty.kind() == MODIFIERS) {
+        if name.kind() != IDENT {
             return None;
         }
+        let (modifiers, ty) = match before.split_first()? {
+            (NodeOrToken::Node(modifiers), ty) if modifiers.kind() == MODIFIERS => {
+                (Some(modifiers), ty)
+            }
+            _ => (None, before),
+        };
+        ty.first()?.as_node()?;
+        // A comment above the parameter is not part of what wraps.
+        let (mut docs, doc) =
+            self.with_first_comments_apart(&elements, || self.param_parts(modifiers, ty, name));
+        docs.push(doc);
+        Some(concat(docs))
+    }
+
+    fn param_parts(
+        &self,
+        modifiers: Option<&SyntaxNode>,
+        ty: &[SyntaxElement],
+        name: &SyntaxElement,
+    ) -> Doc {
         let continuation = self.continuation_indent();
-        let mut declaration = Vec::new();
-        if ty.kind() == UNION_TYPE {
-            declaration.push(self.element(ty));
-            declaration.push(space());
+        let is_union = ty[0].kind() == UNION_TYPE;
+        let declaration = if is_union {
+            concat(vec![self.spaced(ty), space(), self.element(name)])
         } else {
-            declaration.push(group(concat(vec![
-                indent(continuation, self.element(ty)),
-                indent(continuation, Doc::Line),
-            ])));
-        }
-        declaration.push(self.element(name));
-        let modifiers = match modifiers {
-            [] => return Some(concat(declaration)),
-            [modifiers] if modifiers.kind() == MODIFIERS => modifiers.as_node()?,
-            _ => return None,
+            concat(vec![
+                group(indent(
+                    continuation,
+                    concat(vec![self.spaced(ty), Doc::Line]),
+                )),
+                self.element(name),
+            ])
+        };
+        let Some(modifiers) = modifiers else {
+            return declaration;
         };
         let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
         // Annotations after a keyword, and known type annotations, belong
         // to the type and stay with it.
-        let declaration_annotations = self.declaration_annotations(modifiers);
-        let breaks = !parts.is_empty() && declaration_annotations == parts.len();
-        let only_type_annotations =
-            declaration_annotations == 0 && parts.iter().all(|part| part.kind() == ANNOTATION);
-        if only_type_annotations {
-            return Some(concat(vec![
-                self.node(modifiers),
-                space(),
-                concat(declaration),
-            ]));
+        let (annotations, others) = parts.split_at(self.declaration_annotations(modifiers));
+        let declaration = if others.is_empty() {
+            declaration
+        } else {
+            concat(vec![self.spaced(others), space(), declaration])
+        };
+        if is_union {
+            return if annotations.is_empty() {
+                declaration
+            } else {
+                group(concat(vec![
+                    self.spaced(annotations),
+                    indent(continuation, Doc::Line),
+                    declaration,
+                ]))
+            };
         }
-        // A comment above the parameter is not part of what wraps.
-        let (mut docs, modifiers) = self.with_first_comments_apart(&parts, || self.node(modifiers));
-        docs.push(group(indent(
-            continuation,
-            concat(vec![
-                modifiers,
-                if breaks { Doc::Line } else { space() },
-                concat(declaration),
-            ]),
-        )));
-        Some(concat(docs))
+        // The lines that an annotated parameter goes on to are indented
+        // once more.
+        let keyword = others.iter().any(|part| part.kind() != ANNOTATION);
+        if !annotations.is_empty() {
+            let mut docs = Vec::new();
+            for annotation in annotations {
+                let annotation = self.element(annotation);
+                docs.push(match docs.len() {
+                    0 => annotation,
+                    _ => fill_break(annotation),
+                });
+            }
+            docs.push(Doc::Line);
+            docs.push(declaration);
+            group(indent(continuation, concat(docs)))
+        } else if keyword && others.iter().any(|part| part.kind() == ANNOTATION) {
+            indent(continuation, declaration)
+        } else {
+            declaration
+        }
+    }
+
+    /// `Point(int x, var y)`: wraps like a list of parameters.
+    fn record_pattern(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let open = elements.iter().position(|el| el.kind() == L_PAREN)?;
+        let (close, items) = elements[open + 1..].split_last()?;
+        if items.is_empty() {
+            return None;
+        }
+        Some(concat(vec![
+            self.spaced(&elements[..=open]),
+            group(indent(
+                self.continuation_indent(),
+                concat(vec![
+                    Doc::SoftLine,
+                    group(self.comma_separated(items)),
+                    self.element(close),
+                ]),
+            )),
+        ]))
     }
 
     /// The braces of a class, interface, enum, record or annotation body.
@@ -1466,7 +1536,11 @@ impl<'a> Formatter<'a> {
             } else {
                 &mut others
             };
-            target.push(self.element(element));
+            let doc = self.element(element);
+            target.push(match element.kind() {
+                TYPE_PATTERN | RECORD_PATTERN => indent(self.continuation_indent(), doc),
+                _ => doc,
+            });
             let next = rest.get(i + 1);
             // A line may break after each comma, and before a guard.
             if (element.kind() == COMMA && next.is_some())
@@ -1761,13 +1835,23 @@ impl<'a> Formatter<'a> {
         };
         let continuation = self.continuation_indent();
         let mut docs = Vec::new();
-        // Under annotations on lines of their own, the rest is indented.
+        // Annotations take lines of their own if they have arguments, or if
+        // the rest does not fit after them. The rest is then indented.
+        let mut inline_annotations = None;
         let mut under_annotations = false;
-        if let Some(modifiers) = modifiers {
-            under_annotations = modifiers
-                .as_node()
-                .is_some_and(|modifiers| self.annotation_lines(modifiers) > 0);
-            docs.push(self.element(modifiers));
+        if let Some(modifiers) = modifiers.and_then(|modifiers| modifiers.as_node()) {
+            under_annotations = self.annotation_lines(modifiers) > 0;
+            let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
+            let annotations = self.declaration_annotations(modifiers);
+            under_annotations |= parts[annotations..]
+                .windows(2)
+                .any(|pair| pair[0].kind() != ANNOTATION && pair[1].kind() == ANNOTATION);
+            if !under_annotations && annotations > 0 {
+                inline_annotations = Some(self.spaced(&parts[..annotations]));
+                docs.push(self.spaced(&parts[annotations..]));
+            } else {
+                docs.push(self.node(modifiers));
+            }
             docs.push(space());
         }
         let after_type = self.tag();
@@ -1791,10 +1875,13 @@ impl<'a> Formatter<'a> {
                 )),
             ]),
         ));
-        Some(if under_annotations {
-            indent(continuation, concat(docs))
-        } else {
-            concat(docs)
+        Some(match inline_annotations {
+            Some(annotations) => group(concat(vec![
+                annotations,
+                indent(continuation, concat(vec![Doc::Line, concat(docs)])),
+            ])),
+            None if under_annotations => indent(continuation, concat(docs)),
+            None => concat(docs),
         })
     }
 
@@ -2041,11 +2128,11 @@ impl<'a> Formatter<'a> {
         // `.A_VERY_LONG_NAME`.
         let attached_link = |(i, link): (usize, &Vec<SyntaxElement>)| {
             if after_class != Some(i) {
-                return self.spaced(link);
+                return self.link(link);
             }
             group(indent(
                 self.continuation_indent(),
-                concat(vec![Doc::SoftLine, self.spaced(link)]),
+                concat(vec![Doc::SoftLine, self.link(link)]),
             ))
         };
         // `when(x.f(..)).thenReturn(..)`, where the argument stays with the
@@ -2083,7 +2170,7 @@ impl<'a> Formatter<'a> {
                 let mut loose = Vec::new();
                 for link in &links[start..=stream] {
                     loose.push(Doc::SoftLine);
-                    loose.push(self.spaced(link));
+                    loose.push(self.link(link));
                 }
                 doc = group(concat(vec![
                     doc,
@@ -2097,7 +2184,7 @@ impl<'a> Formatter<'a> {
             docs.extend(
                 links[start.min(attached)..attached]
                     .iter()
-                    .map(|link| self.spaced(link)),
+                    .map(|link| self.link(link)),
             );
             concat(docs)
         };
@@ -2113,36 +2200,29 @@ impl<'a> Formatter<'a> {
             // Even a dot that belongs to the head gives way if `.name(`
             // does not fit after what comes before it.
             let mut head = vec![self.spaced(&base_elements)];
-            head.extend(fields.iter().map(|link| self.spaced(link)));
-            let arguments = last
-                .iter()
-                .position(|el| el.kind() == ARG_LIST)
-                .unwrap_or(last.len());
+            head.extend(fields.iter().map(|link| self.link(link)));
+            let (name, arguments) = self.link_parts(last);
             head.push(tagged_group(
                 tag,
                 indent(
                     self.continuation_indent(),
-                    concat(vec![Doc::SoftLine, self.spaced(&last[..arguments])]),
+                    concat(vec![Doc::SoftLine, name]),
                 ),
             ));
-            head.push(indent_if(
-                tag,
-                self.continuation_indent(),
-                self.spaced(&last[arguments..]),
-            ));
+            head.push(indent_if(tag, self.continuation_indent(), arguments));
             return concat(head);
         }
         // `f(x).length` may wrap before its dot; `a.length` may not.
         if rest.is_empty() || (calls == 0 && rest.len() < 2 && simple_base) {
             let mut docs = vec![with_streams(concat(head))];
-            docs.extend(rest.iter().map(|link| self.spaced(link)));
+            docs.extend(rest.iter().map(|link| self.link(link)));
             return concat(docs);
         }
 
         let mut tail = Vec::new();
         for link in rest {
             tail.push(Doc::SoftLine);
-            tail.push(self.spaced(link));
+            tail.push(self.link(link));
         }
         tagged_group(
             tag,
@@ -2155,6 +2235,42 @@ impl<'a> Formatter<'a> {
                 }),
                 indent(self.continuation_indent(), concat(tail)),
             ]),
+        )
+    }
+
+    /// A link of a chain, `.name(args)`.
+    fn link(&self, link: &[SyntaxElement]) -> Doc {
+        let (name, arguments) = self.link_parts(link);
+        concat(vec![name, arguments])
+    }
+
+    /// `.name`, and the `(args)` after it. The name in `.<A, B>name(args)`
+    /// moves to the next line if the type arguments wrap or leave no room
+    /// for it.
+    fn link_parts(&self, link: &[SyntaxElement]) -> (Doc, Doc) {
+        let position = |kind| link.iter().position(|el| el.kind() == kind);
+        let arguments = position(ARG_LIST).unwrap_or(link.len());
+        let (name, arguments) = link.split_at(arguments);
+        let Some(types) = position(TYPE_ARGS).filter(|types| types + 1 < name.len()) else {
+            return (self.spaced(name), self.spaced(arguments));
+        };
+        let continuation = self.continuation_indent();
+        let tag = self.tag();
+        (
+            concat(vec![
+                self.spaced(&name[..types]),
+                tagged_group(
+                    tag,
+                    concat(vec![
+                        self.element(&name[types]),
+                        indent(
+                            continuation,
+                            concat(vec![Doc::SoftLine, self.spaced(&name[types + 1..])]),
+                        ),
+                    ]),
+                ),
+            ]),
+            indent_if(tag, continuation, self.spaced(arguments)),
         )
     }
 
@@ -2192,7 +2308,11 @@ impl<'a> Formatter<'a> {
             concat(vec![
                 self.element(&elements[0]),
                 Doc::Line,
-                self.spaced(&elements[keyword..]),
+                self.element(&elements[keyword]),
+                group(concat(vec![
+                    Doc::Line,
+                    self.spaced(&elements[keyword + 1..]),
+                ])),
             ]),
         )))
     }
@@ -2229,6 +2349,38 @@ impl<'a> Formatter<'a> {
         ])))
     }
 
+    /// `Type[][]`: the brackets move to the next line if the type wraps.
+    fn array_type(&self, node: &SyntaxNode) -> Option<Doc> {
+        let mut element = node.clone();
+        let mut dimensions = Vec::new();
+        while element.kind() == ARRAY_TYPE {
+            let mut children = significant_children(&element);
+            let inner = children.next()?.into_node()?;
+            dimensions.push(children.collect::<Vec<_>>());
+            element = inner;
+        }
+        let brackets: Vec<SyntaxElement> = dimensions.into_iter().rev().flatten().collect();
+        if brackets.first()?.kind() != L_BRACK {
+            return None;
+        }
+        let tag = self.tag();
+        Some(concat(vec![
+            tagged_group(tag, self.node(&element)),
+            group_if(tag, concat(vec![Doc::SoftLine, self.spaced(&brackets)])),
+        ]))
+    }
+
+    /// `A & B`: wraps before each `&` whose type does not fit on the line.
+    fn intersection_type(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let (first, others) = elements.split_first()?;
+        let others = others.chunks(2).map(|other| fill_break(self.spaced(other)));
+        Some(concat(vec![
+            self.element(first),
+            indent(self.continuation_indent(), concat(others.collect())),
+        ]))
+    }
+
     /// `T extends Bound`: the bound moves to the next line if it does not
     /// fit.
     fn type_param(&self, node: &SyntaxNode) -> Option<Doc> {
@@ -2237,13 +2389,19 @@ impl<'a> Formatter<'a> {
         let bound = bound.as_node().filter(|bound| bound.kind() == TYPE_BOUND)?;
         let parts: Vec<SyntaxElement> = significant_children(bound).collect();
         let (keyword, types) = parts.split_first()?;
+        let (first, others) = types.split_first()?;
+        let mut bounds = vec![self.element(first)];
+        bounds.extend(others.chunks(2).map(|other| fill_break(self.spaced(other))));
         Some(concat(vec![
             self.spaced(name),
             space(),
             self.element(keyword),
             group(indent(
                 self.continuation_indent(),
-                concat(vec![Doc::Line, self.spaced(types)]),
+                concat(vec![
+                    Doc::Line,
+                    indent(self.continuation_indent(), concat(bounds)),
+                ]),
             )),
         ]))
     }
@@ -2255,12 +2413,14 @@ impl<'a> Formatter<'a> {
         if cast.last()?.kind() != R_PAREN {
             return None;
         }
+        let continuation = self.continuation_indent();
+        let tag = self.tag();
         Some(concat(vec![
-            self.spaced(cast),
-            group(indent(
-                self.continuation_indent(),
-                concat(vec![Doc::Line, self.element(value)]),
-            )),
+            tagged_group(tag, indent(continuation, self.spaced(cast))),
+            group_if(
+                tag,
+                indent(continuation, concat(vec![Doc::Line, self.element(value)])),
+            ),
         ]))
     }
 
@@ -2287,6 +2447,16 @@ impl<'a> Formatter<'a> {
             ));
         }
         let continuation = self.continuation_indent();
+        // The first parameter of a lambda never leaves the `(`.
+        if node.kind() == LAMBDA_PARAMS {
+            return Some(concat(vec![
+                self.element(open),
+                group(indent(
+                    continuation,
+                    concat(vec![self.comma_separated(items), self.element(close)]),
+                )),
+            ]));
+        }
         let wrapped = |build: &dyn Fn() -> Doc| {
             let (mut before, inner) = self.with_first_comments_apart(items, build);
             let inner = match one_per_line {
