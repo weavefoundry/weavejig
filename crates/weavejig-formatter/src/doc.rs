@@ -23,6 +23,9 @@ pub(crate) enum Doc {
     SoftLine,
     /// Always a line break. Several in a row still produce only one.
     HardLine,
+    /// The line break before or after a comment inside an expression, which
+    /// [`Doc::CommentIndent`] applies to.
+    CommentLine(u16, Option<Tag>),
     /// The line break that ends a trailing `//` comment. It forces nothing
     /// to break where it is written: [`place_comment_breaks`] moves it out
     /// of every document that it ends, and only what still encloses it
@@ -43,6 +46,11 @@ pub(crate) enum Doc {
     Concat(Vec<Doc>, bool),
     /// Indents line breaks inside the document by a number of columns.
     Indent(u16, Box<Doc>, bool),
+    /// Indents, by a number of columns, the lines that comments start inside
+    /// the document, but no others. The
+    /// largest of several counts, and an `Indent` inside it takes over. With
+    /// a tag, they are not indented if the group with that tag was broken.
+    CommentIndent(u16, Option<Tag>, Box<Doc>, bool),
     /// Printed flat if it fits on the line, otherwise broken: every direct
     /// `Line` and `SoftLine` becomes a line break.
     Group(Box<Doc>, bool),
@@ -93,9 +101,10 @@ impl Doc {
             | Doc::SourceBlank
             | Doc::UnusedBreak
             | Doc::ForgetBlank => false,
-            Doc::HardLine | Doc::BlankLine => true,
+            Doc::HardLine | Doc::CommentLine(..) | Doc::BlankLine => true,
             Doc::Concat(_, forced)
             | Doc::Indent(_, _, forced)
+            | Doc::CommentIndent(_, _, _, forced)
             | Doc::Group(_, forced)
             | Doc::TaggedGroup(_, _, forced)
             | Doc::IndentIf(_, _, _, forced)
@@ -121,6 +130,7 @@ impl Doc {
             Doc::Space | Doc::Line => 1,
             Doc::SoftLine
             | Doc::HardLine
+            | Doc::CommentLine(..)
             | Doc::BlankLine
             | Doc::CommentBreak
             | Doc::SourceBlank
@@ -128,6 +138,7 @@ impl Doc {
             | Doc::ForgetBlank => 0,
             Doc::Concat(docs, _) => docs.iter().map(Doc::flat_width).sum(),
             Doc::Indent(_, doc, _)
+            | Doc::CommentIndent(_, _, doc, _)
             | Doc::Group(doc, _)
             | Doc::TaggedGroup(_, doc, _)
             | Doc::IndentIf(_, _, doc, _)
@@ -161,6 +172,21 @@ pub(crate) fn concat(docs: Vec<Doc>) -> Doc {
 pub(crate) fn indent(columns: u16, doc: Doc) -> Doc {
     let forced = doc.forces_break();
     Doc::Indent(columns, Box::new(doc), forced)
+}
+
+pub(crate) fn comment_line() -> Doc {
+    Doc::CommentLine(0, None)
+}
+
+pub(crate) fn comment_indent(columns: u16, doc: Doc) -> Doc {
+    let forced = doc.forces_break();
+    Doc::CommentIndent(columns, None, Box::new(doc), forced)
+}
+
+/// [`comment_indent`], unless the group with this tag was broken.
+pub(crate) fn comment_indent_unless(tag: Tag, columns: u16, doc: Doc) -> Doc {
+    let forced = doc.forces_break();
+    Doc::CommentIndent(columns, Some(tag), Box::new(doc), forced)
 }
 
 pub(crate) fn group(doc: Doc) -> Doc {
@@ -202,7 +228,7 @@ pub(crate) fn fill_break(doc: Doc) -> Doc {
 /// comment trails. The `HardLine` lands where the document that follows the
 /// comment starts, and forces what encloses it there to break.
 pub(crate) fn place_comment_breaks(mut doc: Doc) -> Doc {
-    if hoist_comment_break(&mut doc) {
+    if hoist_comment_break(&mut doc, (0, None)) {
         doc = concat(vec![doc, Doc::HardLine]);
     }
     doc
@@ -210,8 +236,9 @@ pub(crate) fn place_comment_breaks(mut doc: Doc) -> Doc {
 
 /// Places the comment breaks inside `doc`, except one that ends it: that one
 /// is removed and reported, for the caller to place after `doc`. Updates
-/// the cached [`Doc::forces_break`] of everything it changes.
-fn hoist_comment_break(doc: &mut Doc) -> bool {
+/// the cached [`Doc::forces_break`] of everything it changes. `columns` is
+/// what a [`Doc::CommentIndent`] around it asks for.
+fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
     match doc {
         Doc::CommentBreak => {
             *doc = Doc::Concat(Vec::new(), false);
@@ -221,9 +248,9 @@ fn hoist_comment_break(doc: &mut Doc) -> bool {
             let mut pending = false;
             let mut i = 0;
             while i < docs.len() {
-                let ends = hoist_comment_break(&mut docs[i]);
+                let ends = hoist_comment_break(&mut docs[i], columns);
                 if pending && !is_empty(&docs[i]) {
-                    docs.insert(i, Doc::HardLine);
+                    docs.insert(i, Doc::CommentLine(columns.0, columns.1));
                     i += 1;
                     pending = false;
                 }
@@ -233,14 +260,31 @@ fn hoist_comment_break(doc: &mut Doc) -> bool {
             *forced = docs.iter().any(Doc::forces_break);
             pending
         }
-        Doc::Indent(_, inner, forced)
-        | Doc::Group(inner, forced)
+        Doc::CommentLine(extra, unless) => {
+            (*extra, *unless) = columns;
+            false
+        }
+        Doc::CommentIndent(more, unless, inner, forced) => {
+            let columns = match unless {
+                None if columns.0 > *more => columns,
+                _ => (*more, *unless),
+            };
+            let ends = hoist_comment_break(inner, columns);
+            *forced = inner.forces_break();
+            ends
+        }
+        Doc::Indent(_, inner, forced) => {
+            let ends = hoist_comment_break(inner, (0, None));
+            *forced = inner.forces_break();
+            ends
+        }
+        Doc::Group(inner, forced)
         | Doc::TaggedGroup(_, inner, forced)
         | Doc::IndentIf(_, _, inner, forced)
         | Doc::GroupIf(_, inner, forced)
         | Doc::FillBreak(inner, forced)
         | Doc::NextLineIfFits(_, inner, forced) => {
-            let ends = hoist_comment_break(inner);
+            let ends = hoist_comment_break(inner, columns);
             *forced = inner.forces_break();
             ends
         }
@@ -267,6 +311,7 @@ fn is_empty(doc: &Doc) -> bool {
         Doc::SourceBlank | Doc::UnusedBreak | Doc::ForgetBlank => true,
         Doc::Concat(docs, _) => docs.iter().all(is_empty),
         Doc::Indent(_, inner, _)
+        | Doc::CommentIndent(_, _, inner, _)
         | Doc::Group(inner, _)
         | Doc::TaggedGroup(_, inner, _)
         | Doc::IndentIf(_, _, inner, _)
@@ -283,6 +328,7 @@ impl Doc {
             Doc::CommentBreak => true,
             Doc::Concat(docs, _) => docs.iter().any(Doc::has_comment_break),
             Doc::Indent(_, inner, _)
+            | Doc::CommentIndent(_, _, inner, _)
             | Doc::Group(inner, _)
             | Doc::TaggedGroup(_, inner, _)
             | Doc::IndentIf(_, _, inner, _)

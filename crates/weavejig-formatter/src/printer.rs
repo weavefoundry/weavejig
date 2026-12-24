@@ -101,9 +101,8 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
         match doc {
             Doc::Text(text) => out.write(text),
             Doc::Space => out.space(),
-            // A line break that a comment already forced takes the place of
-            // this one, at this one's indentation.
-            Doc::Line | Doc::SoftLine if flat && out.pending > 0 => out.pending_indent = indent,
+            // A comment has already forced a line break here.
+            Doc::Line | Doc::SoftLine if flat && out.pending > 0 => {}
             Doc::Line if flat => {
                 out.space();
                 out.held_blank.at_unused_break = true;
@@ -118,11 +117,17 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             // lines; one it has not is still a line break.
             Doc::Line | Doc::SoftLine => out.optional_newline(indent),
             Doc::HardLine | Doc::CommentBreak => out.newline(1, indent),
+            Doc::CommentLine(columns, unless) => {
+                let indents = unless.is_none_or(|tag| !broken.contains(&tag));
+                let extra = if indents { *columns as usize } else { 0 };
+                out.newline(1, indent + extra);
+            }
             Doc::BlankLine => out.newline(2, indent),
             Doc::Concat(docs, _) => {
                 stack.extend(docs.iter().rev().map(|doc| (indent, flat, doc)));
             }
             Doc::Indent(columns, doc, _) => stack.push((indent + *columns as usize, flat, doc)),
+            Doc::CommentIndent(_, _, doc, _) => stack.push((indent, flat, doc)),
             Doc::IndentIf(tag, columns, doc, _) => {
                 let extra = if broken.contains(tag) {
                     *columns as usize
@@ -314,11 +319,18 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             Doc::SoftLine if flat => {}
             Doc::SourceBlank | Doc::UnusedBreak | Doc::ForgetBlank => {}
             // A line break ends the line: everything measured so far fits.
-            Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::BlankLine | Doc::CommentBreak => {
+            Doc::Line
+            | Doc::SoftLine
+            | Doc::HardLine
+            | Doc::CommentLine(..)
+            | Doc::BlankLine
+            | Doc::CommentBreak => {
                 return true;
             }
             Doc::Concat(docs, _) => stack.extend(docs.iter().rev().map(|doc| (flat, doc))),
-            Doc::Indent(_, doc, _) | Doc::IndentIf(_, _, doc, _) => stack.push((flat, doc)),
+            Doc::Indent(_, doc, _)
+            | Doc::CommentIndent(_, _, doc, _)
+            | Doc::IndentIf(_, _, doc, _) => stack.push((flat, doc)),
             Doc::Group(doc, forced)
             | Doc::TaggedGroup(_, doc, forced)
             | Doc::GroupIf(_, doc, forced) => stack.push((flat && !forced, doc)),

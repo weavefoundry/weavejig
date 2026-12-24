@@ -163,7 +163,10 @@ fn count_trailing(previous: SyntaxKind, pending: &[Comment], newlines_after: u32
     };
     if line_ends {
         same_line
-    } else if matches!(previous, SyntaxKind::L_PAREN | SyntaxKind::LT) {
+    } else if matches!(
+        previous,
+        SyntaxKind::L_PAREN | SyntaxKind::LT | SyntaxKind::DOT
+    ) {
         0
     } else {
         pending
