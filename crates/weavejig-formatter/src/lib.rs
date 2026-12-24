@@ -36,7 +36,7 @@ mod strings;
 mod textblock;
 mod verify;
 
-use weavejig_syntax::{SyntaxError, SyntaxNode, TextRange, TextSize, parse};
+use weavejig_syntax::{BYTE_ORDER_MARK, SyntaxError, SyntaxNode, TextRange, TextSize, parse};
 
 /// The two styles google-java-format offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,7 +121,10 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
     let doc = doc::place_comment_breaks(format::Formatter::new(&root, options).node(&root));
     let formatted = printer::print(&doc, FormatOptions::LINE_WIDTH);
     let formatted = strings::reflow(&formatted, FormatOptions::LINE_WIDTH).unwrap_or(formatted);
-    let formatted = with_line_separator(&formatted, line_separator(text));
+    let mut formatted = with_line_separator(&formatted, line_separator(text));
+    if text.starts_with(BYTE_ORDER_MARK) {
+        formatted.insert(0, BYTE_ORDER_MARK);
+    }
     verify::check(text, &formatted).map_err(FormatError::Internal)?;
     Ok(formatted)
 }
@@ -293,6 +296,14 @@ mod tests {
         assert_eq!(
             format("class A {\n  int x;\n  ;;\n  ; ;\n  int y;\n}\n", &options).unwrap(),
             "class A {\n  int x;\n  int y;\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_stays() {
+        assert_eq!(
+            format("\u{feff}class A{}", &FormatOptions::default()).unwrap(),
+            "\u{feff}class A {}\n"
         );
     }
 

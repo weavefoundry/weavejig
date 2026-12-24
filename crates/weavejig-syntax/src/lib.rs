@@ -13,7 +13,7 @@ mod line_index;
 mod parser;
 mod syntax_kind;
 
-pub use crate::lexer::{Token, lex};
+pub use crate::lexer::{BYTE_ORDER_MARK, Token, lex};
 pub use crate::line_index::{LineCol, LineIndex};
 pub use crate::syntax_kind::SyntaxKind;
 pub use rowan::{Direction, NodeOrToken, TextRange, TextSize, TokenAtOffset, WalkEvent};
