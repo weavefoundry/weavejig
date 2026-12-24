@@ -122,6 +122,7 @@ fn fingerprint(text: &str) -> Fingerprint {
 fn comment_words(comment: &str, chars: &mut Vec<char>) {
     // Tags that reflow drops, adds, or rewrites (`<br/>` becomes `<br>`).
     const DROPPED: [&str; 7] = ["<p>", "</p>", "<p/>", "<p />", "</li>", "</dt>", "</dd>"];
+    let start = chars.len();
     let is_line_comment = comment.starts_with("//");
     let body = comment
         .strip_prefix("/*")
@@ -154,6 +155,15 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
                         rest = &rest[tag.len()..];
                         continue 'scan;
                     }
+                }
+                // A paragraph at the start of the comment needs no tag, not
+                // even with attributes.
+                if chars.len() == start
+                    && lower.starts_with("<p ")
+                    && let Some(end) = rest.find('>')
+                {
+                    rest = &rest[end + 1..];
+                    continue 'scan;
                 }
                 if lower.starts_with("<br")
                     && let Some(end) = rest

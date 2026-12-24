@@ -29,7 +29,9 @@ pub(crate) fn format(comment: &str, column: usize, line_width: usize) -> Vec<Str
     };
     // Stars right before the `*/` close the comment too: `/** ... **/`.
     let input = strip_stars(body.trim_end_matches('*'));
-    let tokens = tokenize(&input);
+    let Some(tokens) = tokenize(&input) else {
+        return as_written(comment);
+    };
 
     let mut writer = Writer::new(line_width.saturating_sub(column + 3));
     for token in &tokens {
@@ -62,46 +64,81 @@ fn width(text: &str) -> usize {
     text.chars().count()
 }
 
-/// The text of the comment without the `*` that starts each line, and
-/// without the one space that usually follows it. Lines written without a
-/// `*` lose the indentation they all share instead, so that preformatted
-/// text among them keeps its shape.
+/// A comment that cannot be reflowed, with only its `*`s lined up.
+fn as_written(comment: &str) -> Vec<String> {
+    comment
+        .lines()
+        .enumerate()
+        .map(|(i, line)| {
+            let line = line.trim_matches(is_space);
+            match line {
+                line if i == 0 => line.to_string(),
+                "" => " *".to_string(),
+                line if line.starts_with('*') => format!(" {line}"),
+                line => format!(" * {line}"),
+            }
+        })
+        .collect()
+}
+
+/// How many characters `line` is indented by.
+fn indentation(line: &str) -> usize {
+    line.chars().take_while(|c| is_space(*c)).count()
+}
+
+/// `line` without its first `count` characters.
+fn skip_chars(line: &str, count: usize) -> &str {
+    line.char_indices()
+        .nth(count)
+        .map_or("", |(index, _)| &line[index..])
+}
+
+/// The text of the comment without the `*` that starts each line and one
+/// space after it, and without any indentation all lines have in common.
+/// Among lines with a `*`, one without keeps its place relative to them.
 fn strip_stars(body: &str) -> String {
-    let starless = |line: &str| {
-        !line.trim_matches(is_space).is_empty()
-            && !line.trim_start_matches(is_space).starts_with('*')
-    };
-    let shared = body
+    let is_blank = |line: &str| line.trim_matches(is_space).is_empty();
+    let star = |line: &str| line.trim_start_matches(is_space).starts_with('*');
+    let margin = body
         .lines()
         .skip(1)
-        .filter(|line| starless(line))
-        .map(|line| line.chars().take_while(|c| is_space(*c)).count())
+        .filter(|line| !is_blank(line))
+        .map(|line| indentation(line) + usize::from(star(line)))
+        .min()
+        .unwrap_or(0);
+    let lines: Vec<&str> = body
+        .lines()
+        .enumerate()
+        .map(|(i, line)| {
+            let line = if i > 0 && !star(line) {
+                skip_chars(line, margin)
+            } else {
+                let line = if i > 0 {
+                    line.trim_start_matches(is_space)
+                } else {
+                    line
+                };
+                let line = line.strip_prefix('*').filter(|_| i > 0).unwrap_or(line);
+                line.strip_prefix(' ').unwrap_or(line)
+            };
+            line.trim_end_matches(is_space)
+        })
+        .collect();
+    let shared = lines
+        .iter()
+        .skip(1)
+        .filter(|line| !line.is_empty())
+        .map(|line| indentation(line))
         .min()
         .unwrap_or(0);
     let mut out = String::with_capacity(body.len());
-    for (i, line) in body.lines().enumerate() {
+    for (i, line) in lines.into_iter().enumerate() {
         if i > 0 {
             out.push('\n');
-        }
-        if i > 0 && starless(line) {
-            let start = line
-                .char_indices()
-                .nth(shared)
-                .map_or(line.len(), |(index, _)| index);
-            out.push_str(line[start..].trim_end_matches(is_space));
-            continue;
-        }
-        let line = if i == 0 {
-            line
+            out.push_str(skip_chars(line, shared));
         } else {
-            let line = line.trim_start_matches(is_space);
-            line.strip_prefix('*').unwrap_or(line)
-        };
-        out.push_str(
-            line.strip_prefix(' ')
-                .unwrap_or(line)
-                .trim_end_matches(is_space),
-        );
+            out.push_str(line);
+        }
     }
     out
 }
@@ -126,24 +163,29 @@ enum Token<'a> {
     Space,
     /// Whitespace with an empty line in it.
     ParagraphBreak,
-    /// `@param` and the like, at the start of a line.
+    /// `@param` and the like, at the start of a line. The name of a type
+    /// parameter is part of the tag: `@param <T>`.
     BlockTag(&'a str),
     /// `<p>`, with the tag as written if it has attributes.
     ParagraphOpen(Option<&'a str>),
     ParagraphClose,
-    /// `<table>` or `{@snippet}` through its end, kept as written.
-    Verbatim(&'a str),
-    /// `<pre>`, what it holds exactly as written, and `</pre>`. A line may
-    /// break after the opening tag and before the closing one.
+    /// `<pre>`, `<table>` or `{@snippet`, what it holds exactly as written,
+    /// and what closes it. A line may break after the opening tag and before
+    /// the closing one.
     Pre {
         open: &'a str,
         content: &'a str,
         close: &'a str,
     },
-    /// `<pre>{@code` on one line, the code, then `}</pre>`.
+    /// `</pre>` or `</table>` that closes nothing.
+    PreClose(&'a str),
+    /// `<pre>{@code` on one line, the code, then `}</pre>`. If something
+    /// comes between the `}` and `</pre>`, both are part of the code.
     PreCode {
         open: &'a str,
         code: &'a str,
+        close: &'a str,
+        ends_with_code: bool,
     },
     ListOpen(&'a str),
     ListClose(&'a str),
@@ -155,14 +197,6 @@ enum Token<'a> {
     QuoteClose(&'a str),
     LineBreak,
     HtmlComment(&'a str),
-}
-
-/// Finds `needle` in `haystack` without regard to ASCII case.
-fn find_ignore_case(haystack: &str, needle: &str) -> Option<usize> {
-    let (haystack, needle) = (haystack.as_bytes(), needle.as_bytes());
-    haystack
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// The index just past the `}` matching the `{` that `text` starts with.
@@ -183,37 +217,136 @@ fn matching_brace(text: &str) -> Option<usize> {
     None
 }
 
-/// `<pre>` then `{@code` and a line break, the code, `}` and `</pre>`:
-/// returns the opening tag and the code.
-fn pre_code(region: &str) -> Option<(&str, &str)> {
-    let open_end = region.find('>')? + 1;
-    let (open, rest) = region.split_at(open_end);
-    let rest = rest.trim_start_matches(is_space);
-    let after_tag = rest.strip_prefix("{@code")?;
-    let code_start = after_tag
-        .find('\n')
-        .filter(|&newline| after_tag[..newline].trim_matches(is_space).is_empty())?
-        + 1;
-    let block_end = matching_brace(rest)?;
-    let tail = &rest[block_end..];
-    let close = find_ignore_case(tail, "</pre>")?;
-    if !tail[..close].trim_matches(is_space).is_empty() || tail.len() != close + "</pre>".len() {
+/// Finds what closes the element that `text` starts with: the range of the
+/// `</name>`, not counting those of elements of the same name inside it.
+fn closing_tag(text: &str, name: &str) -> Option<std::ops::Range<usize>> {
+    let mut depth = 0usize;
+    let mut at = 0;
+    loop {
+        at += text[at..].find('<')?;
+        let rest = &text[at + 1..];
+        let (closing, rest) = match rest.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let named = rest
+            .get(..name.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(name));
+        let after = rest.get(name.len()..).unwrap_or_default();
+        if named && after.starts_with(|c: char| c == '>' || is_space(c)) {
+            if !closing {
+                depth += 1;
+            } else {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    let end = text.len() - after.len() + after.find('>')? + 1;
+                    return Some(at..end);
+                }
+            }
+        }
+        at += 1;
+    }
+}
+
+/// `<pre>` then `{@code` and a line break, the code, `}` and `</pre>`, given
+/// what `<pre>` holds.
+fn pre_code<'a>(open: &'a str, content: &'a str, close: &'a str) -> Option<Token<'a>> {
+    let after_tag = content
+        .trim_start_matches(is_space)
+        .strip_prefix("{@code")?;
+    let (rest_of_line, code) = after_tag.split_once('\n')?;
+    if !rest_of_line.trim_matches(is_space).is_empty() {
         return None;
     }
-    let code_offset = rest.len() - after_tag.len() + code_start;
-    Some((open, &rest[code_offset..block_end - 1]))
+    // Once the `{@code` is closed, only the last `}` matters: with nothing
+    // but line breaks after it, it is taken to be what closes the code.
+    let last = code
+        .trim_end_matches('\n')
+        .strip_suffix('}')
+        .map(str::len)
+        .unwrap_or(code.len());
+    let mut depth = 1usize;
+    for byte in code[..last].bytes() {
+        match byte {
+            _ if depth == 0 => break,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    let ends_with_code = last < code.len() && depth <= 1;
+    (ends_with_code || depth == 0).then_some(Token::PreCode {
+        open,
+        code: if ends_with_code { &code[..last] } else { code },
+        close,
+        ends_with_code,
+    })
 }
+
+/// An element or inline tag that is never closed.
+struct Unclosed;
 
 /// The tag or other special construct that starts at the beginning of
 /// `text`, and its length.
-fn special(text: &str) -> Option<(Token<'_>, usize)> {
+fn special(text: &str) -> Result<Option<(Token<'_>, usize)>, Unclosed> {
+    if text.starts_with("{@snippet") {
+        let end = matching_brace(text).ok_or(Unclosed)?;
+        let content = "{@snippet".len()..end - 1;
+        let token = Token::Pre {
+            open: &text[..content.start],
+            content: &text[content.clone()],
+            close: &text[content.end..end],
+        };
+        return Ok(Some((token, end)));
+    }
+    let Some((name, tag_len)) = opening_tag(text) else {
+        return Ok(tag(text));
+    };
+    let close = closing_tag(text, name).ok_or(Unclosed)?;
+    let (open, content) = (&text[..tag_len], &text[tag_len..close.start]);
+    let end = close.end;
+    let close = &text[close];
+    let token = if name.eq_ignore_ascii_case("code") {
+        Token::Code {
+            open,
+            content,
+            close,
+        }
+    } else {
+        pre_code(open, content, close)
+            .filter(|_| name.eq_ignore_ascii_case("pre"))
+            .unwrap_or(Token::Pre {
+                open,
+                content,
+                close,
+            })
+    };
+    Ok(Some((token, end)))
+}
+
+/// The name in the tag that `text` starts with, and the length of the tag, if
+/// it opens an element whose contents are kept as written.
+fn opening_tag(text: &str) -> Option<(&str, usize)> {
+    let rest = text.strip_prefix('<')?;
+    let name = ["code", "pre", "table"].iter().find_map(|name| {
+        rest.get(..name.len())
+            .filter(|start| start.eq_ignore_ascii_case(name))
+    })?;
+    let after_name = &rest[name.len()..];
+    if !after_name.starts_with(|c: char| c == '>' || is_space(c)) {
+        return None;
+    }
+    Some((
+        name,
+        text.len() - after_name.len() + after_name.find('>')? + 1,
+    ))
+}
+
+/// Any other tag, or HTML comment, that `text` starts with, and its length.
+fn tag(text: &str) -> Option<(Token<'_>, usize)> {
     if text.starts_with("<!--") {
         let end = text.find("-->")? + 3;
         return Some((Token::HtmlComment(&text[..end]), end));
-    }
-    if text.starts_with("{@snippet") {
-        let end = matching_brace(text)?;
-        return Some((Token::Verbatim(&text[..end]), end));
     }
     let rest = text.strip_prefix('<')?;
     let (closing, rest) = match rest.strip_prefix('/') {
@@ -241,31 +374,7 @@ fn special(text: &str) -> Option<(Token<'_>, usize)> {
             Token::ParagraphOpen((!plain).then_some(tag))
         }
         ("p", true) => Token::ParagraphClose,
-        ("code", false) => {
-            let close = find_ignore_case(text, "</code>")?;
-            let end = close + "</code>".len();
-            let token = Token::Code {
-                open: tag,
-                content: &text[tag_len..close],
-                close: &text[close..end],
-            };
-            return Some((token, end));
-        }
-        ("pre" | "table", false) => {
-            let close = format!("</{name}>");
-            let end = find_ignore_case(text, &close)? + close.len();
-            let region = &text[..end];
-            let token = match pre_code(region).filter(|_| name == "pre") {
-                Some((open, code)) => Token::PreCode { open, code },
-                None if name == "pre" => Token::Pre {
-                    open: tag,
-                    content: &region[tag_len..region.len() - close.len()],
-                    close: &region[region.len() - close.len()..],
-                },
-                None => Token::Verbatim(region),
-            };
-            return Some((token, end));
-        }
+        ("pre" | "table", true) => Token::PreClose(tag),
         ("ul" | "ol" | "dl", false) => Token::ListOpen(tag),
         ("ul" | "ol" | "dl", true) => Token::ListClose(tag),
         ("li" | "dt" | "dd", false) => Token::ItemOpen(tag),
@@ -280,7 +389,29 @@ fn special(text: &str) -> Option<(Token<'_>, usize)> {
     Some((token, tag_len))
 }
 
-fn tokenize(input: &str) -> Vec<Token<'_>> {
+/// The type parameter in `@param <T>`, with the spaces in front of it, that
+/// `text`, which comes after the tag, starts with.
+fn type_parameter(text: &str) -> Option<&str> {
+    let name = text.trim_start_matches(' ');
+    if name.len() == text.len() {
+        return None;
+    }
+    let (name, _) = name.strip_prefix('<')?.split_once('>')?;
+    let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    is_name.then(|| &text[..text.find('>').map_or(0, |end| end + 1)])
+}
+
+/// Whether a word that a line ends with and the text of the next line are one
+/// word, broken at a hyphen.
+fn is_hyphenated(word: &str, next_line: &str) -> bool {
+    let is_letter = |c: char| c.is_alphanumeric() || c == '_';
+    word.strip_suffix('-')
+        .is_some_and(|start| start.ends_with(is_letter))
+        && next_line.starts_with(is_letter)
+}
+
+/// The tokens of a comment, or `None` if something in it is not closed.
+fn tokenize(input: &str) -> Option<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut at = 0;
     // Whether only whitespace separates `at` from the start of its line.
@@ -289,6 +420,8 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
     // an inline tag holds is text: no HTML and no block tags. An empty
     // line still starts a paragraph there.
     let mut inline_end = 0;
+    // `once-per-`, to go in front of the word on the next line.
+    let mut hyphenated = String::new();
     while at < input.len() {
         let rest = &input[at..];
         let inline = at < inline_end;
@@ -307,16 +440,19 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
         if line_start
             && !inline
             && rest.starts_with('@')
-            && rest[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+            && rest[1..].starts_with(|c: char| c.is_ascii_lowercase())
         {
-            let len = rest.find(is_space).unwrap_or(rest.len());
+            let mut len = rest.find(is_space).unwrap_or(rest.len());
+            if &rest[..len] == "@param" {
+                len += type_parameter(&rest[len..]).map_or(0, str::len);
+            }
             tokens.push(Token::BlockTag(&rest[..len]));
             at += len;
             line_start = false;
             continue;
         }
         line_start = false;
-        if !inline && let Some((token, len)) = special(rest) {
+        if !inline && let Some((token, len)) = special(rest).ok()? {
             tokens.push(token);
             at += len;
             continue;
@@ -325,12 +461,8 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
         let mut len = 0;
         while len < rest.len() {
             let tail = &rest[len..];
-            if at + len >= inline_end
-                && tail.starts_with("{@")
-                && !tail.starts_with("{@snippet")
-                && let Some(end) = matching_brace(tail)
-            {
-                inline_end = at + len + end;
+            if at + len >= inline_end && tail.starts_with("{@") && !tail.starts_with("{@snippet") {
+                inline_end = at + len + matching_brace(tail)?;
             }
             if tail.starts_with(is_space) {
                 break;
@@ -338,7 +470,7 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
             if len > 0
                 && at + len >= inline_end
                 && (tail.starts_with('<') || tail.starts_with("{@snippet"))
-                && special(tail).is_some()
+                && special(tail).ok()?.is_some()
             {
                 break;
             }
@@ -346,6 +478,19 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
         }
         let word = &rest[..len];
         at += len;
+        let blank = input[at..].len() - input[at..].trim_start_matches(is_space).len();
+        if input[at..at + blank].matches('\n').count() == 1
+            && is_hyphenated(word, &input[at + blank..])
+        {
+            hyphenated.push_str(word);
+            at += blank;
+            continue;
+        }
+        let word = if hyphenated.is_empty() {
+            Cow::Borrowed(word)
+        } else {
+            Cow::Owned(std::mem::take(&mut hyphenated) + word)
+        };
         // `see @Test`: no line breaks before a word that starts with `@`.
         if word.starts_with('@')
             && let [.., Token::Word(previous), Token::Space] = tokens.as_mut_slice()
@@ -356,7 +501,7 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
             tokens.push(Token::Word(Cow::Owned(joined)));
             continue;
         }
-        tokens.push(Token::Word(Cow::Borrowed(word)));
+        tokens.push(Token::Word(word));
     }
     // `<a href="...">` and the link's text have no space between them,
     // unless the line breaks there.
@@ -368,7 +513,7 @@ fn tokenize(input: &str) -> Vec<Token<'_>> {
             tokens[i] = Token::OptionalBreak;
         }
     }
-    tokens
+    Some(tokens)
 }
 
 /// Whether a word is the `href="...">` that ends an `<a>` tag.
@@ -384,7 +529,6 @@ fn ends_link_tag(word: &str) -> bool {
 /// the largest wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
-    None,
     /// Nothing, or a line break if what comes next does not fit.
     Soft,
     Space,
@@ -404,6 +548,28 @@ struct ListLevel {
     /// Indentation of the list's own tags.
     base: usize,
     in_item: bool,
+    /// Made up for an `<li>` outside any list, which starts a list that goes
+    /// on to the next block tag.
+    implicit: bool,
+}
+
+impl ListLevel {
+    fn item_indent(&self) -> usize {
+        if self.implicit {
+            self.base
+        } else {
+            self.base + ITEM_INDENT
+        }
+    }
+
+    /// Indentation of text in the list.
+    fn indent(&self) -> usize {
+        if self.in_item {
+            self.item_indent() + HANGING_INDENT
+        } else {
+            self.item_indent()
+        }
+    }
 }
 
 struct Writer {
@@ -421,6 +587,8 @@ struct Writer {
     paragraph_break: bool,
     /// Whitespace is being skipped, after a tag that text attaches to.
     attach: bool,
+    /// What is written next stays on the line, whether or not it fits.
+    glued: bool,
     /// Only whitespace has come since a `</p>`: an empty line next to one
     /// starts no paragraph.
     after_paragraph_close: bool,
@@ -435,7 +603,7 @@ impl Writer {
             lines: Vec::new(),
             current: String::new(),
             available,
-            gap: Gap::None,
+            gap: Gap::Soft,
             wrote_anything: false,
             lists: Vec::new(),
             in_block_tag: false,
@@ -443,6 +611,7 @@ impl Writer {
             last: Last::Nothing,
             paragraph_break: false,
             attach: false,
+            glued: false,
             after_paragraph_close: false,
         }
     }
@@ -450,8 +619,7 @@ impl Writer {
     /// Indentation of text that continues on a new line.
     fn indent(&self) -> usize {
         match self.lists.last() {
-            Some(level) if level.in_item => level.base + ITEM_INDENT + HANGING_INDENT,
-            Some(level) => level.base + ITEM_INDENT,
+            Some(level) => level.indent(),
             None if self.in_block_tag => HANGING_INDENT,
             None => 0,
         }
@@ -477,13 +645,15 @@ impl Writer {
     /// whether it fits on the line.
     fn write_measured(&mut self, text: &str, indent: usize, columns: usize) {
         let mut gap = self.gap;
+        let glued = std::mem::take(&mut self.glued) || !self.wrote_anything;
         if !self.wrote_anything {
-            gap = Gap::None;
+            gap = Gap::Soft;
             self.current = " ".repeat(indent);
         }
         // Nested text is kept compact: no blank lines inside a list item
         // or a block tag.
-        if gap == Gap::BlankLine && (!self.lists.is_empty() || self.in_block_tag) {
+        let nested = self.in_block_tag || self.lists.iter().any(|level| !level.implicit);
+        if gap == Gap::BlankLine && nested {
             gap = Gap::Newline;
         }
         match gap {
@@ -500,22 +670,38 @@ impl Writer {
                 }
             }
             Gap::Soft => {
-                if width(&self.current) + columns > self.available {
+                if !glued && width(&self.current) + columns > self.available {
                     self.new_line(indent);
                 }
             }
-            Gap::None => {}
         }
         self.current.push_str(text);
         self.wrote_anything = true;
-        self.gap = Gap::None;
+        self.gap = Gap::Soft;
+    }
+
+    /// Writes an element whose content is kept as written.
+    fn write_as_is(&mut self, open: &str, content: &str, close: &str, indent: usize) {
+        self.write(open, indent);
+        let mut lines = content.split('\n');
+        if let Some(first) = lines.next().filter(|first| !first.is_empty()) {
+            self.write(first, indent);
+        }
+        for line in lines {
+            self.new_line(0);
+            self.current.push_str(line);
+        }
+        self.write(close, indent);
     }
 
     fn token(&mut self, token: &Token<'_>) {
         if self.attach && matches!(token, Token::Space | Token::ParagraphBreak) {
             return;
         }
-        self.attach = false;
+        if self.attach && matches!(token, Token::ParagraphClose) {
+            return;
+        }
+        self.glued |= std::mem::take(&mut self.attach) && self.wrote_anything;
         let starts_paragraph = std::mem::take(&mut self.paragraph_break);
         let after_paragraph_close = std::mem::take(&mut self.after_paragraph_close);
         let indent = self.indent();
@@ -539,29 +725,15 @@ impl Writer {
                 content,
                 close,
             } => {
-                if starts_paragraph && self.last == Last::Text {
-                    self.request(Gap::BlankLine);
-                    self.write("<p>", indent);
-                }
-                self.write(open, indent);
-                let mut lines = content.split('\n');
-                if let Some(first) = lines.next().filter(|first| !first.is_empty()) {
-                    self.gap = Gap::Soft;
-                    self.write(first, indent);
-                }
-                for line in lines {
-                    self.new_line(0);
-                    self.current.push_str(line);
-                }
-                self.gap = Gap::Soft;
-                self.write(close, indent);
-                self.last = Last::Text;
+                self.write_as_is(open, content, close, indent);
+                self.last = Last::Block;
             }
             Token::Word(word) => {
                 // An empty line between two runs of text starts a paragraph.
                 if starts_paragraph && self.last == Last::Text {
                     self.request(Gap::BlankLine);
                     self.write("<p>", indent);
+                    self.glued = true;
                 }
                 self.write(word, indent);
                 self.last = Last::Text;
@@ -571,7 +743,7 @@ impl Writer {
                 // The first block tag is set off from the description; a
                 // list or heading before any block tag is too.
                 let gap = if !self.wrote_anything {
-                    Gap::None
+                    Gap::Soft
                 } else if !self.has_block_tag {
                     Gap::BlankLine
                 } else {
@@ -582,10 +754,10 @@ impl Writer {
                 self.write(tag, 0);
                 self.in_block_tag = true;
                 self.has_block_tag = true;
-                self.last = Last::Text;
+                self.last = Last::Block;
             }
             // A comment does not start with a paragraph mark.
-            Token::ParagraphOpen(None) if !self.wrote_anything => self.attach = true,
+            Token::ParagraphOpen(_) if !self.wrote_anything => self.attach = true,
             Token::ParagraphOpen(tag) => {
                 self.request(Gap::BlankLine);
                 self.write(tag.unwrap_or("<p>"), indent);
@@ -593,59 +765,51 @@ impl Writer {
                 self.last = Last::Block;
             }
             Token::ParagraphClose => self.after_paragraph_close = true,
-            Token::ItemClose => self.paragraph_break = starts_paragraph,
-            Token::Verbatim(region) => {
-                self.request(Gap::BlankLine);
-                let mut lines = region.split('\n');
-                self.write(lines.next().unwrap_or_default(), indent);
-                for line in lines {
-                    self.new_line(0);
-                    self.current.push_str(line);
-                }
-                self.request(Gap::BlankLine);
-                self.last = Last::Block;
-            }
+            Token::ItemClose => self.last = Last::Block,
             Token::Pre {
                 open,
                 content,
                 close,
             } => {
                 self.request(Gap::BlankLine);
-                self.write(open, indent);
-                let mut lines = content.split('\n');
-                if let Some(first) = lines.next().filter(|first| !first.is_empty()) {
-                    self.gap = Gap::Soft;
-                    self.write(first, indent);
-                }
-                for line in lines {
-                    self.new_line(0);
-                    self.current.push_str(line);
-                }
-                self.gap = Gap::Soft;
-                self.write(close, indent);
+                self.write_as_is(open, content, close, indent);
                 self.request(Gap::BlankLine);
                 self.last = Last::Block;
             }
-            Token::PreCode { open, code } => {
+            Token::PreClose(tag) => {
+                self.write(tag, indent);
+                self.request(Gap::BlankLine);
+                self.last = Last::Block;
+            }
+            Token::PreCode {
+                open,
+                code,
+                close,
+                ends_with_code,
+            } => {
                 self.request(Gap::BlankLine);
                 self.write(&format!("{open}{{@code"), indent);
                 let mut lines: Vec<&str> = code.split('\n').collect();
-                if lines.last() == Some(&"") {
+                if *ends_with_code && lines.last() == Some(&"") {
                     lines.pop();
                 }
+                let is_blank = |line: &str| line.trim_matches(is_space).is_empty();
                 let shared = lines
                     .iter()
-                    .filter(|line| !line.trim_matches(is_space).is_empty())
-                    .map(|line| line.len() - line.trim_start_matches(is_space).len())
+                    .filter(|line| !is_blank(line))
+                    .map(|line| indentation(line))
                     .min()
                     .unwrap_or(0);
-                for line in lines {
+                for line in lines.into_iter().skip_while(|line| is_blank(line)) {
                     self.new_line(0);
                     self.current
-                        .push_str(line.get(shared..).unwrap_or("").trim_end_matches(is_space));
+                        .push_str(skip_chars(line, shared).trim_end_matches(is_space));
                 }
                 self.new_line(0);
-                self.current.push_str("}</pre>");
+                if *ends_with_code {
+                    self.current.push('}');
+                }
+                self.current.push_str(close);
                 self.request(Gap::BlankLine);
                 self.last = Last::Block;
             }
@@ -655,37 +819,39 @@ impl Writer {
                 self.lists.push(ListLevel {
                     base: indent,
                     in_item: false,
+                    implicit: false,
                 });
                 self.request(Gap::Newline);
                 self.last = Last::Block;
             }
-            Token::ListClose(tag) => match self.lists.pop() {
-                Some(level) => {
-                    // The closing tag follows what the list holds directly.
-                    self.gap = Gap::Newline;
-                    self.write(tag, level.base);
-                    self.request(Gap::BlankLine);
-                    self.last = Last::Block;
-                }
-                None => {
-                    self.write(tag, indent);
-                    self.last = Last::Text;
-                }
-            },
-            Token::ItemOpen(tag) => match self.lists.last_mut() {
-                Some(level) => {
-                    level.in_item = true;
-                    let item_indent = level.base + ITEM_INDENT;
-                    self.request(Gap::Newline);
-                    self.write(tag, item_indent);
-                    self.attach = true;
-                    self.last = Last::Block;
-                }
-                None => {
-                    self.write(tag, indent);
-                    self.last = Last::Text;
-                }
-            },
+            Token::ListClose(tag) => {
+                let level = self.lists.pop_if(|level| !level.implicit);
+                // The closing tag follows what the list holds directly.
+                self.gap = Gap::Newline;
+                self.write(tag, level.map_or(indent, |level| level.base));
+                self.request(Gap::BlankLine);
+                self.last = Last::Block;
+            }
+            Token::ItemOpen(tag) => {
+                let item_indent = match self.lists.last_mut() {
+                    Some(level) => {
+                        level.in_item = true;
+                        level.item_indent()
+                    }
+                    None => {
+                        self.lists.push(ListLevel {
+                            base: indent,
+                            in_item: true,
+                            implicit: true,
+                        });
+                        indent
+                    }
+                };
+                self.request(Gap::Newline);
+                self.write(tag, item_indent);
+                self.attach = true;
+                self.last = Last::Block;
+            }
             Token::HeadingOpen(tag) => {
                 self.request(Gap::BlankLine);
                 self.write(tag, indent);
@@ -693,7 +859,6 @@ impl Writer {
                 self.last = Last::Block;
             }
             Token::HeadingClose(tag) => {
-                self.gap = Gap::Soft;
                 self.write(tag, indent);
                 self.request(Gap::BlankLine);
                 self.last = Last::Block;
@@ -713,13 +878,13 @@ impl Writer {
             Token::LineBreak => {
                 self.write("<br>", indent);
                 self.request(Gap::Newline);
-                self.last = Last::Text;
+                self.last = Last::Block;
             }
             Token::HtmlComment(comment) => {
                 self.request(Gap::Newline);
                 self.write(comment, indent);
                 self.request(Gap::Newline);
-                self.last = Last::Text;
+                self.last = Last::Block;
             }
         }
     }
