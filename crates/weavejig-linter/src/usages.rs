@@ -4,6 +4,8 @@
 //! not be, ask the same two questions: which names refer to this
 //! declaration, and what does each do with it.
 
+use std::collections::HashMap;
+
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
 
 use crate::{ast, scope};
@@ -49,6 +51,46 @@ pub(crate) fn uses(within: &SyntaxNode, declaration: &SyntaxNode) -> Vec<SyntaxN
             _ => false,
         })
         .collect()
+}
+
+/// Where each simple name is used as an expression in a file, to find the
+/// uses of many local variables with one walk.
+pub(crate) struct Names(HashMap<String, Vec<SyntaxNode>>);
+
+impl Names {
+    pub(crate) fn of(root: &SyntaxNode) -> Names {
+        let mut names: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+        for node in root.descendants() {
+            if node.kind() == NAME_EXPR {
+                names.entry(ast::name_text(&node)).or_default().push(node);
+            }
+        }
+        Names(names)
+    }
+
+    /// The uses of a local variable, in the order they are written.
+    pub(crate) fn uses<'a>(
+        &'a self,
+        variable: &'a SyntaxNode,
+    ) -> impl Iterator<Item = &'a SyntaxNode> {
+        let name = ast::name_text(variable);
+        let named = self.0.get(&name).map_or(&[][..], Vec::as_slice);
+        let after = variable.text_range().end();
+        let end = scope_of(variable).map_or(after, |scope| scope.text_range().end());
+        let next = named.partition_point(|usage| usage.text_range().start() < after);
+        named[next..]
+            .iter()
+            .take_while(move |usage| usage.text_range().start() < end)
+            .filter(move |usage| {
+                // Only what a class in between declares can hide a local
+                // variable. To resolve every name takes long in a long method.
+                let hides = usage
+                    .ancestors()
+                    .take_while(|node| node.text_range().start() >= after)
+                    .any(|node| node.kind() == CLASS_BODY);
+                !hides || scope::resolve(usage, &name).is_some_and(|found| found.node == *variable)
+            })
+    }
 }
 
 /// Whether `node` is `this.name`.

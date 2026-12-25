@@ -616,6 +616,78 @@ class C {
 }
 
 #[test]
+fn lambdas_that_call_a_method() {
+    let text = "\
+import java.util.function.*;
+class C {
+  Function<String, Integer> a = s -> s.length();
+  Function<String, String> b = s -> { return s.trim(); };
+  Function<String, Integer> c = s -> Integer.valueOf(s);
+  Function<String, String> d = s -> own(s);
+  Supplier<String> e = () -> toString();
+  Function<String, String> f = s -> s.concat(s);
+  Function<String, String> g = s -> new C().own(s);
+  Function<String, String> h = (String s) -> s.trim();
+  Function<String, String> i = s -> other.own(s);
+  Function<String, String> j = s -> /* why */ own(s);
+  Function<String, String> k = s -> other().own(s);
+  Function<String, String> l = s -> unknown(s);
+  C other;
+  C other() { return this; }
+  String own(String s) { return s; }
+}
+";
+    let rule = "lambda-can-be-method-reference";
+    assert_eq!(lines(rule, text), [3, 4, 5, 6, 7, 10, 11, 12]);
+    let options = [
+        ("ignore-if-may-npe", RawValue::Bool(true)),
+        ("ignore-if-receiver-is-method", RawValue::Bool(false)),
+    ];
+    assert_eq!(lines_with(rule, &options, text), [3, 4, 5, 6, 7, 10, 12]);
+    let options = [("ignore-if-receiver-is-method", RawValue::Bool(false))];
+    assert_eq!(
+        lines_with(rule, &options, text),
+        [3, 4, 5, 6, 7, 10, 11, 12, 13]
+    );
+
+    let fixed = fixed(rule, text);
+    for (line, name) in [
+        ("a = String::length;", "a parameter"),
+        ("b = String::trim;", "a block"),
+        ("d = this::own;", "a method of the class"),
+        ("e = this::toString;", "no parameters"),
+        // `valueOf` has overloads.
+        ("c = s -> Integer.valueOf(s);", "overloads"),
+        ("h = (String s) -> s.trim();", "a declared type"),
+        // `other` is read when the lambda runs.
+        ("i = s -> other.own(s);", "a field"),
+        ("j = s -> /* why */ own(s);", "a comment"),
+    ] {
+        assert!(fixed.contains(line), "{name}: {fixed}");
+    }
+}
+
+#[test]
+fn lambdas_whose_reference_would_be_ambiguous() {
+    // `Integer::toString` is both `toString()` and `toString(int)`; a class
+    // of the same name hides `String`; the method is of the class around.
+    let text = "\
+import java.util.function.*;
+class C {
+  Function<Integer, String> a = i -> i.toString();
+  static class String { }
+  Function<java.lang.String, Integer> b = s -> s.length();
+  class In { Supplier<Object> c = () -> make(); }
+  Object make() { return null; }
+  Function<Object, Class<?>> d = o -> o.getClass();
+}
+";
+    let rule = "lambda-can-be-method-reference";
+    assert_eq!(lines(rule, text), [3, 5, 6, 8]);
+    assert_eq!(fixed(rule, text), text);
+}
+
+#[test]
 fn exceptions_caught_where_they_are_thrown() {
     let text = "\
 import java.io.*;
@@ -692,4 +764,40 @@ interface Sold { int LIMIT = 1; }
     assert_eq!(lines_with(rule, &options, text), [2, 2, 8, 10, 12, 18]);
     let options = [("packages", list(&["shop.order"]))];
     assert_eq!(lines_with(rule, &options, text), [0; 0]);
+}
+
+#[test]
+fn declarations_before_their_time() {
+    let text = "\
+class C {
+  int f;
+  int a(int p) { int x = 1; if (p > 1) return 2; return x; }
+  int b(int p) { int x = 1; if (p > x) return 2; return x; }
+  int c(int p) { int x = make(); if (p > 1) return 2; return x; }
+  int d(int p) { int x = f; f = 2; if (p > 1) return 2; return x; }
+  int e(int p) { int x = f; for (int i = 0; i < p; i++) if (i > 3) throw new Error(); return x; }
+  int g(int p) { int x = 1; run(() -> { return; }); return x; }
+  int make() { return f++; }
+  void run(Runnable r) { }
+}
+";
+    assert_eq!(lines("premature-declaration", text), [3, 7]);
+}
+
+#[test]
+fn distances_as_pmd_counts() {
+    let text = "\
+class C {
+  void a() { int x = 1; b(); b(); b(); use(x); }
+  void b() { final int x = 1; b(); b(); b(); use(x); }
+  void c() { long x = System.nanoTime(); b(); b(); b(); use(x); }
+  void d() { int x = 1; int y = 1; int z = 1; int w = 1; use(x); }
+  void e() { int x = 1; b(); b(); b(); x = 2; }
+  void use(long x) { }
+}
+";
+    let rule = "variable-declaration-usage-distance-pmd";
+    assert_eq!(lines(rule, text), [0; 0]);
+    let options = [("max-distance", RawValue::Int(3))];
+    assert_eq!(lines_with(rule, &options, text), [2]);
 }

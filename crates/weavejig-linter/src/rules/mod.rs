@@ -36,6 +36,7 @@ mod declarations_extra;
 mod default_comes_last;
 mod design_for_extension;
 mod diamond;
+mod early_declarations;
 mod ejb;
 mod empty_block;
 mod empty_catch_block;
@@ -89,6 +90,7 @@ mod loops;
 mod magic_number;
 mod member_grouping;
 mod method_length;
+mod method_references;
 mod metrics;
 mod missing_deprecated;
 mod missing_javadoc;
@@ -405,6 +407,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &junit::JUnitUseExpected,
     &loops::LabeledStatement,
     &sizes::LambdaBodyLength,
+    &method_references::LambdaCanBeMethodReference,
     &naming::LAMBDA_PARAMETER_NAME,
     &braces::LeftCurly,
     &line_ending::LineEnding,
@@ -506,6 +509,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &naming::PATTERN_VARIABLE_NAME,
     &javadoc_inline_tags::PreferCodeOrSnippetJavadocInlineTag,
     &javadoc_inline_tags::PreferLiteralJavadocInlineTag,
+    &early_declarations::PrematureDeclaration,
     &exceptions::PreserveStackTrace,
     &jdk_usage::PrimitiveWrapperInstantiation,
     &clone_finalize::ProperCloneImplementation,
@@ -663,6 +667,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &strings::UselessStringValueOf,
     &loops::VariableCanBeInlined,
     &usage_distance::VariableDeclarationUsageDistance,
+    &early_declarations::VariableDeclarationUsageDistancePmd,
     &visibility_modifier::VisibilityModifier,
     &switch_style::WhenShouldBeUsed,
     &loops::WhileLoopWithLiteralBoolean,
