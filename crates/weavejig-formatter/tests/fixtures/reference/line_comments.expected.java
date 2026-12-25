@@ -28,8 +28,9 @@ class K {
   // (paren)
   // "q"
   //	 tab
-  //// four
+  ////four
   // $other
   int x; // $NON-NLS-1$ trailing
+
   int y; // tight
 }

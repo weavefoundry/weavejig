@@ -102,6 +102,10 @@ fn last_of(element: &SyntaxElement) -> Option<SyntaxToken> {
 }
 
 fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
+    if comment.is_markdown {
+        return Doc::Javadoc(comment.text.clone());
+    }
+
     if comment.is_line {
         let mut line = comment.text.trim_end().to_string();
         // `//comment` gets a space after the slashes, except in the two
@@ -274,7 +278,11 @@ impl<'a> Formatter<'a> {
             }
         }
         for comment in &trivia.trailing {
-            docs.push(space());
+            docs.push(if comment.newlines_before > 0 {
+                Doc::HardLine
+            } else {
+                space()
+            });
             let doc = comment_doc(comment, true);
             // One at the end of a statement or a method's header is not part
             // of what may be broken there.
@@ -566,6 +574,7 @@ impl<'a> Formatter<'a> {
             DO_STMT => self.do_stmt(node),
             FOR_STMT => self.for_stmt(node),
             FOREACH_STMT => self.foreach_stmt(node),
+            CATCH_CLAUSE => self.catch_clause(node),
             LABELED_STMT => self.labeled_stmt(node),
             ASSERT_STMT => self.assert_stmt(node),
             RESOURCE_LIST => self.resource_list(node),
@@ -1171,7 +1180,8 @@ impl<'a> Formatter<'a> {
             let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
             let declaration_annotations = self.declaration_annotations(modifiers);
             if self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
-                inline_annotations = Some(self.spaced(&parts[..declaration_annotations]));
+                inline_annotations =
+                    Some(self.annotations_together(&parts[..declaration_annotations]));
                 if parts.len() > declaration_annotations {
                     docs.push(self.spaced(&parts[declaration_annotations..]));
                     docs.push(space());
@@ -1314,22 +1324,56 @@ impl<'a> Formatter<'a> {
         // once more.
         let keyword = others.iter().any(|part| part.kind() != ANNOTATION);
         if !annotations.is_empty() {
-            let mut docs = Vec::new();
-            for annotation in annotations {
-                let annotation = self.element(annotation);
-                docs.push(match docs.len() {
-                    0 => annotation,
-                    _ => fill_break(annotation),
-                });
-            }
-            docs.push(Doc::Line);
-            docs.push(declaration);
-            group(indent(continuation, concat(docs)))
+            let annotations = self.annotations_together(annotations);
+            let in_catch = modifiers
+                .ancestors()
+                .nth(2)
+                .is_some_and(|outer| outer.kind() == CATCH_CLAUSE);
+            group(indent(
+                if in_catch { 0 } else { continuation },
+                concat(vec![annotations, Doc::Line, declaration]),
+            ))
         } else if keyword && others.iter().any(|part| part.kind() == ANNOTATION) {
             indent(continuation, declaration)
         } else {
             declaration
         }
+    }
+
+    /// Annotations that share a line, or have one each if they do not fit.
+    fn annotations_together(&self, annotations: &[SyntaxElement]) -> Doc {
+        let mut docs = Vec::new();
+        for annotation in annotations {
+            if !docs.is_empty() {
+                docs.push(Doc::Line);
+            }
+            docs.push(self.element(annotation));
+        }
+        group(concat(docs))
+    }
+
+    /// `catch (A e) { ... }`: the parameter goes to the next line if it does
+    /// not fit, unless it lists more types than one.
+    fn catch_clause(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let [catch, open, param, close, body] = elements.as_slice() else {
+            return None;
+        };
+        if child_node(param.as_node()?, UNION_TYPE).is_some() {
+            return None;
+        }
+        Some(concat(vec![
+            self.element(catch),
+            space(),
+            self.element(open),
+            group(indent(
+                self.continuation_indent(),
+                concat(vec![Doc::SoftLine, self.element(param)]),
+            )),
+            self.element(close),
+            space(),
+            self.element(body),
+        ]))
     }
 
     /// `Point(int x, var y)`: wraps like a list of parameters.
@@ -1445,7 +1489,7 @@ impl<'a> Formatter<'a> {
         let javadoc = first_token(member)
             .and_then(|first| {
                 self.trivia(&first)
-                    .map(|t| t.leading.iter().any(Comment::is_javadoc))
+                    .map(|t| t.leading.iter().any(Comment::documents))
             })
             .unwrap_or(false);
         javadoc
@@ -3052,10 +3096,21 @@ impl<'a> Formatter<'a> {
             .iter()
             .filter_map(|el| el.as_token())
             .any(|comma| self.trivia(comma).is_some_and(|t| !t.leading.is_empty()));
-        let text = value.to_string();
-        let width: usize = text.split_whitespace().map(|word| width(word) + 1).sum();
+        // On one line, with one space for any space between tokens.
+        let words = |token: &SyntaxToken| match token.kind() {
+            WHITESPACE => 1,
+            _ => width(token.text()),
+        };
+        let width: usize = match value {
+            NodeOrToken::Node(node) => node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .map(|token| words(&token))
+                .sum(),
+            NodeOrToken::Token(token) => words(token),
+        };
         let text_block = tokens.iter().any(|token| token.kind() == TEXT_BLOCK);
-        !commented && !text_block && width.saturating_sub(1) < 10
+        !commented && !text_block && width < 10
     }
 
     /// Whether the items of a list fill lines rather than take one each:
@@ -3215,25 +3270,12 @@ impl<'a> Formatter<'a> {
         let values: Vec<&[SyntaxElement]> =
             items.split_inclusive(|el| el.kind() == COMMA).collect();
         let trailing_comma = items.last().is_some_and(|last| last.kind() == COMMA);
-        // A table one value wide is one only if its rows are arrays of
-        // their own, of two values or more.
-        let is_row = |value: &&[SyntaxElement]| {
-            value
-                .first()
-                .and_then(|value| value.as_node())
-                .is_some_and(|value| {
-                    std::iter::once(value.clone())
-                        .chain(value.children())
-                        .find(|node| node.kind() == ARRAY_INIT)
-                        .filter(|_| matches!(value.kind(), ARRAY_INIT | ARRAY_CREATION_EXPR))
-                        .is_some_and(|rows| {
-                            rows.children_with_tokens().any(|el| el.kind() == COMMA)
-                        })
-                })
-        };
+        // A table one value wide is one only if its first row is an array
+        // with values of its own.
+        let first = values.first().and_then(|value| value[0].as_node());
         let table = self
             .table_width(&values)
-            .filter(|width| *width > 1 || values.iter().all(is_row));
+            .filter(|width| *width > 1 || first.is_some_and(is_table_row));
         if let Some(width) = table {
             let mut inner = Vec::from_iter(opening_comments);
             for row in values.chunks(width) {
@@ -3273,7 +3315,14 @@ impl<'a> Formatter<'a> {
         } else if in_annotation {
             vec![first, self.comma_separated(items)]
         } else {
-            vec![first, group(self.comma_separated(items))]
+            // Comments in front of the first value do not make the values
+            // wrap either.
+            let (comments, values) =
+                self.with_first_comments_apart(items, || self.comma_separated(items));
+            let mut inner = vec![first];
+            inner.extend(comments);
+            inner.push(group(values));
+            inner
         };
         if let Some(comments) = opening_comments {
             inner.insert(0, comments);
@@ -3356,6 +3405,42 @@ impl<'a> Formatter<'a> {
             .and_then(|last| self.trivia(&last))
             .is_some_and(|trivia| trivia.trailing.iter().any(|comment| comment.is_line))
     }
+}
+
+/// Whether a value is an array of two values or more, or one that has only
+/// such an array in it. An array with an empty array among its values does
+/// not count.
+fn is_table_row(value: &SyntaxNode) -> bool {
+    let Some(array) = nested_array(value) else {
+        return false;
+    };
+    let mut values = array.children();
+    match (values.next(), values.next()) {
+        (None, _) => false,
+        _ if ends_in_comma(&array) => true,
+        (Some(only), None) => is_table_row(&only),
+        (Some(_), Some(_)) => !array.children().any(|value| has_empty_array(&value)),
+    }
+}
+
+/// The braces of `{a, b}` or `new int[] {a, b}`.
+fn nested_array(value: &SyntaxNode) -> Option<SyntaxNode> {
+    match value.kind() {
+        ARRAY_INIT => Some(value.clone()),
+        ARRAY_CREATION_EXPR => child_node(value, ARRAY_INIT),
+        _ => None,
+    }
+}
+
+fn has_empty_array(value: &SyntaxNode) -> bool {
+    nested_array(value).is_some_and(|array| {
+        array.children().next().is_none() || array.children().any(|value| has_empty_array(&value))
+    })
+}
+
+fn ends_in_comma(array: &SyntaxNode) -> bool {
+    let commas = significant_children(array).filter(|child| child.kind() == COMMA);
+    commas.count() == array.children().count()
 }
 
 /// A chain taken apart by [`Formatter::links_of`].
