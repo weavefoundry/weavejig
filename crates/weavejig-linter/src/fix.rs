@@ -1,5 +1,6 @@
 //! Applying fixes to source text.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use weavejig_syntax::TextSize;
@@ -74,27 +75,48 @@ pub struct FixOutcome {
 
 /// Lints `text` and applies fixes until none are left to apply.
 ///
-/// Rules can ask for opposite things: one for `{}` and one for `{ }`. When
-/// their fixes bring back a text there was before, the rule that comes first
-/// by name has its way, and the others only report.
+/// Rules can ask for opposite things: one for `{}` and one for `{ }`. Their
+/// fixes then lead from one text to the next and back again. Of the texts
+/// they go through, the result is the one that the fewest rules object to,
+/// with the say going to the rule that comes first by name, and then the one
+/// with the fewest problems. So it does not depend on where the fixes
+/// started. What is wrong with it is only reported.
 pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome {
     let source = source.into();
     let path = source.path;
     let mut text = source.text.to_string();
     let mut fixed = 0;
-    // Every text so far, with the rules that then changed it.
-    let mut history: Vec<(String, BTreeSet<&'static str>)> = Vec::new();
+    let mut history: Vec<Pass> = Vec::new();
     let mut overruled: BTreeSet<&'static str> = BTreeSet::new();
     let mut breaking = Vec::new();
-    for pass in 0.. {
+    loop {
         let mut diagnostics = lint(Source::new(&text, path), rules);
         for diagnostic in &mut diagnostics {
-            if pass >= MAX_PASSES || overruled.contains(diagnostic.rule) {
+            if overruled.contains(diagnostic.rule) {
                 diagnostic.fix = None;
             }
         }
         let (next, applied) = apply_fixes(&text, &diagnostics);
-        if applied == 0 {
+        let repeated = history.iter().position(|earlier| earlier.text == text);
+        if applied == 0 || repeated.is_some() || history.len() >= MAX_PASSES {
+            // Of the texts that fixes lead from and to in a circle, the
+            // same one is taken wherever in the circle they started.
+            let settled = repeated.and_then(|from| {
+                let circle = history.drain(from..);
+                circle.min_by_key(|pass| {
+                    let left = &pass.diagnostics;
+                    let rules: BTreeSet<&str> = left.iter().map(|left| left.rule).collect();
+                    (rules.len(), Reverse(rules), left.len(), pass.text.clone())
+                })
+            });
+            if let Some(settled) = settled {
+                text = settled.text;
+                fixed = settled.fixed;
+                diagnostics = settled.diagnostics;
+            }
+            for diagnostic in &mut diagnostics {
+                diagnostic.fix = None;
+            }
             return FixOutcome {
                 text,
                 fixed,
@@ -102,11 +124,6 @@ pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome
                 breaking,
             };
         }
-        let fixing: BTreeSet<&'static str> = diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.fix.is_some())
-            .map(|diagnostic| diagnostic.rule)
-            .collect();
         // A fix must never break the code. If one does, its rule is left out.
         if !weavejig_syntax::parse(&next).is_ok() {
             debug_assert!(false, "a lint fix produced code that does not parse");
@@ -118,6 +135,11 @@ pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome
                     .collect();
                 !weavejig_syntax::parse(&apply_fixes(&text, &alone).0).is_ok()
             };
+            let fixing: BTreeSet<&'static str> = diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.fix.is_some())
+                .map(|diagnostic| diagnostic.rule)
+                .collect();
             let mut found: Vec<&'static str> = fixing.iter().copied().filter(breaks).collect();
             if found.is_empty() {
                 // They only do it together.
@@ -127,13 +149,19 @@ pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome
             breaking.extend(found);
             continue;
         }
-        history.push((std::mem::replace(&mut text, next), fixing));
+        history.push(Pass {
+            text: std::mem::replace(&mut text, next),
+            fixed,
+            diagnostics,
+        });
         fixed += applied;
-        if let Some(from) = history.iter().position(|(earlier, _)| *earlier == text) {
-            let undoing: BTreeSet<&'static str> =
-                history.drain(from..).flat_map(|(_, rules)| rules).collect();
-            overruled.extend(undoing.into_iter().next_back());
-        }
     }
-    unreachable!("the last pass applies no fixes")
+}
+
+/// What [`fix_all`] found before one of its passes.
+struct Pass {
+    text: String,
+    /// How many fixes led to the text.
+    fixed: usize,
+    diagnostics: Vec<Diagnostic>,
 }

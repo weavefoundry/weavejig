@@ -486,3 +486,9 @@ fn paragraph_marks_do_not_pile_up_in_code_tags() {
     assert!(once.contains("<p>text}"));
     assert_eq!(fmt(&once), once);
 }
+
+#[test]
+fn a_number_before_a_dot_stays_a_number() {
+    let text = "class A {\n  int a = 0 .length;\n}\n";
+    assert_eq!(fmt(text), text);
+}

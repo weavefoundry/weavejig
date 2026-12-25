@@ -45,3 +45,12 @@ fn non_sealed_is_one_word() {
     let text = "sealed class A permits B { }\n\nnon-sealed class B extends A { }\n";
     assert!(lint(text, &rules(&["whitespace-around", "operator-wrap"])).is_empty());
 }
+
+#[test]
+fn fixing_again_changes_nothing_where_fixes_go_in_circles() {
+    // The comment goes by the line after it, and that by the comment.
+    let text = "class A {\n  int[] a = {6, 30, 54\n// c\n, 78,\n      1,\n   2};\n}\n";
+    let rules = rules(&["comments-indentation", "indentation"]);
+    let once = fix_all(text, &rules);
+    assert_eq!(fix_all(&once.text, &rules).text, once.text);
+}

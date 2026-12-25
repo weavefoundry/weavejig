@@ -102,7 +102,7 @@ pub fn render_github(report: &Report) -> String {
         let (start, end) = (&diagnostic.range.start, &diagnostic.range.end);
         out.push_str(&format!(
             "::{command} file={},line={},endLine={}",
-            property(&slashes(&diagnostic.file)),
+            property(&diagnostic.file),
             start.line,
             end.line
         ));
@@ -119,7 +119,7 @@ pub fn render_github(report: &Report) -> String {
     for error in &report.errors {
         out.push_str(&format!(
             "::error file={},title=weavejig::{}\n",
-            property(&slashes(&error.file)),
+            property(&error.file),
             message(&error.message)
         ));
     }
@@ -160,15 +160,6 @@ pub fn render_checkstyle(report: &Report) -> String {
         out.push_str(&format!("<file name=\"{}\">\n{errors}</file>\n", xml(file)));
     }
     out + "</checkstyle>\n"
-}
-
-/// A path as URLs and GitHub write it.
-pub(super) fn slashes(path: &str) -> String {
-    if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.to_string()
-    }
 }
 
 fn xml(text: &str) -> String {
