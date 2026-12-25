@@ -935,6 +935,23 @@ class A {
     );
     assert_eq!(lines_with(id, &[visibility], text), [4]);
     assert_eq!(lines(id, &text.replace("import com", "import org")), []);
+
+    // What needs no import is known as well, unless one says otherwise.
+    let text = "package a.b;
+class A {
+  @Deprecated public int a;
+  @Mine public int b;
+  @Other public int c;
+}
+";
+    let annotations = (
+        "annotations",
+        RawValue::List(vec!["java.lang.Deprecated".into(), "a.b.Mine".into()]),
+    );
+    let lines = |text: &str| lines_with(id, std::slice::from_ref(&annotations), text);
+    assert_eq!(lines(text), [3, 4]);
+    let imported = text.replace("class A", "import x.Deprecated; class A");
+    assert_eq!(lines(&imported), [4]);
 }
 
 #[test]
