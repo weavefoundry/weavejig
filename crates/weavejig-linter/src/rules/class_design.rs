@@ -413,20 +413,15 @@ const JAVA_LANG: [&str; 14] = [
 /// the file (which is returned), one imported by name, or one of the JDK's
 /// that the file can see.
 fn known_type(root: &SyntaxNode, name: &str) -> (bool, Vec<SyntaxNode>) {
-    let declared: Vec<SyntaxNode> = root
-        .descendants()
-        .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == name)
-        .collect();
+    let names = ast::names(root);
+    let declared = names.types(name);
     if !declared.is_empty() {
-        return (true, declared);
+        return (true, declared.to_vec());
     }
-    let imports = ast::imports(root);
-    let imported = imports
-        .iter()
-        .any(|(_, import)| !import.is_static && import.simple_name() == Some(name));
+    let imported = names.imported(name).is_some();
     let from_jdk = JAVA_LANG.contains(&name)
         || (name.starts_with(|c: char| c.is_ascii_uppercase())
-            && imports.iter().any(|(_, import)| {
+            && names.imports.iter().any(|import| {
                 !import.is_static
                     && import.is_wildcard
                     && (import.name.starts_with("java.") || import.name.starts_with("javax."))
@@ -1654,11 +1649,12 @@ fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize, depth: usiz
             found = Some(false);
         }
         // A type of the same name as the owner is one from elsewhere.
-        for ty in root.descendants().filter(|node| {
-            node.kind().is_type_decl() && ast::name_text(node) == simple && node != owner
-        }) {
-            let implicit = ast::is_interface(&ty);
-            let declared = members_of(&ty, METHOD_DECL)
+        for ty in ast::names(&root).types(simple) {
+            if ty == owner {
+                continue;
+            }
+            let implicit = ast::is_interface(ty);
+            let declared = members_of(ty, METHOD_DECL)
                 .into_iter()
                 .find(|method| {
                     ast::name_text(method) == name
@@ -1668,12 +1664,12 @@ fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize, depth: usiz
                 .map(|method| implicit || ast::has_modifier(&method, PUBLIC_KW));
             let component = ty.kind() == RECORD_DECL
                 && arity == 0
-                && ast::params(&ty)
+                && ast::params(ty)
                     .iter()
                     .any(|component| ast::name_text(component) == name);
             match declared
                 .or(component.then_some(true))
-                .or_else(|| inherited_is_public(&ty, name, arity, depth + 1))
+                .or_else(|| inherited_is_public(ty, name, arity, depth + 1))
             {
                 Some(true) => return Some(true),
                 Some(false) => found = Some(false),

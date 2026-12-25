@@ -566,11 +566,12 @@ enum Class {
 /// class the file declares or a JDK exception its imports bring in.
 fn class_named(root: &SyntaxNode, written: &str) -> Option<Class> {
     if !written.contains('.')
-        && let Some(decl) = root
-            .descendants()
-            .find(|node| node.kind() == CLASS_DECL && ast::name_text(node) == written)
+        && let Some(decl) = ast::names(root)
+            .types(written)
+            .iter()
+            .find(|node| node.kind() == CLASS_DECL)
     {
-        return Some(Class::Declared(decl));
+        return Some(Class::Declared(decl.clone()));
     }
     let simple = classes::simple_name(written);
     JDK_EXCEPTIONS

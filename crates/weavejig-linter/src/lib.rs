@@ -405,6 +405,7 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
             NodeOrToken::Token(_) => {}
         }
     }
+    ast::forget_names();
     let suppressions = suppress::Suppressions::collect(
         root,
         &lines,

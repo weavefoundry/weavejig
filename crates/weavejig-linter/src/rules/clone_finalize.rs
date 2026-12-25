@@ -277,11 +277,8 @@ fn may_be_cloneable(ty: &SyntaxNode, depth: usize) -> bool {
         return true;
     }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
-    let declared = |name: &str| -> Vec<SyntaxNode> {
-        root.descendants()
-            .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == name)
-            .collect()
-    };
+    let names = ast::names(&root);
+    let declared = |name: &str| names.types(name);
     let unknown_superclass = ty.kind() == CLASS_DECL
         && classes::superclass(ty)
             .is_some_and(|parent| declared(classes::simple_name(&parent)).is_empty());

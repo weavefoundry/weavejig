@@ -35,11 +35,7 @@ fn is_array_element(ty: &SyntaxNode) -> bool {
 
 /// The class a simple name stands for, where a single-type import says.
 fn imported(ctx: &Context<'_>, simple: &str) -> Option<String> {
-    ast::imports(ctx.root)
-        .into_iter()
-        .map(|(_, import)| import)
-        .find(|import| !import.is_static && import.simple_name() == Some(simple))
-        .map(|import| import.name)
+    ast::names(ctx.root).imported(simple).map(str::to_string)
 }
 
 // --- Types ------------------------------------------------------------------------

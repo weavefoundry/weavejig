@@ -35,8 +35,7 @@ fn root_of(node: &SyntaxNode) -> SyntaxNode {
 /// The class, interface, enum or record of this file that `written` names.
 fn declared_in_file(root: &SyntaxNode, written: &str) -> Option<SyntaxNode> {
     let simple = classes::simple_name(written);
-    root.descendants()
-        .find(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
+    ast::names(root).types(simple).first().cloned()
 }
 
 /// The types a declaration extends and implements, as written.
