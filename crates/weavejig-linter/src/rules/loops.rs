@@ -12,14 +12,14 @@ use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast, classes, scope, usag
 // --- Shapes -----------------------------------------------------------------
 
 /// The parts of a `for (init; condition; update) body` statement.
-struct ForParts {
+pub(super) struct ForParts {
     init: Vec<SyntaxNode>,
-    condition: Option<SyntaxNode>,
+    pub(super) condition: Option<SyntaxNode>,
     update: Vec<SyntaxNode>,
     body: Option<SyntaxNode>,
 }
 
-fn for_parts(node: &SyntaxNode) -> ForParts {
+pub(super) fn for_parts(node: &SyntaxNode) -> ForParts {
     let mut parts = ForParts {
         init: Vec::new(),
         condition: None,
@@ -63,7 +63,7 @@ fn loop_body(node: &SyntaxNode) -> Option<SyntaxNode> {
 }
 
 /// The condition of a `while` or `do` loop.
-fn loop_condition(node: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn loop_condition(node: &SyntaxNode) -> Option<SyntaxNode> {
     match node.kind() {
         WHILE_STMT => node.children().next(),
         DO_STMT => node.children().nth(1),

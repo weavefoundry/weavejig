@@ -118,7 +118,7 @@ static ORDER_META: RuleMeta = RuleMeta::new(
 /// Whether Checkstyle does not find what a comment is on, and so lets it
 /// be: a declaration without modifiers that starts with type parameters
 /// or with a type written with its package or outer class.
-fn is_out_of_reach(target: &SyntaxNode) -> bool {
+pub(super) fn is_out_of_reach(target: &SyntaxNode) -> bool {
     let bare = ast::modifiers(target).is_none_or(|modifiers| modifiers.text_range().is_empty());
     if !bare || !matches!(target.kind(), METHOD_DECL | CONSTRUCTOR_DECL | FIELD_DECL) {
         return false;

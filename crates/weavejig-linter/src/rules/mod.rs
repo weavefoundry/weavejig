@@ -6,6 +6,7 @@
 
 mod accessors;
 mod annotation_location;
+mod annotation_same_line;
 mod annotation_style;
 mod array_type_style;
 mod assigned_values;
@@ -16,6 +17,7 @@ mod avoid_nested_blocks;
 mod avoid_star_import;
 mod avoid_static_import;
 mod blank_lines;
+mod block_lambda;
 mod boolean_returns;
 mod braces;
 mod class_design;
@@ -52,6 +54,7 @@ mod google_naming;
 mod hidden_field;
 mod hide_utility_class_constructor;
 mod illegal_import;
+mod illegal_symbol;
 mod illegal_token_text;
 mod illegal_type;
 mod import_control;
@@ -61,13 +64,20 @@ mod inner_assignment;
 mod interface_is_type;
 mod invalid_javadoc_position;
 mod javadoc_asterisks;
+mod javadoc_inline_tags;
+mod javadoc_line_width;
+mod javadoc_links;
 mod javadoc_method;
 mod javadoc_package;
 mod javadoc_paragraph;
+mod javadoc_regexp;
+mod javadoc_tag_order;
+mod javadoc_tag_use;
 mod javadoc_tags;
 mod javadoc_type;
 mod jdk_usage;
 mod junit;
+mod line_ending;
 mod line_length;
 mod literal_use;
 mod literals;
@@ -92,6 +102,7 @@ mod need_braces;
 mod needless;
 mod newline_at_end_of_file;
 mod non_exhaustive_switch;
+mod numerical_case;
 mod one_statement_per_line;
 mod one_top_level_class;
 mod operators;
@@ -99,11 +110,17 @@ mod outer_type_filename;
 mod package_declaration;
 mod padding;
 mod parameter_number;
+mod patterns;
+mod permits_clause;
 mod platform_defaults;
+mod private_fields;
+mod qualified_types;
+mod record_accessors;
 mod redundant_import;
 mod redundant_modifier;
 mod regexp;
 mod regexp_singleline;
+mod rethrown_exceptions;
 mod risky_calls;
 mod simplify_boolean_expression;
 mod simplify_boolean_return;
@@ -113,11 +130,15 @@ mod string_literal_equality;
 mod strings;
 mod summary_javadoc;
 mod super_calls;
+mod switch_style;
 mod test_assertions;
 mod text_block_format;
+mod this_usage;
 mod todo_comment;
 mod trailing_comment;
+mod type_body_padding;
 mod uncommented_empty;
+mod unnamed_resource;
 mod unnecessary;
 mod unnecessary_import;
 mod unnecessary_modifier;
@@ -127,6 +148,7 @@ mod unnecessary_semicolon;
 mod unused;
 mod unused_imports;
 mod upper_ell;
+mod usage_distance;
 mod useless_parentheses;
 mod util;
 mod utility_class;
@@ -147,6 +169,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &accessors::AccessorMethodGeneration,
     &operators::AddEmptyString,
     &annotation_location::AnnotationLocation,
+    &annotation_same_line::AnnotationOnSameLine,
     &annotation_style::AnnotationUseStyle,
     &sizes::AnonInnerLength,
     &strings::AppendCharacterWithChar,
@@ -274,6 +297,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &sizes::ExecutableStatementCount,
     &enums::ExhaustiveSwitchHasDefault,
     &explicit_initialization::ExplicitInitialization,
+    &block_lambda::ExpressionOverBlockLambda,
     &needless::ExtendsObject,
     &fall_through::FallThrough,
     &class_design::FieldDeclarationsShouldBeAtStartOfClass,
@@ -285,6 +309,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unused::FinalLocalVariable,
     &class_design::FinalParameterInAbstractMethod,
     &final_parameters::FinalParameters,
+    &patterns::FinalPatternVariable,
     &clone_finalize::FinalizeDoesNotCallSuperFinalize,
     &clone_finalize::FinalizeOnlyCallsSuperFinalize,
     &clone_finalize::FinalizeOverloaded,
@@ -307,10 +332,12 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &operators::IdempotentOperations,
     &exceptions::IdenticalCatchBranches,
     &needless::IdenticalConditionalBranches,
+    &javadoc_tag_use::IllegalBlockTag,
     &statements_extra::IllegalCatch,
     &naming::IllegalIdentifierName,
     &illegal_import::IllegalImport,
     &illegal_type::IllegalInstantiation,
+    &illegal_symbol::IllegalSymbol,
     &statements_extra::IllegalThrows,
     &statements_extra::IllegalToken,
     &illegal_token_text::IllegalTokenText,
@@ -319,6 +346,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &functional_interfaces::ImplicitFunctionalInterface,
     &import_control::ImportControl,
     &import_order::ImportOrder,
+    &javadoc_tag_use::InappropriateJavadocBlockTagsOnField,
+    &javadoc_tag_use::InappropriateJavadocBlockTagsOnPackage,
+    &javadoc_tag_use::InappropriateJavadocBlockTagsOnType,
     &indentation::Indentation,
     &strings::InefficientEmptyStringCheck,
     &strings::InefficientStringBuffering,
@@ -336,14 +366,23 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &metrics::JavaNcss,
     &javadoc_asterisks::JavadocBlockTagLocation,
     &javadoc_asterisks::JavadocContentLocation,
+    &javadoc_asterisks::JavadocEndCommentDelimiter,
     &javadoc_asterisks::JavadocLeadingAsteriskAlign,
+    &javadoc_links::JavadocLinkFirstOccurrence,
+    &javadoc_links::JavadocLinkWellKnownApi,
     &javadoc_method::JavadocMethod,
     &javadoc_asterisks::JavadocMissingLeadingAsterisk,
     &javadoc_asterisks::JavadocMissingWhitespaceAfterAsterisk,
+    &javadoc_tag_use::JavadocNoErrorInThrowsTag,
     &javadoc_package::JavadocPackage,
     &javadoc_paragraph::JavadocParagraph,
+    &javadoc_tag_order::JavadocParamOrder,
+    &javadoc_regexp::JavadocRegexp,
+    &javadoc_tag_order::JavadocSeeTagOrder,
     &javadoc_tags::JavadocTagContinuationIndentation,
+    &javadoc_tag_order::JavadocThrowsOrder,
     &javadoc_type::JavadocType,
+    &javadoc_line_width::JavadocUtilizingTrailingSpace,
     &missing_javadoc::JavadocVariable,
     &operators::JumbledIncrementer,
     &junit::JUnitJupiterTestNoPrivateModifier,
@@ -356,6 +395,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &sizes::LambdaBodyLength,
     &naming::LAMBDA_PARAMETER_NAME,
     &braces::LeftCurly,
+    &line_ending::LineEnding,
     &line_length::LineLength,
     &names::LinguisticNaming,
     &comparisons::LiteralsFirstInComparisons,
@@ -384,7 +424,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &missing_javadoc::MissingJavadocMethod,
     &javadoc_package::MissingJavadocPackage,
     &missing_javadoc::MissingJavadocType,
+    &switch_style::MissingNullCaseInSwitch,
     &missing_override::MissingOverride,
+    &record_accessors::MissingOverrideOnRecordAccessor,
     &jdk_usage::MissingSerialVersionUid,
     &class_design::MissingStaticMethodInNonInstantiatableClass,
     &missing_switch_default::MissingSwitchDefault,
@@ -404,6 +446,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &sizes::NestedTryDepth,
     &newline_at_end_of_file::NewlineAtEndOfFile,
     &declarations_extra::NoArrayTrailingComma,
+    &rethrown_exceptions::NoCauseGetMessageInExceptionConstructor,
     &super_calls::NoClone,
     &declarations_extra::NoCodeInFile,
     &declarations_extra::NoEnumTrailingComma,
@@ -421,6 +464,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &metrics::NPathComplexity,
     &metrics::NPathComplexityPmd,
     &operators::NullAssignment,
+    &numerical_case::NumericalPrefixesInfixesSuffixesCharacterCase,
     &multiple_variable_declarations::OneDeclarationPerLine,
     &one_statement_per_line::OneStatementPerLine,
     &one_top_level_class::OneTopLevelClass,
@@ -441,8 +485,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &naming::PARAMETER_NAME,
     &parameter_number::ParameterNumber,
     &padding::ParenPad,
-    &unused::PatternVariableAssignment,
+    &patterns::PatternVariableAssignment,
     &naming::PATTERN_VARIABLE_NAME,
+    &javadoc_inline_tags::PreferCodeOrSnippetJavadocInlineTag,
+    &javadoc_inline_tags::PreferLiteralJavadocInlineTag,
     &exceptions::PreserveStackTrace,
     &jdk_usage::PrimitiveWrapperInstantiation,
     &clone_finalize::ProperCloneImplementation,
@@ -455,6 +501,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &explicit_initialization::RedundantFieldInitializer,
     &redundant_import::RedundantImport,
     &redundant_modifier::RedundantModifier,
+    &this_usage::RedundantThis,
     &regexp::Regexp,
     &regexp::RegexpHeader,
     &regexp::RegexpMultiline,
@@ -468,6 +515,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::ReplaceJavaUtilDate,
     &jdk_usage::ReplaceJavaUtilVector,
     &javadoc_tags::RequireEmptyLineBeforeBlockTagGroup,
+    &this_usage::RequireThis,
     &sizes::ReturnCount,
     &operators::ReturnEmptyCollectionRatherThanNull,
     &exceptions::ReturnFromFinallyBlock,
@@ -514,6 +562,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &metrics::TooManyMethods,
     &metrics::TooManyStaticImports,
     &trailing_comment::TrailingComment,
+    &type_body_padding::TypeBodyPadding,
     &naming::TYPE_NAME,
     &class_design::TypeNameMismatch,
     &naming_conventions::TypeParameterNamingConventions,
@@ -536,15 +585,19 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &class_design::UnnecessaryConstructor,
     &needless::UnnecessaryConversionTemporary,
     &unnecessary_qualifier::UnnecessaryFullyQualifiedName,
+    &qualified_types::UnnecessaryFullyQualifiedType,
     &unnecessary_import::UnnecessaryImport,
     &unnecessary_modifier::UnnecessaryModifier,
+    &patterns::UnnecessaryNullCheckWithInstanceOf,
     &unnecessary_parentheses::UnnecessaryParentheses,
+    &permits_clause::UnnecessaryPermitsClause,
     &operators::UnnecessaryReturn,
     &unnecessary_semicolon::UnnecessarySemicolon,
     &declarations_extra::UnnecessarySemicolonAfterOuterTypeDeclaration,
     &declarations_extra::UnnecessarySemicolonAfterTypeMemberDeclaration,
     &declarations_extra::UnnecessarySemicolonInEnumeration,
     &declarations_extra::UnnecessarySemicolonInTryWithResources,
+    &patterns::UnnecessaryTypeArgumentsWithRecordPattern,
     &varargs::UnnecessaryVarargsArrayCreation,
     &jdk_usage::UnsynchronizedStaticFormatter,
     &assigned_values::UnusedAssignment,
@@ -556,13 +609,16 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unused::UnusedLocalVariable,
     &risky_calls::UnusedNullCheckInEquals,
     &unused::UnusedPrivateField,
+    &private_fields::UnusedPrivateFieldCheckstyle,
     &unused::UnusedPrivateMethod,
+    &unnamed_resource::UnusedTryResourceShouldBeUnnamed,
     &upper_ell::UpperEll,
     &loops::UseArraysAsList,
     &collections::UseCollectionIsEmpty,
     &jdk_usage::UseConcurrentHashMap,
     &logging::UseCorrectExceptionLogging,
     &diamond::UseDiamondOperator,
+    &switch_style::UseEnhancedSwitch,
     &collections::UseEnumCollections,
     &strings::UseEqualsToCompareStrings,
     &local_variables::UseExplicitTypes,
@@ -582,11 +638,14 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unnecessary::UselessQualifiedThis,
     &strings::UselessStringValueOf,
     &loops::VariableCanBeInlined,
+    &usage_distance::VariableDeclarationUsageDistance,
     &visibility_modifier::VisibilityModifier,
+    &switch_style::WhenShouldBeUsed,
     &loops::WhileLoopWithLiteralBoolean,
     &whitespace::WhitespaceAfter,
     &whitespace::WhitespaceAround,
     &whitespace::WhitespaceBeforeEmptyBody,
+    &javadoc_tag_use::WriteTag,
     &junit::WrongTestAnnotation,
 ];
 
@@ -596,11 +655,10 @@ mod tests {
 
     #[test]
     fn rules_are_sorted_and_unique() {
-        let ids: Vec<_> = all_rules().iter().map(|rule| rule.meta().id).collect();
-        let mut sorted = ids.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(ids, sorted);
+        let ids: Vec<&str> = all_rules().iter().map(|rule| rule.meta().id).collect();
+        for pair in ids.windows(2) {
+            assert!(pair[0] < pair[1], "`{}` before `{}`", pair[0], pair[1]);
+        }
     }
 
     #[test]

@@ -1285,62 +1285,7 @@ impl Rule for FinalLocalVariable {
     }
 }
 
-// --- Pattern variables, and parameters nothing reads --------------------------
-
-/// A pattern variable is the value that was tested, under the type it was
-/// found to have. Giving it another value leaves a name that says one
-/// thing and holds another.
-pub(crate) struct PatternVariableAssignment;
-
-static PATTERN_ASSIGNMENT_META: RuleMeta = RuleMeta::new(
-    "pattern-variable-assignment",
-    "the variables of `instanceof` patterns should not be assigned to",
-)
-.checkstyle("PatternVariableAssignment")
-.opt_in();
-
-impl Rule for PatternVariableAssignment {
-    fn meta(&self) -> &'static RuleMeta {
-        &PATTERN_ASSIGNMENT_META
-    }
-
-    fn kinds(&self) -> &'static [SyntaxKind] {
-        &[TYPE_PATTERN]
-    }
-
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        // The patterns of `case` labels are let be, as Checkstyle has it.
-        let tested = node.kind() == TYPE_PATTERN
-            && node
-                .ancestors()
-                .find(|outer| !matches!(outer.kind(), TYPE_PATTERN | RECORD_PATTERN))
-                .is_some_and(|outer| outer.kind() == INSTANCEOF_EXPR);
-        if !tested {
-            return;
-        }
-        for usage in pattern_uses(node) {
-            // Only an assignment that is a statement of its own, to the
-            // name as it stands.
-            let assigned = usage.parent().is_some_and(|assignment| {
-                assignment.kind() == ASSIGN_EXPR
-                    && assignment.children().next().as_ref() == Some(&usage)
-                    && assignment
-                        .parent()
-                        .is_some_and(|statement| statement.kind() == EXPR_STMT)
-            });
-            if assigned {
-                out.push(Diagnostic::new(
-                    &PATTERN_ASSIGNMENT_META,
-                    usage.text_range(),
-                    format!(
-                        "the pattern variable `{}` is assigned to: use a variable of its own",
-                        ast::name_text(node)
-                    ),
-                ));
-            }
-        }
-    }
-}
+// --- Parameters nothing reads -------------------------------------------------
 
 /// Whether nothing takes the value of a parameter in `within`: it is not
 /// named there, or only to be given another value.
