@@ -61,7 +61,10 @@ would be wrong for a project that has them:
   override `Object`'s, as in `pmd/UselessOverridesMore.java`, where
   `clone-method-must-implement-cloneable` and
   `public-member-in-non-public-type` give the superclass the benefit of
-  the doubt.
+  the doubt;
+- an exception whose class PMD cannot see is caught by every `catch` to it,
+  as in `pmd/CaughtInPlace.java` and `pmd/Exceptions.java`;
+  `exception-as-flow-control` says nothing about one.
 
 A few more are left because PMD does not follow what the code does:
 
@@ -75,7 +78,10 @@ A few more are left because PMD does not follow what the code does:
 And a few of WeaveJig's have no match, because PMD needs the classes to
 report anything at all: `use-correct-exception-logging` in
 `pmd/ExceptionLogging.java`. PMD reports the same lines of that file once it
-is given Commons Logging's `Log` with `--aux-classpath`.
+is given Commons Logging's `Log` with `--aux-classpath`. The rules about the
+messages and the arguments of JUnit's assertions, in `pmd/Assertions*.java`,
+and those about EJBs that a wildcard import names, in `pmd/EjbNames.java` and
+`pmd/EjbFields.java`, are the same: PMD knows neither library here.
 
 `diagnostics.txt` lists what WeaveJig reports for these files, with every
 rule switched on. The linter's tests check that it still does, so a change in

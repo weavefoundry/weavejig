@@ -47,10 +47,12 @@ enum Receiver {
 
 /// The call that a lambda consists of.
 fn only_call(lambda: &SyntaxNode) -> Option<SyntaxNode> {
-    let body = lambda.children().last()?;
+    let body = ast::unparenthesized(&lambda.children().last()?);
     let call = match body.kind() {
         BLOCK => match &ast::statements(&body)[..] {
-            [statement] if statement.kind() == RETURN_STMT => statement.children().next()?,
+            [statement] if statement.kind() == RETURN_STMT => {
+                ast::unparenthesized(&statement.children().next()?)
+            }
             _ => return None,
         },
         _ => body,
@@ -223,6 +225,11 @@ impl Rule for LambdaCanBeMethodReference {
         let Some(found) = types.resolve(&call, false) else {
             return;
         };
+        // Without its interface, there is no telling whether a reference
+        // would do.
+        if types.function(&types.lambda_target(node)).is_none() {
+            return;
+        }
         let Some((reference, is_same)) = reference(types, node, &call, &receiver, &found.method)
         else {
             return;

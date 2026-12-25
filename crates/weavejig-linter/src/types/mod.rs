@@ -631,16 +631,18 @@ impl Types {
         self.as_super(ty, name).is_some()
     }
 
+    /// The bound that the file declares for a type parameter of its own.
+    fn var_bound(&self, ty: &Type) -> Option<Type> {
+        let Type::Var(name) = ty else { return None };
+        Some(self.declared_bound(self.params.get(name)?))
+    }
+
     /// The bound of a type parameter; `Object` if it has none to be found.
     pub(crate) fn bound_of(&self, ty: &Type) -> Type {
-        let Type::Var(name) = ty else {
+        if !matches!(ty, Type::Var(_)) {
             return ty.clone();
-        };
-        match self
-            .params
-            .get(name)
-            .map(|param| self.declared_bound(param))
-        {
+        }
+        match self.var_bound(ty) {
             // Of a method of the JDK, none is known here.
             None => Type::object(),
             Some(Type::Var(_)) => Type::Unknown,
