@@ -119,8 +119,10 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`do-not-call-garbage-collection-explicitly`](#do-not-call-garbage-collection-explicitly) | PMD DoNotCallGarbageCollectionExplicitly |  |  |
 | [`do-not-extend-java-lang-error`](#do-not-extend-java-lang-error) | PMD DoNotExtendJavaLangError |  |  |
 | [`do-not-extend-java-lang-throwable`](#do-not-extend-java-lang-throwable) | PMD DoNotExtendJavaLangThrowable |  |  |
+| [`do-not-hard-code-sd-card`](#do-not-hard-code-sd-card) | PMD DoNotHardCodeSDCard |  |  |
 | [`do-not-terminate-vm`](#do-not-terminate-vm) | PMD DoNotTerminateVM |  |  |
 | [`do-not-throw-exception-in-finally`](#do-not-throw-exception-in-finally) | PMD DoNotThrowExceptionInFinally |  |  |
+| [`do-not-use-threads`](#do-not-use-threads) | PMD DoNotUseThreads |  |  |
 | [`dont-call-thread-run`](#dont-call-thread-run) | PMD DontCallThreadRun |  |  |
 | [`dont-use-float-type-for-loop-indices`](#dont-use-float-type-for-loop-indices) | PMD DontUseFloatTypeForLoopIndices |  |  |
 | [`double-brace-initialization`](#double-brace-initialization) | PMD DoubleBraceInitialization |  |  |
@@ -247,6 +249,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`linguistic-naming`](#linguistic-naming) | PMD LinguisticNaming |  |  |
 | [`literals-first-in-comparisons`](#literals-first-in-comparisons) | PMD LiteralsFirstInComparisons |  |  |
 | [`local-final-variable-name`](#local-final-variable-name) | Checkstyle LocalFinalVariableName | yes |  |
+| [`local-home-naming-convention`](#local-home-naming-convention) | PMD LocalHomeNamingConvention |  |  |
+| [`local-interface-session-naming-convention`](#local-interface-session-naming-convention) | PMD LocalInterfaceSessionNamingConvention |  |  |
 | [`local-variable-could-be-final`](#local-variable-could-be-final) | PMD LocalVariableCouldBeFinal |  |  |
 | [`local-variable-declaration-should-be-at-start-of-block`](#local-variable-declaration-should-be-at-start-of-block) | PMD LocalVariableDeclarationShouldBeAtStartOfBlock |  |  |
 | [`local-variable-name`](#local-variable-name) | Checkstyle LocalVariableName | yes |  |
@@ -255,6 +259,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`long-variable`](#long-variable) | PMD LongVariable |  |  |
 | [`loose-coupling`](#loose-coupling) | PMD LooseCoupling |  |  |
 | [`magic-number`](#magic-number) | Checkstyle MagicNumber |  |  |
+| [`mdb-and-session-bean-naming-convention`](#mdb-and-session-bean-naming-convention) | PMD MDBAndSessionBeanNamingConvention |  |  |
 | [`member-name`](#member-name) | Checkstyle MemberName | yes |  |
 | [`method-argument-could-be-final`](#method-argument-could-be-final) | PMD MethodArgumentCouldBeFinal |  |  |
 | [`method-count`](#method-count) | Checkstyle MethodCount |  |  |
@@ -356,6 +361,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`regexp-singleline`](#regexp-singleline) | Checkstyle RegexpSingleline | yes |  |
 | [`regexp-singleline-java`](#regexp-singleline-java) | Checkstyle RegexpSinglelineJava | yes |  |
 | [`reliance-on-default-charset`](#reliance-on-default-charset) | PMD RelianceOnDefaultCharset |  |  |
+| [`remote-interface-naming-convention`](#remote-interface-naming-convention) | PMD RemoteInterfaceNamingConvention |  |  |
+| [`remote-session-interface-naming-convention`](#remote-session-interface-naming-convention) | PMD RemoteSessionInterfaceNamingConvention |  |  |
 | [`replace-enumeration-with-iterator`](#replace-enumeration-with-iterator) | PMD ReplaceEnumerationWithIterator |  |  |
 | [`replace-hashtable-with-map`](#replace-hashtable-with-map) | PMD ReplaceHashtableWithMap |  |  |
 | [`replace-java-util-calendar`](#replace-java-util-calendar) | PMD ReplaceJavaUtilCalendar |  |  |
@@ -386,6 +393,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`single-space-separator`](#single-space-separator) | Checkstyle SingleSpaceSeparator |  | yes |
 | [`singleton-class-returning-new-instance`](#singleton-class-returning-new-instance) | PMD SingletonClassReturningNewInstance |  |  |
 | [`singular-field`](#singular-field) | PMD SingularField |  |  |
+| [`static-ejb-field-should-be-final`](#static-ejb-field-should-be-final) | PMD StaticEJBFieldShouldBeFinal |  |  |
 | [`static-variable-name`](#static-variable-name) | Checkstyle StaticVariableName | yes |  |
 | [`string-buffer-instantiation-with-char`](#string-buffer-instantiation-with-char) | PMD StringBufferInstantiationWithChar |  |  |
 | [`string-instantiation`](#string-instantiation) | PMD StringInstantiation |  |  |
@@ -458,6 +466,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unused-private-field`](#unused-private-field) | PMD UnusedPrivateField |  |  |
 | [`unused-private-field-checkstyle`](#unused-private-field-checkstyle) | Checkstyle UnusedPrivateField |  |  |
 | [`unused-private-method`](#unused-private-method) | PMD UnusedPrivateMethod |  |  |
+| [`unused-return-value`](#unused-return-value) | PMD UnusedReturnValue |  |  |
 | [`unused-try-resource-should-be-unnamed`](#unused-try-resource-should-be-unnamed) | Checkstyle UnusedTryResourceShouldBeUnnamed |  |  |
 | [`upper-ell`](#upper-ell) | Checkstyle UpperEll, PMD LongLiteralEndingWithLowercaseL | yes | yes |
 | [`use-arrays-as-list`](#use-arrays-as-list) | PMD UseArraysAsList |  |  |
@@ -470,6 +479,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
 | [`use-explicit-types`](#use-explicit-types) | PMD UseExplicitTypes |  |  |
 | [`use-index-of-char`](#use-index-of-char) | PMD UseIndexOfChar |  |  |
+| [`use-io-streams-with-apache-commons-file-item`](#use-io-streams-with-apache-commons-file-item) | PMD UseIOStreamsWithApacheCommonsFileItem |  |  |
 | [`use-locale-with-case-conversions`](#use-locale-with-case-conversions) | PMD UseLocaleWithCaseConversions |  |  |
 | [`use-notify-all-instead-of-notify`](#use-notify-all-instead-of-notify) | PMD UseNotifyAllInsteadOfNotify |  |  |
 | [`use-proper-class-loader`](#use-proper-class-loader) | PMD UseProperClassLoader |  |  |
@@ -1213,6 +1223,10 @@ Classes should not extend `Error`.
 
 Classes should not extend `Throwable` directly.
 
+### do-not-hard-code-sd-card
+
+The path of an Android device's external storage should not be written into the code.
+
 ### do-not-terminate-vm
 
 Only a `main` method should call `System.exit` or stop the runtime.
@@ -1220,6 +1234,10 @@ Only a `main` method should call `System.exit` or stop the runtime.
 ### do-not-throw-exception-in-finally
 
 `finally` blocks should not throw.
+
+### do-not-use-threads
+
+A web application should leave threads to its container.
 
 ### dont-call-thread-run
 
@@ -2080,6 +2098,14 @@ Final local variables, and the resources of a `try`, should be named in camel ca
 | `format` | `"^([a-z][a-zA-Z0-9]*\|_)$"` | what the name must match |
 | `tokens` | `["variable", "parameter", "resource"]` | what is checked: `variable`, `parameter` (of a `catch`), `resource` |
 
+### local-home-naming-convention
+
+Names of local home interfaces of beans should end in `LocalHome`.
+
+### local-interface-session-naming-convention
+
+Names of local interfaces of beans should end in `Local`.
+
 ### local-variable-could-be-final
 
 Local variables that are assigned once should be `final`.
@@ -2150,6 +2176,10 @@ Numbers other than -1, 0, 1 and 2 should be named constants.
 | `ignore-annotation` | `false` | allow any number in an annotation |
 | `ignore-field-declaration` | `false` | allow any number in the initializer of a field |
 | `ignore-annotation-element-defaults` | `true` | allow any number as the default value of an annotation element |
+
+### mdb-and-session-bean-naming-convention
+
+Names of session and message-driven beans should end in `Bean`.
 
 ### member-name
 
@@ -2846,6 +2876,14 @@ Lines of code should not match the configured pattern.
 
 Text should be read and written with a character set that is named.
 
+### remote-interface-naming-convention
+
+Names of remote interfaces of beans should not end in `Session`, `EJB` or `Bean`.
+
+### remote-session-interface-naming-convention
+
+Names of remote home interfaces of beans should end in `Home`.
+
 ### replace-enumeration-with-iterator
 
 Implement `Iterator` in place of `Enumeration`.
@@ -3017,6 +3055,10 @@ A private field that every method assigns before reading could be a local variab
 | Option | Default | |
 |---|---|---|
 | `ignored-annotations` | `["java.lang.Deprecated", "javafx.fxml.FXML", "lombok.Getter", "lombok.Setter", "lombok.experimental.Delegate"]` | annotations, by qualified name, of fields that should not be reported |
+
+### static-ejb-field-should-be-final
+
+Static fields of Enterprise JavaBeans should be final.
 
 ### static-variable-name
 
@@ -3469,6 +3511,10 @@ Private methods should be called.
 |---|---|---|
 | `ignored-annotations` | `["java.lang.Deprecated", "jakarta.annotation.PostConstruct", "jakarta.annotation.PreDestroy", "javax.annotation.PostConstruct", "javax.annotation.PreDestroy", "lombok.EqualsAndHashCode.Include"]` | annotations, by qualified name, of methods that are called some other way |
 
+### unused-return-value
+
+The result of a method that is called for its result should be used.
+
 ### unused-try-resource-should-be-unnamed
 
 A `try` resource that is not used should be named `_`.
@@ -3524,6 +3570,10 @@ A local variable should have its type written out rather than `var`.
 ### use-index-of-char
 
 `indexOf` should be given a `char` when looking for one character.
+
+### use-io-streams-with-apache-commons-file-item
+
+Uploaded files should be read as a stream, not into memory.
 
 ### use-locale-with-case-conversions
 

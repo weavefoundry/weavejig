@@ -36,6 +36,7 @@ mod declarations_extra;
 mod default_comes_last;
 mod design_for_extension;
 mod diamond;
+mod ejb;
 mod empty_block;
 mod empty_catch_block;
 mod empty_statement;
@@ -272,8 +273,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::DoNotCallGarbageCollectionExplicitly,
     &exceptions::DoNotExtendJavaLangError,
     &exceptions::DoNotExtendJavaLangThrowable,
+    &literal_use::DoNotHardCodeSdCard,
     &jdk_usage::DoNotTerminateVm,
     &exceptions::DoNotThrowExceptionInFinally,
+    &ejb::DoNotUseThreads,
     &risky_calls::DontCallThreadRun,
     &risky_calls::DontUseFloatTypeForLoopIndices,
     &class_design::DoubleBraceInitialization,
@@ -400,6 +403,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &names::LinguisticNaming,
     &comparisons::LiteralsFirstInComparisons,
     &naming::LOCAL_FINAL_VARIABLE_NAME,
+    &ejb::LocalHomeNaming,
+    &ejb::LocalInterfaceNaming,
     &unused::LocalVariableCouldBeFinal,
     &local_variables::LocalVariableDeclarationShouldBeAtStartOfBlock,
     &naming::LOCAL_VARIABLE_NAME,
@@ -408,6 +413,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &names::LongVariable,
     &jdk_usage::LooseCoupling,
     &magic_number::MagicNumber,
+    &ejb::BeanNaming,
     &naming::MEMBER_NAME,
     &unused::MethodArgumentCouldBeFinal,
     &sizes::MethodCount,
@@ -509,6 +515,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &regexp_singleline::RegexpSingleline,
     &regexp_singleline::RegexpSinglelineJava,
     &platform_defaults::RelianceOnDefaultCharset,
+    &ejb::RemoteInterfaceNaming,
+    &ejb::RemoteHomeNaming,
     &collections::ReplaceEnumerationWithIterator,
     &jdk_usage::ReplaceHashtableWithMap,
     &jdk_usage::ReplaceJavaUtilCalendar,
@@ -539,6 +547,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &whitespace::SingleSpaceSeparator,
     &class_design::SingletonClassReturningNewInstance,
     &assigned_values::SingularField,
+    &ejb::StaticEjbField,
     &naming::STATIC_VARIABLE_NAME,
     &strings::StringBufferInstantiationWithChar,
     &strings::StringInstantiation,
@@ -611,6 +620,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unused::UnusedPrivateField,
     &private_fields::UnusedPrivateFieldCheckstyle,
     &unused::UnusedPrivateMethod,
+    &risky_calls::UnusedReturnValue,
     &unnamed_resource::UnusedTryResourceShouldBeUnnamed,
     &upper_ell::UpperEll,
     &loops::UseArraysAsList,
@@ -623,6 +633,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &strings::UseEqualsToCompareStrings,
     &local_variables::UseExplicitTypes,
     &strings::UseIndexOfChar,
+    &risky_calls::UseIoStreamsWithFileItem,
     &platform_defaults::UseLocaleWithCaseConversions,
     &jdk_usage::UseNotifyAllInsteadOfNotify,
     &jdk_usage::UseProperClassLoader,

@@ -452,3 +452,76 @@ class C {
     assert_eq!(with_threshold(3), 2);
     assert_eq!(with_threshold(4), 0);
 }
+
+/// Like [`lines`], with options.
+fn lines_with(rule: &str, options: &[(&str, RawValue)], text: &str) -> Vec<u32> {
+    let index = LineIndex::new(text);
+    lint(text, &rules(rule, options))
+        .iter()
+        .map(|d| index.line_col(text, d.range.start()).line)
+        .collect()
+}
+
+#[test]
+fn threads_in_applications() {
+    let text = "\
+import java.util.concurrent.*;
+class C {
+  Runnable a() { return () -> { }; }
+  void b() { new Thread(a()).start(); }
+  ExecutorService c = Executors.newCachedThreadPool();
+  ClassLoader d() { return Thread.currentThread().getContextClassLoader(); }
+  String e() { return Thread.currentThread().getName(); }
+  void f(Unknown thread) { thread.start(); }
+}
+";
+    assert_eq!(lines("do-not-use-threads", text), [4, 5, 7]);
+}
+
+#[test]
+fn names_of_enterprise_beans() {
+    let text = "\
+import jakarta.ejb.*;
+interface Cart extends EJBObject { }
+interface CartRemote extends EJBLocalHome { }
+class Shop implements SessionBean { static int count; static final int MAX = 1; }
+class ShopBean implements SessionBean { }
+";
+    let rules = [
+        ("remote-interface-naming-convention", vec![]),
+        ("local-home-naming-convention", vec![3]),
+        ("mdb-and-session-bean-naming-convention", vec![4]),
+        ("static-ejb-field-should-be-final", vec![4]),
+    ];
+    for (rule, expected) in rules {
+        assert_eq!(lines(rule, text), expected, "{rule}");
+    }
+}
+
+#[test]
+fn results_that_are_not_used() {
+    let text = "\
+import java.io.*;
+import java.util.*;
+class C {
+  void a(String s, List<String> l, InputStream in, byte[] b) throws IOException {
+    s.trim();
+    l.add(s);
+    l.size();
+    in.read();
+    in.read(b);
+    in.skip(1);
+    l.forEach(x -> x.trim());
+    unknown.trim();
+    checked();
+    getX();
+    toString();
+    l.stream().map(x -> x);
+  }
+  @CheckReturnValue int checked() { return 1; }
+  int getX() { return 1; }
+}
+";
+    let rule = "unused-return-value";
+    assert_eq!(lines(rule, text), [5, 7, 9, 10, 13, 15, 16]);
+}
