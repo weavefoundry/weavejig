@@ -466,6 +466,27 @@ class C {
 }
 
 #[test]
+fn casts_that_something_relies_on() {
+    let text = "\
+class C {
+  static class A { private int p; int q; private void f() {} }
+  static class B extends A {}
+  double a(int i, int j) { return 1 - (double) i / (double) j; }
+  int b(B b) { return ((A) b).p + ((A) b).q; }
+  void c(B b) { ((A) b).f(); }
+}
+";
+    let rule = "unnecessary-cast";
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("1 - (double) i / j;"), "{fixed}");
+    assert!(
+        fixed.contains("((A) b).p + (b).q;") || fixed.contains("((A) b).p + b.q;"),
+        "{fixed}"
+    );
+    assert!(fixed.contains("((A) b).f();"), "{fixed}");
+}
+
+#[test]
 fn diamonds_the_compiler_cannot_fill_in() {
     let text = "\
 class C {

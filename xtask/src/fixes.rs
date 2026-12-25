@@ -76,6 +76,14 @@ fn errors(jdk: &Jdk, dir: &Path, files: &[PathBuf]) -> Result<HashMap<String, us
             continue;
         };
         let file = place.rsplit_once(':').map_or(place, |(file, _)| file);
+        // A lambda that is an argument is quoted, and a fix may well change
+        // how it is written.
+        let message = match (message.find('('), message.rfind(')')) {
+            (Some(open), Some(close)) if message.contains("->") && open < close => {
+                format!("{}{}", &message[..=open], &message[close..])
+            }
+            _ => message.to_string(),
+        };
         *errors.entry(format!("{file}: {message}")).or_default() += 1;
     }
     Ok(errors)
