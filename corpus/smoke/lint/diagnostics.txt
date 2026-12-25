@@ -57047,8 +57047,6 @@ takeover/SealedTypes.java:13:26: whitespace-around
 takeover/SealedTypes.java:14:1: empty-line-separator
 takeover/SealedTypes.java:14:1: missing-ctor
 takeover/SealedTypes.java:14:1: one-top-level-class
-takeover/SealedTypes.java:14:4: whitespace-around
-takeover/SealedTypes.java:14:4: whitespace-around
 takeover/SealedTypes.java:14:18: at-least-one-constructor
 takeover/SealedTypes.java:14:18: short-class-name
 takeover/SealedTypes.java:14:18: type-name-mismatch

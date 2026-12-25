@@ -880,7 +880,13 @@ impl Writer {
             }
             Token::HtmlComment(comment) => {
                 self.request(Gap::Newline);
-                self.write(comment, indent);
+                let (first, rest) = comment.split_once('\n').unwrap_or((comment, ""));
+                self.write(first, indent);
+                for line in rest.lines() {
+                    self.new_line(0);
+                    self.current.push_str(line);
+                }
+
                 self.request(Gap::Newline);
                 self.last = Last::Block;
             }
