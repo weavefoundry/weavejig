@@ -100,10 +100,31 @@ fn errors(
     Ok(errors)
 }
 
+/// Whether a new error says nothing about the fixes: the methods of a class
+/// that extends one the compiler cannot find override nothing to it, not even
+/// `toString`.
+fn is_for_missing_classes(error: &str, before: &HashMap<String, usize>) -> bool {
+    let Some((file, message)) = error.split_once(": ") else {
+        return false;
+    };
+    message.starts_with("method does not override")
+        && before.keys().any(|earlier| {
+            earlier.strip_prefix(file).is_some_and(|message| {
+                message.starts_with(": cannot find symbol")
+                    || message.starts_with(": package ") && message.ends_with(" does not exist")
+            })
+        })
+}
+
 /// The class files under `dir`, by their paths in it.
 fn classes(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut found = BTreeMap::new();
-    let mut dirs = vec![dir.to_path_buf()];
+    // Without a class to compile there is no directory.
+    let mut dirs: Vec<PathBuf> = dir
+        .exists()
+        .then(|| dir.to_path_buf())
+        .into_iter()
+        .collect();
     while let Some(next) = dirs.pop() {
         for entry in std::fs::read_dir(next)? {
             let path = entry?.path();
@@ -191,6 +212,7 @@ pub fn check(
             .iter()
             .filter(|(error, count)| before.get(*error).is_none_or(|earlier| earlier < count))
             .map(|(error, _)| error)
+            .filter(|error| !is_for_missing_classes(error, &before))
             .collect();
         new.sort();
         if new.is_empty() {

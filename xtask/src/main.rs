@@ -59,9 +59,10 @@ enum Task {
         #[arg(long, value_enum, value_delimiter = ',', value_name = "PARTS")]
         part: Vec<Part>,
 
-        /// Score this rule of the linter only, and list its disagreements
-        #[arg(long, value_name = "RULE")]
-        rule: Option<String>,
+        /// Score only these rules of the linter (comma-separated), and list
+        /// their disagreements
+        #[arg(long, value_delimiter = ',', value_name = "RULES")]
+        rule: Vec<String>,
 
         /// Take over the configuration of this codebase only
         #[arg(long, value_name = "CODEBASE")]
@@ -194,7 +195,7 @@ fn run(cli: Cli) -> Result<()> {
                 json,
                 show,
                 parts: part,
-                rule,
+                rules: rule,
                 config,
                 diffs,
                 use_cache: !no_cache,
@@ -283,7 +284,7 @@ struct ScoreOptions {
     show: usize,
     /// Empty for every part.
     parts: Vec<Part>,
-    rule: Option<String>,
+    rules: Vec<String>,
     config: Option<String>,
     diffs: Option<PathBuf>,
     use_cache: bool,
@@ -334,12 +335,12 @@ fn score(
 ) -> Result<()> {
     let (json, show) = (options.json, options.show);
     let wanted = |part: Part| options.parts.is_empty() || options.parts.contains(&part);
-    if let Some(rule) = &options.rule
-        && !weavejig_linter::all_rules()
-            .iter()
-            .any(|known| known.meta().id == rule)
-    {
-        bail!("unknown lint rule `{rule}`");
+    let is_known = |rule: &String| {
+        let mut known = weavejig_linter::all_rules().iter();
+        known.any(|known| known.meta().id == rule)
+    };
+    if let Some(unknown) = options.rules.iter().find(|rule| !is_known(rule)) {
+        bail!("unknown lint rule `{unknown}`");
     }
     let (label, dirs) = corpus_dirs(manifest, set, corpus)?;
     // The held-out set exists to measure, not to debug against.
@@ -373,14 +374,14 @@ fn score(
     }
     let settings = lint_score::Settings {
         use_cache: options.use_cache,
-        only_rule: options.rule.as_deref(),
+        only_rules: &options.rules,
     };
     if wanted(Part::Linter) {
         scores.push(lint_score::checkstyle(&sources, manifest, &settings)?);
         scores.push(lint_score::pmd(&sources, manifest, &settings)?);
         scores.push(lint_score::options(&sources, manifest, &settings)?);
         // Coverage has no single rule's disagreements to list.
-        if options.rule.is_none() {
+        if options.rules.is_empty() {
             for config in ["sun_checks", "google_checks"] {
                 scores.push(lint_score::coverage(&sources, manifest, &settings, config)?);
             }
@@ -388,8 +389,9 @@ fn score(
         }
     }
     // `--part takeover` asks for these alone; with the linter they come
-    // anyway, unless one rule is being worked on: these run all of them.
-    if (wanted(Part::Linter) && options.rule.is_none()) || options.parts.contains(&Part::Takeover) {
+    // anyway, unless some rules are being worked on: these run all of them.
+    if (wanted(Part::Linter) && options.rules.is_empty()) || options.parts.contains(&Part::Takeover)
+    {
         // The codebases that are checked with Checkstyle themselves: how
         // well their own configuration is taken over, on their own code
         // and on the rest of the set.

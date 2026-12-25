@@ -149,6 +149,25 @@ impl Types {
         }
     }
 
+    /// Whether a call with these arguments may be one of `method`, which the
+    /// file declares: nothing known about their types speaks against it.
+    pub(crate) fn may_call(&self, method: &SyntaxNode, args: &[SyntaxNode]) -> bool {
+        let params = ast::params(method);
+        let is_varargs = params
+            .last()
+            .is_some_and(|last| child_token(last, ELLIPSIS).is_some());
+        let fixed = params.len() - usize::from(is_varargs);
+        if args.len() < fixed || !is_varargs && args.len() > fixed {
+            return false;
+        }
+        // What a type parameter stands for is for the call to say.
+        let open = |part: &Type| matches!(part, Type::Var(_)).then_some(Type::Unknown);
+        params.iter().zip(args).take(fixed).all(|(param, arg)| {
+            let param = self.variable_type(param).map(&open);
+            self.converts(&self.of(arg), &param, Phase::Loose) != Some(false)
+        })
+    }
+
     // --- Methods -----------------------------------------------------------------
 
     /// The methods called `name` of a type, its own before inherited ones;

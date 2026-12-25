@@ -5,74 +5,16 @@
 //! type of a variable, the class the call is written in, and the classes
 //! of the JDK that the rules name.
 
-use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
-use super::jdk_usage::{declared_here, is_a, var_type};
-use super::needless::is_jdk_class;
 use crate::types::{Method, Type, Types};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
-
-/// The class a call without a receiver, or on `this` or `super`, is made
-/// on: the name of the class around it, or of the class an anonymous one
-/// extends.
-fn own_type(node: &SyntaxNode) -> Option<String> {
-    let owner = ast::enclosing_type(node)?;
-    match owner.kind() {
-        NEW_EXPR => Some(scope::type_text(&classes::instantiated(&owner)?)),
-        ENUM_CONSTANT => None,
-        _ => Some(ast::name_text(&owner)),
-    }
-}
-
-/// The method of the classes around `site` that an unqualified call to
-/// `name` reaches, going by its name alone.
-fn method_in_scope(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
-    site.ancestors()
-        .filter(|ancestor| {
-            ancestor.kind().is_type_decl()
-                || matches!(ancestor.kind(), NEW_EXPR | ENUM_CONSTANT)
-                    && child_node(ancestor, CLASS_BODY).is_some()
-        })
-        .find_map(|ty| {
-            ast::members(&ty)
-                .into_iter()
-                .find(|member| member.kind() == METHOD_DECL && ast::name_text(member) == name)
-        })
-}
-
-/// Whether `receiver` is `this` or `super`, with no class named before it.
-fn is_this_or_super(receiver: &SyntaxNode) -> bool {
-    matches!(receiver.kind(), THIS_EXPR | SUPER_EXPR) && receiver.children().next().is_none()
-}
-
-/// The type of an expression as the file writes it, where the file says:
-/// what [`scope::evident_type`] finds, the type a `var` is given, and what
-/// a method of the file is declared to return.
-fn written_type(expr: &SyntaxNode) -> Option<String> {
-    let expr = ast::unparenthesized(expr);
-    if is_this_or_super(&expr) {
-        return own_type(&expr);
-    }
-    if let Some((name, _)) = ast::call(&expr) {
-        let unqualified = ast::receiver(&expr).is_none_or(|receiver| is_this_or_super(&receiver));
-        if !unqualified {
-            return None;
-        }
-        let method = method_in_scope(&expr, name.text())?;
-        return Some(scope::type_text(&ast::declared_type(&method)?));
-    }
-    if expr.kind() == ARRAY_ACCESS {
-        let array = written_type(&expr.children().next()?)?;
-        return array.strip_suffix("[]").map(str::to_string);
-    }
-    scope::evident_type(&expr).or_else(|| var_type(&expr))
-}
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 
 /// The type a call is made on: of its receiver, or the class it is in.
-fn receiver_type(call: &SyntaxNode) -> Option<String> {
+fn receiver_type(types: &Types, call: &SyntaxNode) -> Type {
     match ast::receiver(call) {
-        Some(receiver) => written_type(&receiver),
-        None => own_type(call),
+        Some(receiver) => types.of(&receiver),
+        None => ast::enclosing_type(call).map_or(Type::Unknown, |class| types.declared_by(&class)),
     }
 }
 
@@ -106,53 +48,9 @@ static CHECK_RESULT_SET_META: RuleMeta = RuleMeta::new(
 .pmd("bestpractices", "CheckResultSet")
 .opt_in();
 
-const RESULT_SETS: &[&str] = &[
-    "java.sql.ResultSet",
-    "javax.sql.RowSet",
-    "javax.sql.rowset.CachedRowSet",
-    "javax.sql.rowset.JdbcRowSet",
-    "javax.sql.rowset.WebRowSet",
-    "javax.sql.rowset.FilteredRowSet",
-    "javax.sql.rowset.JoinRowSet",
-];
-
-const STATEMENTS: &[&str] = &[
-    "java.sql.Statement",
-    "java.sql.PreparedStatement",
-    "java.sql.CallableStatement",
-];
-
-/// Whether an expression is a `ResultSet`: declared as one, or what a
-/// statement hands out.
-fn is_result_set(expr: &SyntaxNode, ctx: &Context<'_>) -> bool {
-    let expr = ast::unparenthesized(expr);
-    if calls(
-        &expr,
-        &["executeQuery", "getResultSet", "getGeneratedKeys"],
-        0,
-    ) || calls(&expr, &["executeQuery"], 1)
-    {
-        return ast::receiver(&expr)
-            .and_then(|statement| written_type(&statement))
-            .is_some_and(|ty| is_a(ctx, &ty, &[STATEMENTS]));
-    }
-    if written_type(&expr).is_some_and(|ty| is_a(ctx, &ty, &[RESULT_SETS])) {
-        return true;
-    }
-    // A `var` is what it is given.
-    expr.kind() == NAME_EXPR
-        && scope::resolve(&expr, &ast::name_text(&expr)).is_some_and(|declared| {
-            declared.node.kind() == VARIABLE_DECLARATOR
-                && declared
-                    .ty
-                    .as_ref()
-                    .is_some_and(|ty| ast::compact(ty) == "var")
-                && declared
-                    .node
-                    .children()
-                    .last()
-                    .is_some_and(|init| init.kind() == METHOD_CALL && is_result_set(&init, ctx))
-        })
+/// Whether an expression is a `ResultSet`.
+fn is_result_set(types: &Types, expr: &SyntaxNode) -> bool {
+    types.is_a(&types.of(expr), "java.sql.ResultSet")
 }
 
 impl Rule for CheckResultSet {
@@ -179,7 +77,7 @@ impl Rule for CheckResultSet {
             || node.parent().is_some_and(|parent| {
                 parent.kind() == CONDITIONAL_EXPR && parent.children().next().as_ref() == Some(node)
             });
-        if checked || !is_result_set(&receiver, ctx) {
+        if checked || !is_result_set(ctx.types(), &receiver) {
             return;
         }
         let name = ast::call(node).map_or_else(String::new, |(name, _)| name.text().to_string());
@@ -204,70 +102,6 @@ static CHECK_SKIP_RESULT_META: RuleMeta = RuleMeta::new(
 .pmd("errorprone", "CheckSkipResult")
 .opt_in();
 
-const INPUT_STREAMS: &[&str] = &[
-    "java.io.InputStream",
-    "java.io.FileInputStream",
-    "java.io.FilterInputStream",
-    "java.io.BufferedInputStream",
-    "java.io.ByteArrayInputStream",
-    "java.io.DataInputStream",
-    "java.io.LineNumberInputStream",
-    "java.io.ObjectInputStream",
-    "java.io.PipedInputStream",
-    "java.io.PushbackInputStream",
-    "java.io.SequenceInputStream",
-    "java.io.StringBufferInputStream",
-    "java.security.DigestInputStream",
-    "java.util.jar.JarInputStream",
-    "java.util.zip.CheckedInputStream",
-    "java.util.zip.DeflaterInputStream",
-    "java.util.zip.GZIPInputStream",
-    "java.util.zip.InflaterInputStream",
-    "java.util.zip.ZipInputStream",
-    "javax.crypto.CipherInputStream",
-    "javax.sound.sampled.AudioInputStream",
-    "javax.swing.ProgressMonitorInputStream",
-];
-
-/// PMD also knows the classes of the libraries it is built with, of which
-/// Commons IO has input streams.
-const COMMONS_IO_INPUT_STREAMS: &[&str] = &[
-    "org.apache.commons.io.input.AutoCloseInputStream",
-    "org.apache.commons.io.input.BOMInputStream",
-    "org.apache.commons.io.input.BoundedInputStream",
-    "org.apache.commons.io.input.BrokenInputStream",
-    "org.apache.commons.io.input.BufferedFileChannelInputStream",
-    "org.apache.commons.io.input.CharSequenceInputStream",
-    "org.apache.commons.io.input.ChecksumInputStream",
-    "org.apache.commons.io.input.CircularInputStream",
-    "org.apache.commons.io.input.ClassLoaderObjectInputStream",
-    "org.apache.commons.io.input.CloseShieldInputStream",
-    "org.apache.commons.io.input.ClosedInputStream",
-    "org.apache.commons.io.input.CountingInputStream",
-    "org.apache.commons.io.input.DemuxInputStream",
-    "org.apache.commons.io.input.InfiniteCircularInputStream",
-    "org.apache.commons.io.input.MarkShieldInputStream",
-    "org.apache.commons.io.input.MemoryMappedFileInputStream",
-    "org.apache.commons.io.input.MessageDigestCalculatingInputStream",
-    "org.apache.commons.io.input.MessageDigestInputStream",
-    "org.apache.commons.io.input.NullInputStream",
-    "org.apache.commons.io.input.ObservableInputStream",
-    "org.apache.commons.io.input.ProxyInputStream",
-    "org.apache.commons.io.input.QueueInputStream",
-    "org.apache.commons.io.input.RandomAccessFileInputStream",
-    "org.apache.commons.io.input.ReadAheadInputStream",
-    "org.apache.commons.io.input.ReaderInputStream",
-    "org.apache.commons.io.input.SwappedDataInputStream",
-    "org.apache.commons.io.input.TaggedInputStream",
-    "org.apache.commons.io.input.TeeInputStream",
-    "org.apache.commons.io.input.ThrottledInputStream",
-    "org.apache.commons.io.input.UnixLineEndingInputStream",
-    "org.apache.commons.io.input.UnsynchronizedBufferedInputStream",
-    "org.apache.commons.io.input.UnsynchronizedByteArrayInputStream",
-    "org.apache.commons.io.input.UnsynchronizedFilterInputStream",
-    "org.apache.commons.io.input.WindowsLineEndingInputStream",
-];
-
 impl Rule for CheckSkipResult {
     fn meta(&self) -> &'static RuleMeta {
         &CHECK_SKIP_RESULT_META
@@ -285,14 +119,14 @@ impl Rule for CheckSkipResult {
         {
             return;
         }
-        let on_stream = match ast::receiver(node).map(|receiver| ast::unparenthesized(&receiver)) {
-            // `System.in`.
-            Some(receiver) if receiver.kind() == FIELD_ACCESS => {
-                ast::compact(&receiver) == "System.in"
-            }
-            _ => receiver_type(node)
-                .is_some_and(|ty| is_a(ctx, &ty, &[INPUT_STREAMS, COMMONS_IO_INPUT_STREAMS])),
-        };
+        let types = ctx.types();
+        let ty = receiver_type(types, node);
+        let on_stream = types.is_a(&ty, "java.io.InputStream")
+            // Of a class from elsewhere, the name says it.
+            || !types.is_declared(&ty)
+                && ty
+                    .class_name()
+                    .is_some_and(|name| name.ends_with("InputStream"));
         if on_stream {
             report(
                 &CHECK_SKIP_RESULT_META,
@@ -315,8 +149,6 @@ static DONT_CALL_THREAD_RUN_META: RuleMeta = RuleMeta::new(
 .pmd("multithreading", "DontCallThreadRun")
 .opt_in();
 
-const THREADS: &[&str] = &["java.lang.Thread"];
-
 impl Rule for DontCallThreadRun {
     fn meta(&self) -> &'static RuleMeta {
         &DONT_CALL_THREAD_RUN_META
@@ -330,12 +162,8 @@ impl Rule for DontCallThreadRun {
         if !calls(node, &["run"], 0) {
             return;
         }
-        let on_thread = match ast::receiver(node).map(|receiver| ast::unparenthesized(&receiver)) {
-            Some(receiver) if calls(&receiver, &["currentThread"], 0) => {
-                ast::receiver(&receiver).is_some_and(|class| ast::compact(&class) == "Thread")
-            }
-            _ => receiver_type(node).is_some_and(|ty| is_a(ctx, &ty, &[THREADS])),
-        };
+        let types = ctx.types();
+        let on_thread = types.is_a(&receiver_type(types, node), "java.lang.Thread");
         if on_thread {
             report(
                 &DONT_CALL_THREAD_RUN_META,
@@ -367,7 +195,7 @@ impl Rule for DontUseFloatTypeForLoopIndices {
         &[FOR_STMT]
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // The parts before the body: what the loop declares, and what it
         // changes after each round.
         let mut section = 0;
@@ -390,8 +218,7 @@ impl Rule for DontUseFloatTypeForLoopIndices {
                         && ast::declared_type(part).is_some_and(|ty| ast::compact(&ty) == "float")
                 }
                 2 => part.descendants().any(|name| {
-                    name.kind() == NAME_EXPR
-                        && scope::evident_type(&name).is_some_and(|ty| ty == "float")
+                    name.kind() == NAME_EXPR && ctx.types().of(&name) == Type::Primitive("float")
                 }),
                 _ => false,
             };
@@ -425,7 +252,10 @@ fn variable_named(expr: &SyntaxNode) -> Option<String> {
     match expr.kind() {
         NAME_EXPR => Some(ast::name_text(&expr)),
         FIELD_ACCESS
-            if ast::receiver(&expr).is_some_and(|receiver| is_this_or_super(&receiver)) =>
+            if ast::receiver(&expr).is_some_and(|receiver| {
+                matches!(receiver.kind(), THIS_EXPR | SUPER_EXPR)
+                    && receiver.children().next().is_none()
+            }) =>
         {
             ast::tokens(&expr)
                 .filter(|token| token.kind() == IDENT)
@@ -597,18 +427,10 @@ fn is_compile_time_constant(expr: &SyntaxNode) -> bool {
 /// Whether PMD can tell what `equals` a call on `receiver` reaches: it
 /// can for a variable of a class of the JDK or of this file, and for what
 /// the methods of one return.
-fn is_of_known_type(receiver: &SyntaxNode, ctx: &Context<'_>) -> bool {
+fn is_of_known_type(types: &Types, receiver: &SyntaxNode) -> bool {
     let receiver = ast::unparenthesized(receiver);
-    if ast::call(&receiver).is_some()
-        && let Some(inner) = ast::receiver(&receiver)
-        && !is_this_or_super(&inner)
-    {
-        // What a method of a JDK class returns is a JDK class too, most
-        // of the time.
-        return written_type(&inner).is_some_and(|ty| is_jdk_class(ctx, &ty));
-    }
-    written_type(&receiver)
-        .is_some_and(|ty| is_jdk_class(ctx, &ty) || declared_here(ctx, &ty).is_some())
+    let ty = types.of(&receiver);
+    ty.is_known() && types.is_declared(&ty)
 }
 
 impl Rule for UnusedNullCheckInEquals {
@@ -639,7 +461,7 @@ impl Rule for UnusedNullCheckInEquals {
         if ast::receiver(node).is_some_and(|receiver| {
             ast::is_literal(&receiver, STRING_LITERAL)
                 || is_compile_time_constant(&receiver)
-                || !is_of_known_type(&receiver, ctx)
+                || !is_of_known_type(ctx.types(), &receiver)
         }) {
             return;
         }

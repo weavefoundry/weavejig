@@ -478,6 +478,13 @@ impl Types {
         Some(class.constants().into_iter().map(str::to_string).collect())
     }
 
+    /// Whether `names` are all the constants of an enum there are. `None`
+    /// for anything but an enum that is known.
+    pub(crate) fn covers(&self, ty: &Type, names: &[String]) -> Option<bool> {
+        let constants = self.enum_constants(ty)?;
+        Some(constants.iter().all(|constant| names.contains(constant)))
+    }
+
     /// The type a declaration of the file declares, its parameters standing
     /// for themselves.
     pub(crate) fn declared_by(&self, class: &SyntaxNode) -> Type {
@@ -618,6 +625,23 @@ impl Types {
         ty.is_known() && self.hierarchy(ty).iter().all(|ty| self.is_declared(ty))
     }
 
+    /// Whether a type is the class `name`. A class that is written by its
+    /// simple name and nowhere to be found is taken to be from the package
+    /// that the file is in or imports with `*`.
+    pub(crate) fn is_class(&self, ty: &Type, name: &str) -> bool {
+        ty.is_class(name)
+            || name.rsplit_once('.').is_some_and(|(package, simple)| {
+                ty.is_class(simple)
+                    && !self.exists(simple)
+                    && (self.file.package == package
+                        || self
+                            .file
+                            .imports
+                            .iter()
+                            .any(|import| import.is_wildcard && import.name == package))
+            })
+    }
+
     /// The type as an instance of the class `name`, which it is or extends:
     /// `Collection<String>` for `ArrayList<String>`.
     pub(crate) fn as_super(&self, ty: &Type, name: &str) -> Option<Type> {
@@ -626,7 +650,7 @@ impl Types {
         }
         self.hierarchy(ty)
             .iter()
-            .find(|ty| ty.is_class(name))
+            .find(|ty| self.is_class(ty, name))
             .cloned()
     }
 

@@ -7,7 +7,7 @@
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
-use super::complexity::{self, Cyclo, NPath};
+use super::complexity::{self, Cyclo};
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -307,7 +307,7 @@ impl Rule for NPathComplexityPmd {
         let level = ctx.options.int("report-level");
         for operation in operations(node) {
             let body = complexity::operation_body(&operation);
-            let value = body.map_or(1, |body| complexity::npath(&body, NPath::Pmd));
+            let value = body.map_or(1, |body| complexity::pmd_paths(ctx.types(), &body));
             if value >= level.max(0) as u128
                 && let Some(name) = ast::name(&operation)
             {
@@ -357,7 +357,7 @@ impl Rule for NPathComplexity {
         let Some(body) = complexity::operation_body(node) else {
             return;
         };
-        let value = complexity::npath(&body, NPath::Checkstyle);
+        let value = complexity::checkstyle_paths(&body);
         let max = ctx.options.int("max");
         if value > max.max(0) as u128 {
             out.push(Diagnostic::new(

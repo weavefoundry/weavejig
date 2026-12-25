@@ -7,7 +7,7 @@ use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextSize, WalkEvent, child_node
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::types::{Type, Types};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, flow, scope, usages};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, flow, usages};
 
 /// A stream or connection that is not closed when something goes wrong
 /// keeps a file or socket open until the garbage collector finds it. What
@@ -145,7 +145,6 @@ impl Checker<'_, '_> {
 
     /// Whether a call is one of the `allowed-resource-method-patterns`.
     fn is_allowed_call(&self, call: &SyntaxNode) -> bool {
-        let root = self.ctx.root;
         let Some((name, _)) = ast::call(call).filter(|_| call.kind() == METHOD_CALL) else {
             return false;
         };
@@ -155,21 +154,24 @@ impl Checker<'_, '_> {
             let method = method.split('(').next()?;
             (method == "_" || method == name.text()).then_some(class)
         });
-        let written = match ast::receiver(call) {
-            Some(receiver) => scope::evident_type(&receiver)
-                .unwrap_or_else(|| ast::compact(&ast::unparenthesized(&receiver))),
-            None => ast::enclosing_type(call).map_or_else(String::new, |ty| ast::name_text(&ty)),
+        let types = self.types;
+        let on = match ast::receiver(call) {
+            Some(receiver) => types
+                .class_named(&receiver)
+                .unwrap_or_else(|| types.of(&receiver)),
+            None => {
+                ast::enclosing_type(call).map_or(Type::Unknown, |class| types.declared_by(&class))
+            }
         };
         named.any(|class| {
             // The interfaces for HTTP extend the general ones.
             let for_http = class.replace(".servlet.Servlet", ".servlet.http.HttpServlet");
             let imported = format!("{class}.{}", name.text());
             class == "_"
-                || classes::refers_to(root, &written, class)
-                || classes::refers_to(root, &written, &for_http)
-                || classes::simple_name(class) == written && !class.contains('.')
+                || types.is_class(&on, class)
+                || types.is_class(&on, &for_http)
                 || ast::receiver(call).is_none()
-                    && ast::imports(root).iter().any(|(_, import)| {
+                    && ast::imports(self.ctx.root).iter().any(|(_, import)| {
                         import.is_static
                             && import.name == if import.is_wildcard { class } else { &imported }
                     })

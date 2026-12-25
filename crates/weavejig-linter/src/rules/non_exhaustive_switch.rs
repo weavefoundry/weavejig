@@ -65,14 +65,10 @@ impl Rule for NonExhaustiveSwitch {
                 .children()
                 .next()
                 .map_or(Type::Unknown, |selector| types.of(&selector));
-            let is_covered = match types.enum_constants(&ty) {
-                Some(all) => all
-                    .iter()
-                    .all(|name| constants.iter().any(|c| ast::name_text(c) == *name)),
-                // Nobody names every string or number.
-                None => !ty.is_string() && ty.unboxed().is_none(),
-            };
-            if is_covered {
+            let names: Vec<String> = constants.iter().map(ast::name_text).collect();
+            // Nobody names every string or number.
+            let is_endless = ty.is_string() || ty.unboxed().is_some();
+            if types.covers(&ty, &names).unwrap_or(!is_endless) {
                 return;
             }
         }

@@ -137,60 +137,6 @@ pub(crate) fn is_type_named(ty: &SyntaxNode, name: &str) -> bool {
     }
 }
 
-/// The type an expression evidently has, as far as one file shows: the type
-/// of a literal, of a cast, of a `new`, or the declared type of a variable.
-/// The name is as the file writes it (`String`, `java.lang.String`, `int`),
-/// without type arguments; `None` where the file does not say.
-pub(crate) fn evident_type(expr: &SyntaxNode) -> Option<String> {
-    let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        LITERAL => {
-            let token = ast::literal(&expr)?;
-            let text = token.text();
-            Some(
-                match token.kind() {
-                    INT_LITERAL if text.ends_with(['l', 'L']) => "long",
-                    INT_LITERAL => "int",
-                    FLOAT_LITERAL if text.ends_with(['f', 'F']) => "float",
-                    FLOAT_LITERAL => "double",
-                    CHAR_LITERAL => "char",
-                    STRING_LITERAL | TEXT_BLOCK => "String",
-                    TRUE_KW | FALSE_KW => "boolean",
-                    _ => return None,
-                }
-                .to_string(),
-            )
-        }
-        CAST_EXPR | NEW_EXPR => {
-            let ty = ast::declared_type(&expr)?;
-            Some(type_text(&ty))
-        }
-        ARRAY_CREATION_EXPR => {
-            let ty = ast::declared_type(&expr)?;
-            Some(format!("{}[]", type_text(&ty)))
-        }
-        NAME_EXPR => {
-            let name = ast::name(&expr)?;
-            let declared = resolve(&expr, name.text())?;
-            declared_type_text(&declared)
-        }
-        // `this.name` is a field of the class around.
-        FIELD_ACCESS => {
-            let receiver = ast::receiver(&expr)?;
-            if receiver.kind() != THIS_EXPR || receiver.children().next().is_some() {
-                return None;
-            }
-            let name = ast::tokens(&expr).filter(|t| t.kind() == IDENT).last()?;
-            let owner = ast::enclosing_type(&expr)?;
-            declared_type_text(&field(&owner, name.text())?)
-        }
-        PREFIX_EXPR if matches!(ast::operator(&expr).as_str(), "-" | "+") => {
-            evident_type(&expr.children().next()?)
-        }
-        _ => None,
-    }
-}
-
 /// A type as text, without type arguments, annotations or whitespace.
 pub(crate) fn type_text(ty: &SyntaxNode) -> String {
     match ty.kind() {
@@ -209,25 +155,6 @@ pub(crate) fn type_text(ty: &SyntaxNode) -> String {
             .collect(),
         _ => ast::compact(ty),
     }
-}
-
-/// The declared type of a variable as text, with the dimensions written
-/// after its name (`int a[]`); `None` for `var` and for untyped lambda
-/// parameters.
-pub(crate) fn declared_type_text(declared: &Declared) -> Option<String> {
-    let ty = declared.ty.as_ref()?;
-    let text = type_text(ty);
-    if text == "var" {
-        return None;
-    }
-    let dims = ast::tokens(&declared.node)
-        .filter(|token| token.kind() == L_BRACK)
-        .count();
-    let varargs = ast::tokens(&declared.node).any(|token| token.kind() == ELLIPSIS);
-    Some(format!(
-        "{text}{}",
-        "[]".repeat(dims + usize::from(varargs))
-    ))
 }
 
 /// The bound of the type parameter `name` in scope at a node:
