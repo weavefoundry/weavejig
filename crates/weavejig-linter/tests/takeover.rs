@@ -553,6 +553,27 @@ fn headers_that_are_patterns() {
 }
 
 #[test]
+fn headers_of_several_origins() {
+    let headers = |headers: &[&str]| [("headers", list(headers))];
+    let ours = "^// Copyright \\d{4} \\w+$\n^// Licensed .*$\n^package\n";
+    let theirs = "^// Someone else's$\n\n^package";
+    let rule = "multi-file-regexp-header";
+    assert_eq!(lines_with(rule, &headers(&[]), LICENSED), []);
+    assert_eq!(lines_with(rule, &headers(&[ours, theirs]), LICENSED), []);
+    assert_eq!(lines_with(rule, &headers(&[theirs, ours]), LICENSED), []);
+    let other = "// Someone else's\n\npackage p;\n";
+    assert_eq!(lines_with(rule, &headers(&[ours, theirs]), other), []);
+    // What is reported is how a file differs from the first header.
+    let neither = "// Copyright 2020 Us\n\npackage p;\n";
+    assert_eq!(lines_with(rule, &headers(&[ours, theirs]), neither), [2]);
+    assert_eq!(lines_with(rule, &headers(&[theirs, ours]), neither), [1]);
+    assert_eq!(
+        lines_with(rule, &headers(&[ours, theirs]), "class C {}\n"),
+        [1]
+    );
+}
+
+#[test]
 fn patterns_over_a_whole_file() {
     let format = ("format", string("System\\.out\\.println"));
     assert_eq!(

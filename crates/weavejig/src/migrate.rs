@@ -886,15 +886,30 @@ fn check(
             // A header is given as a file, or in a line with `\n` written
             // out for its line breaks. Either way the rule has its text.
             "headerFile" if matches!(check.as_str(), "Header" | "RegexpHeader") => {
-                let beside = path.parent().map(|dir| dir.join(&value));
-                let text = read(Path::new(&value)).or_else(|| beside.and_then(|path| read(&path)));
-                let Some(text) = text else {
+                let Some(text) = header_file(&value, path, read) else {
                     plan.note(format!(
                         "the header file `{value}` of `{check}` could not be read; the check was left out"
                     ));
                     return;
                 };
-                instance.push(("header", Value::Str(text.replace("\r\n", "\n"))));
+                instance.push(("header", Value::Str(text)));
+                continue;
+            }
+            // Checkstyle comes with a header that any file starts with.
+            "headerFiles" if value.ends_with("/checkstyle/any.header") => return,
+            "headerFiles" if check == "MultiFileRegexpHeader" => {
+                let mut headers = Vec::new();
+                for file in value.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                    let Some(text) = header_file(file, path, read) else {
+                        // Files that match this one would be reported.
+                        plan.note(format!(
+                            "the header file `{file}` of `{check}` could not be read; the check was left out"
+                        ));
+                        return;
+                    };
+                    headers.push(text);
+                }
+                instance.push(("headers", Value::List(headers)));
                 continue;
             }
             "header" if matches!(check.as_str(), "Header" | "RegexpHeader") => {
@@ -1078,6 +1093,13 @@ fn check(
     if let Some(id) = id {
         plan.ids.push((id, meta.id));
     }
+}
+
+/// The text of a file with a header, which is named as from the working
+/// directory or from the directory of the configuration at `path`.
+fn header_file(file: &str, path: &Path, read: ReadFile<'_>) -> Option<String> {
+    let text = read(Path::new(file)).or_else(|| read(&path.parent()?.join(file)))?;
+    Some(text.replace("\r\n", "\n"))
 }
 
 /// Reads the suppressions file a `SuppressionFilter` names.
@@ -2214,6 +2236,35 @@ rules = ['noFormat']
         );
         // And the result is a configuration: no key is there twice.
         Config::parse(&migration.toml).unwrap();
+    }
+
+    #[test]
+    fn header_files_are_read() {
+        let config = |files: &str| {
+            format!(
+                r#"<module name="Checker"><module name="MultiFileRegexpHeader">
+                     <property name="headerFiles" value="{files}"/>
+                   </module></module>"#
+            )
+        };
+        let files = [("a.header", "^// A$\r\n"), ("b.header", "^// B$")];
+        let migration = run(&config("a.header, b.header"), &files);
+        assert!(
+            migration
+                .toml
+                .contains(r#"headers = ["^// A$\n", '^// B$']"#),
+            "{}",
+            migration.toml
+        );
+        let migration = run(&config("a.header, c.header"), &files);
+        assert!(!migration.toml.contains("header"), "{}", migration.toml);
+        assert!(
+            migration.notes[0].contains("`c.header`"),
+            "{:?}",
+            migration.notes
+        );
+        let any = "/com/puppycrawl/tools/checkstyle/any.header";
+        assert!(run(&config(any), &files).notes.is_empty());
     }
 
     #[test]

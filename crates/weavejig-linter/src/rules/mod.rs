@@ -469,6 +469,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &module_directives::ModuleDirectiveOrder,
     &module_imports::ModuleImportOrder,
     &logging::MoreThanOneLogger,
+    &regexp::MultiFileRegexpHeader,
     &javadoc_asterisks::MultilineCommentLeadingAsteriskPresence,
     &multiple_string_literals::MultipleStringLiterals,
     &multiple_variable_declarations::MultipleVariableDeclarations,

@@ -17,7 +17,7 @@ fn probes_dir() -> PathBuf {
 /// be thousands of lines long, the rule does nothing until configured, or
 /// what it reports does not compile. They are tested in `rules.rs`,
 /// `takeover.rs` and `pmd_types.rs`.
-const NOT_PROBED: [&str; 15] = [
+const NOT_PROBED: [&str; 16] = [
     "file-length",
     "header",
     "illegal-block-tag",
@@ -26,6 +26,7 @@ const NOT_PROBED: [&str; 15] = [
     "import-control",
     "invalid-java-bean",
     "method-length",
+    "multi-file-regexp-header",
     "package-annotation",
     "regexp-header",
     "regexp-multiline",
