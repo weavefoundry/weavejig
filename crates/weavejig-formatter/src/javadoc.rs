@@ -965,9 +965,10 @@ impl Writer {
                 self.last = Last::Block;
             }
             Token::HeadingOpen(tag) => {
+                // The space after it stays at the very start of Markdown.
+                self.attach = !self.markdown || self.wrote_anything;
                 self.request(Gap::BlankLine);
                 self.write(tag, indent);
-                self.attach = true;
                 self.last = Last::Block;
             }
             Token::HeadingClose(tag) => {
