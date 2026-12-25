@@ -278,6 +278,29 @@ pub(crate) fn javadoc(node: &SyntaxNode) -> Option<SyntaxToken> {
     None
 }
 
+/// Whether a declaration has a Javadoc comment, of either kind: `/** */`
+/// or, in Markdown, `///`.
+pub(crate) fn is_documented(node: &SyntaxNode) -> bool {
+    javadoc(node).is_some() || markdown(node).is_some()
+}
+
+/// The last `///` lines between the previous sibling and the declaration,
+/// which document it if no `/** */` comment does. A line of only slashes
+/// is there to look at.
+pub(crate) fn markdown(node: &SyntaxNode) -> Option<String> {
+    std::iter::successors(node.prev_sibling_or_token(), |element| {
+        element.prev_sibling_or_token()
+    })
+    .map_while(|element| {
+        element
+            .into_token()
+            .filter(|token| token.kind().is_trivia())
+    })
+    .find(crate::javadoc::starts_markdown)
+    .map(|first| crate::javadoc::markdown_text(&first))
+    .filter(|text| !text.trim().is_empty())
+}
+
 /// An import declaration, taken apart.
 pub(crate) struct Import {
     pub(crate) is_static: bool,

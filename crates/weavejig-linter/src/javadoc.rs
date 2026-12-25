@@ -753,6 +753,37 @@ pub(crate) fn is_javadoc(comment: &str) -> bool {
     comment.starts_with("/**") && comment.len() > 4
 }
 
+/// Whether this is a line of a Javadoc comment in Markdown: `/// text`.
+pub(crate) fn is_markdown(token: &SyntaxToken) -> bool {
+    token.kind() == LINE_COMMENT && token.text().starts_with("///")
+}
+
+/// Whether this is the first of the `///` lines of a comment.
+pub(crate) fn starts_markdown(token: &SyntaxToken) -> bool {
+    let previous = token
+        .prev_token()
+        .filter(|before| before.kind() == WHITESPACE && before.text().matches('\n').count() < 2)
+        .and_then(|before| before.prev_token());
+    is_markdown(token) && !previous.is_some_and(|previous| is_markdown(&previous))
+}
+
+/// The text of the `///` lines from `first` on, without the slashes.
+pub(crate) fn markdown_text(first: &SyntaxToken) -> String {
+    let mut text = String::new();
+    let mut next = Some(first.clone());
+    while let Some(token) = next {
+        if is_markdown(&token) {
+            text.push_str(token.text().trim_start_matches('/'));
+        } else if token.kind() == WHITESPACE && token.text().matches('\n').count() < 2 {
+            text.push('\n');
+        } else {
+            break;
+        }
+        next = token.next_token();
+    }
+    text
+}
+
 /// The lines of a Javadoc comment without the comment markers and the
 /// leading asterisks.
 pub(crate) fn lines(comment: &str) -> Vec<&str> {

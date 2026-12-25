@@ -913,3 +913,50 @@ class D extends Unseen {
     // class extends a class nobody has seen.
     assert_eq!(lines("useless-overriding-method", text), [9, 19]);
 }
+
+/// Comments in Markdown document a declaration, and refer to types.
+#[test]
+fn markdown_is_javadoc() {
+    let text = "package p;
+
+import a.Linked;
+import a.Seen;
+import a.Text;
+import a.Unused;
+
+/// Uses [Linked#go(int)] and [this][Text].
+///
+/// @see Seen
+public class C {
+  /// Goes.
+  public void go(int a) {
+    a++;
+    a++;
+  }
+
+  // Not a doc comment.
+  public void stop(int a) {
+    a++;
+    a++;
+  }
+}
+";
+    assert_eq!(lines("unused-imports", text), [6]);
+    assert_eq!(lines("unnecessary-import", text), [6]);
+    assert_eq!(lines("missing-javadoc-method", text), [19]);
+    assert!(lines("missing-javadoc-type", text).is_empty());
+}
+
+#[test]
+fn messages_are_one_line() {
+    let long = "x".repeat(200);
+    let text = format!(
+        "class C {{ String a = \"\"\"\n  a\n  b\"\"\", b = \"\"\"\n  a\n  b\"\"\", c = \"{long}\", d = \"{long}\"; }}"
+    );
+    let found = lint(&text, &rules_with("multiple-string-literals", &[]));
+    assert_eq!(found.len(), 2);
+    for diagnostic in found {
+        assert!(!diagnostic.message.contains('\n'), "{}", diagnostic.message);
+        assert!(diagnostic.message.len() < 120, "{}", diagnostic.message);
+    }
+}

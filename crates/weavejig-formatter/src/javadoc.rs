@@ -9,6 +9,8 @@
 //! The rules were worked out from what google-java-format prints for small
 //! inputs; `tests/fixtures/reference/javadoc*.java` records those.
 
+mod markdown;
+
 use std::borrow::Cow;
 
 use crate::width::width;
@@ -23,6 +25,9 @@ fn is_space(c: char) -> bool {
 /// Returns its lines; every line after the first belongs at `column` too
 /// (each already starts with the space that lines up the stars).
 pub(crate) fn format(comment: &str, column: usize, line_width: usize) -> Vec<String> {
+    if comment.starts_with("//") {
+        return markdown::format(comment, column, line_width);
+    }
     let Some(body) = comment
         .strip_prefix("/**")
         .and_then(|rest| rest.strip_suffix("*/"))
@@ -31,7 +36,7 @@ pub(crate) fn format(comment: &str, column: usize, line_width: usize) -> Vec<Str
     };
     // Stars right before the `*/` close the comment too: `/** ... **/`.
     let input = strip_stars(body.trim_end_matches('*'));
-    let Some(tokens) = tokenize(&input) else {
+    let Some(tokens) = tokenize(&input, false) else {
         return as_written(comment);
     };
 
@@ -408,8 +413,26 @@ fn is_hyphenated(word: &str, next_line: &str) -> bool {
         && next_line.starts_with(is_letter)
 }
 
-/// The tokens of a comment, or `None` if something in it is not closed.
-fn tokenize(input: &str) -> Option<Vec<Token<'_>>> {
+/// The end of the code between backquotes that `text` starts with.
+pub(crate) fn code_span(text: &str) -> Option<usize> {
+    let rest = text.trim_start_matches('`');
+    let marks = text.len() - rest.len();
+    let mut at = marks;
+    while let Some(start) = text[at..].find('`') {
+        let run = &text[at + start..];
+        let length = run.len() - run.trim_start_matches('`').len();
+        at += start + length;
+        if length == marks {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The tokens of a comment, or `None` if something in it is not closed. In
+/// `markdown`, code between backquotes is text like that of inline tags, and
+/// block tags have been dealt with.
+fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut at = 0;
     // Whether only whitespace separates `at` from the start of its line.
@@ -437,6 +460,7 @@ fn tokenize(input: &str) -> Option<Vec<Token<'_>>> {
         }
         if line_start
             && !inline
+            && !markdown
             && rest.starts_with('@')
             && rest[1..].starts_with(|c: char| c.is_ascii_lowercase())
         {
@@ -451,7 +475,16 @@ fn tokenize(input: &str) -> Option<Vec<Token<'_>>> {
         }
         line_start = false;
         if !inline && let Some((token, len)) = special(rest).ok()? {
+            // A comment that ends a line of Markdown is a block of its own.
+            let ends_block = markdown
+                && matches!(token, Token::HtmlComment(_))
+                && rest[len..]
+                    .trim_start_matches([' ', '\t'])
+                    .starts_with('\n');
             tokens.push(token);
+            if ends_block {
+                tokens.push(Token::ParagraphBreak);
+            }
             at += len;
             continue;
         }
@@ -459,6 +492,16 @@ fn tokenize(input: &str) -> Option<Vec<Token<'_>>> {
         let mut len = 0;
         while len < rest.len() {
             let tail = &rest[len..];
+            if markdown && at + len >= inline_end && tail.starts_with('`') {
+                let escaped = rest[..len].ends_with('\\');
+                match code_span(tail).filter(|_| !escaped) {
+                    Some(end) => inline_end = at + len + end,
+                    None => {
+                        len += tail.len() - tail.trim_start_matches('`').len();
+                        continue;
+                    }
+                }
+            }
             if at + len >= inline_end && tail.starts_with("{@") && !tail.starts_with("{@snippet") {
                 inline_end = at + len + matching_brace(tail)?;
             }
@@ -549,6 +592,8 @@ struct ListLevel {
     /// Made up for an `<li>` outside any list, which starts a list that goes
     /// on to the next block tag.
     implicit: bool,
+    /// An item or a quote in Markdown, not HTML: `base` is where its text is.
+    markdown: bool,
 }
 
 impl ListLevel {
@@ -562,7 +607,9 @@ impl ListLevel {
 
     /// Indentation of text in the list.
     fn indent(&self) -> usize {
-        if self.in_item {
+        if self.markdown {
+            self.base
+        } else if self.in_item {
             self.item_indent() + HANGING_INDENT
         } else {
             self.item_indent()
@@ -590,10 +637,17 @@ struct Writer {
     /// Only whitespace has come since a `</p>`: an empty line next to one
     /// starts no paragraph.
     after_paragraph_close: bool,
+    /// Whether this is Markdown, in `///` lines.
+    markdown: bool,
+    /// Where the `>` of each quote that is open goes.
+    quotes: Vec<usize>,
+    /// The last thing written is a `-` or `>`.
+    opened: bool,
 }
 
 const ITEM_INDENT: usize = 2;
 const HANGING_INDENT: usize = 4;
+const MARKDOWN_HANGING_INDENT: usize = 2;
 
 impl Writer {
     fn new(available: usize) -> Writer {
@@ -611,6 +665,9 @@ impl Writer {
             attach: false,
             glued: false,
             after_paragraph_close: false,
+            markdown: false,
+            quotes: Vec::new(),
+            opened: false,
         }
     }
 
@@ -618,6 +675,7 @@ impl Writer {
     fn indent(&self) -> usize {
         match self.lists.last() {
             Some(level) => level.indent(),
+            None if self.in_block_tag && self.markdown => MARKDOWN_HANGING_INDENT,
             None if self.in_block_tag => HANGING_INDENT,
             None => 0,
         }
@@ -630,7 +688,27 @@ impl Writer {
     fn new_line(&mut self, indent: usize) {
         let line = std::mem::take(&mut self.current);
         self.lines.push(line.trim_end_matches(is_space).to_string());
-        self.current = " ".repeat(indent);
+        self.current = self.margin(indent);
+    }
+
+    /// What a line that is indented by `indent` starts with.
+    fn margin(&self, indent: usize) -> String {
+        let columns = indent.max(self.quotes.last().map_or(0, |last| last + 1));
+        (0..columns)
+            .map(|column| {
+                if self.quotes.contains(&column) {
+                    '>'
+                } else {
+                    ' '
+                }
+            })
+            .collect()
+    }
+
+    /// The indentation of what is kept as written, line by line.
+    fn as_is_indent(&self) -> usize {
+        let markdown = self.lists.iter().rev().find(|level| level.markdown);
+        markdown.map_or(0, |level| level.base)
     }
 
     /// Writes `text` after the whitespace owed, starting a line at `indent`
@@ -646,12 +724,12 @@ impl Writer {
         let glued = std::mem::take(&mut self.glued) || !self.wrote_anything;
         if !self.wrote_anything {
             gap = Gap::Soft;
-            self.current = " ".repeat(indent);
+            self.current = self.margin(indent);
         }
         // Nested text is kept compact: no blank lines inside a list item
         // or a block tag.
         let nested = self.in_block_tag || self.lists.iter().any(|level| !level.implicit);
-        if gap == Gap::BlankLine && nested {
+        if gap == Gap::BlankLine && nested && !self.markdown {
             gap = Gap::Newline;
         }
         match gap {
@@ -686,7 +764,7 @@ impl Writer {
             self.write(first, indent);
         }
         for line in lines {
-            self.new_line(0);
+            self.new_line(self.as_is_indent());
             self.current.push_str(line);
         }
         self.write(close, indent);
@@ -713,6 +791,7 @@ impl Writer {
                 self.paragraph_break = starts_paragraph;
                 self.request(Gap::Soft);
             }
+            Token::ParagraphBreak if self.markdown => self.request(Gap::BlankLine),
             Token::ParagraphBreak => {
                 self.paragraph_break = !after_paragraph_close;
                 self.after_paragraph_close = after_paragraph_close;
@@ -804,11 +883,11 @@ impl Writer {
                     .min()
                     .unwrap_or(0);
                 for line in lines.into_iter().skip_while(|line| is_blank(line)) {
-                    self.new_line(0);
+                    self.new_line(self.as_is_indent());
                     self.current
                         .push_str(skip_chars(line, shared).trim_end_matches(is_space));
                 }
-                self.new_line(0);
+                self.new_line(self.as_is_indent());
                 if *ends_with_code {
                     self.current.push('}');
                 }
@@ -817,35 +896,47 @@ impl Writer {
                 self.last = Last::Block;
             }
             Token::ListOpen(tag) => {
-                self.request(Gap::BlankLine);
+                if !self.markdown {
+                    self.request(Gap::BlankLine);
+                }
                 self.write(tag, indent);
                 self.lists.push(ListLevel {
                     base: indent,
                     in_item: false,
                     implicit: false,
+                    markdown: false,
                 });
-                self.request(Gap::Newline);
+                if !self.markdown {
+                    self.request(Gap::Newline);
+                }
                 self.last = Last::Block;
             }
             Token::ListClose(tag) => {
-                let level = self.lists.pop_if(|level| !level.implicit);
+                let level = self
+                    .lists
+                    .pop_if(|level| !level.implicit && !level.markdown);
                 // The closing tag follows what the list holds directly.
-                self.gap = Gap::Newline;
+                if !self.markdown {
+                    self.gap = Gap::Newline;
+                }
                 self.write(tag, level.map_or(indent, |level| level.base));
-                self.request(Gap::BlankLine);
+                if !self.markdown {
+                    self.request(Gap::BlankLine);
+                }
                 self.last = Last::Block;
             }
             Token::ItemOpen(tag) => {
                 let item_indent = match self.lists.last_mut() {
-                    Some(level) => {
+                    Some(level) if !level.markdown => {
                         level.in_item = true;
                         level.item_indent()
                     }
-                    None => {
+                    _ => {
                         self.lists.push(ListLevel {
                             base: indent,
                             in_item: true,
                             implicit: true,
+                            markdown: false,
                         });
                         indent
                     }
@@ -888,7 +979,7 @@ impl Writer {
                 let (first, rest) = comment.split_once('\n').unwrap_or((comment, ""));
                 self.write(first, indent);
                 for line in rest.lines() {
-                    self.new_line(0);
+                    self.new_line(self.as_is_indent());
                     self.current.push_str(line);
                 }
 
