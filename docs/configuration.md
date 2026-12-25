@@ -63,7 +63,7 @@ lines = "+1"
 rules = '$1'
 ```
 
-Wherever a rule is named, so can a group be: `"all"`, `"checkstyle"`, `"pmd"`, or one of PMD's categories, such as `"pmd:errorprone"` (also `bestpractices`, `codestyle`, `design`, `documentation`, `multithreading`, `performance` and `security`). `ignore` has the last word:
+Wherever a rule is named, so can a group be: `"all"`, `"checkstyle"`, `"pmd"`, or one of PMD's categories, such as `"pmd:errorprone"` (also `bestpractices`, `codestyle`, `design`, `documentation`, `multithreading`, `performance` and `security`). PMD's groups leave out the rules that PMD itself runs for old versions of Java only, `accessor-class-generation` and `accessor-method-generation`; name them if you want them. `ignore` has the last word:
 
 ```toml
 [lint]

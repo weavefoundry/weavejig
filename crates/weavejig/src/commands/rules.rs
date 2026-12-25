@@ -83,6 +83,9 @@ fn description(meta: &RuleMeta) -> String {
     } else {
         "Runs when selected."
     });
+    if meta.old_java {
+        line("Not in the `pmd` groups, as PMD runs it for old versions of Java only.");
+    }
     if meta.fixable {
         line("Has fixes.");
     }

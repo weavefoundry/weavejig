@@ -211,9 +211,15 @@ fn whose(receiver: &SyntaxNode, owner: &SyntaxNode) -> Whose {
                     Some(ty) => ours(is_owner(&ty)),
                     None => Whose::Unknown,
                 },
+                None if is_constant_of(owner, &name) => Whose::Ours,
                 // The name of a class, or a variable from somewhere else,
-                // such as an inherited field.
-                None if name.starts_with(char::is_uppercase) => ours(is_owner(&name)),
+                // such as an inherited field or constant.
+                None if name.starts_with(char::is_uppercase)
+                    && name.contains(char::is_lowercase) =>
+                {
+                    ours(is_owner(&name))
+                }
+                None if is_owner(&name) => Whose::Ours,
                 None => Whose::Unknown,
             }
         }
@@ -232,6 +238,14 @@ fn whose(receiver: &SyntaxNode, owner: &SyntaxNode) -> Whose {
             None => Whose::Unknown,
         },
     }
+}
+
+/// Whether `name` is a constant of the enum `owner`.
+fn is_constant_of(owner: &SyntaxNode, name: &str) -> bool {
+    owner.kind() == ENUM_DECL
+        && owner
+            .descendants()
+            .any(|node| node.kind() == ENUM_CONSTANT && ast::name_text(&node) == name)
 }
 
 /// The last identifier of a field access or method reference: the member
@@ -392,6 +406,37 @@ static FIELD_META: RuleMeta = RuleMeta::new(
     },
 ]);
 
+/// Whether an annotation in the file names the member `name`, for a
+/// framework to find it by: with a string, as `@MethodSource("name")` and
+/// `@FieldSource("Tests#name")` do, or, for those two of JUnit's, by saying
+/// nothing on a test of the same name.
+fn is_named_by_annotation(root: &SyntaxNode, name: &str) -> bool {
+    root.descendants()
+        .filter(|node| node.kind() == ANNOTATION)
+        .any(|annotation| {
+            let mut strings = annotation
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|token| token.kind() == STRING_LITERAL)
+                .peekable();
+            if strings.peek().is_none() {
+                let source = ast::annotation_name(&annotation);
+                return matches!(
+                    classes::simple_name(&source),
+                    "MethodSource" | "FieldSource"
+                ) && annotation
+                    .parent()
+                    .and_then(|modifiers| modifiers.parent())
+                    .is_some_and(|test| ast::name_text(&test) == name);
+            }
+            strings.any(|token| {
+                let text = token.text().trim_matches('"');
+                let member = text.rsplit('#').next().unwrap_or(text);
+                member.split('(').next() == Some(name)
+            })
+        })
+}
+
 impl Rule for UnusedPrivateField {
     fn meta(&self) -> &'static RuleMeta {
         &FIELD_META
@@ -434,7 +479,10 @@ impl Rule for UnusedPrivateField {
                         })
                     })
                 };
-                if ignored.iter().any(|ignored| ignored == name.text()) || is_read() {
+                if ignored.iter().any(|ignored| ignored == name.text())
+                    || is_read()
+                    || is_named_by_annotation(ctx.root, name.text())
+                {
                     continue;
                 }
                 out.push(Diagnostic::new(
@@ -652,35 +700,6 @@ fn is_method_used(root: &SyntaxNode, method: &SyntaxNode, owner: &SyntaxNode) ->
     })
 }
 
-/// Whether a JUnit `@MethodSource` in the file names the method `name` as
-/// its source of arguments: by a string, or, with no string, by annotating
-/// a test of the same name.
-fn is_method_source(root: &SyntaxNode, name: &str) -> bool {
-    root.descendants()
-        .filter(|node| {
-            node.kind() == ANNOTATION
-                && classes::simple_name(&ast::annotation_name(node)) == "MethodSource"
-        })
-        .any(|annotation| {
-            let mut named = annotation
-                .descendants_with_tokens()
-                .filter_map(|element| element.into_token())
-                .filter(|token| token.kind() == STRING_LITERAL)
-                .peekable();
-            if named.peek().is_none() {
-                return annotation
-                    .parent()
-                    .and_then(|modifiers| modifiers.parent())
-                    .is_some_and(|test| ast::name_text(&test) == name);
-            }
-            named.any(|token| {
-                let source = token.text().trim_matches('"');
-                let source = source.split('(').next().unwrap_or(source);
-                source == name || source.rsplit('#').next() == Some(name)
-            })
-        })
-}
-
 impl Rule for UnusedPrivateMethod {
     fn meta(&self) -> &'static RuleMeta {
         &METHOD_META
@@ -699,7 +718,7 @@ impl Rule for UnusedPrivateMethod {
         };
         if SERIALIZATION_METHODS.contains(&name.text())
             || is_marked_unused(node)
-            || is_method_source(ctx.root, name.text())
+            || is_named_by_annotation(ctx.root, name.text())
             || has_listed_annotation(node, ctx.options.list("ignored-annotations"))
             || is_method_used(ctx.root, node, &owner)
         {

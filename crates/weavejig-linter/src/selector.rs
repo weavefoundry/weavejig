@@ -17,7 +17,8 @@ pub fn selects(name: &str, meta: &RuleMeta) -> bool {
 }
 
 fn is_in_group(name: &str, meta: &RuleMeta) -> bool {
-    match (name, meta.pmd) {
+    // PMD would not run a rule for old versions of Java.
+    match (name, meta.pmd.filter(|_| !meta.old_java)) {
         (ALL_RULES, _) => true,
         (CHECKSTYLE, _) => meta.checkstyle_check().is_some(),
         (PMD, pmd) => pmd.is_some(),
@@ -102,6 +103,12 @@ mod tests {
         assert!(count("pmd") > count("pmd:errorprone") + count("pmd:design"));
         assert!(count("checkstyle") > 100);
         assert_eq!(count("pmd:nope"), 0);
+        let old = all_rules()
+            .iter()
+            .map(|rule| rule.meta())
+            .find(|meta| meta.id == "accessor-class-generation")
+            .unwrap();
+        assert!(selects(old.id, old) && selects("all", old) && !selects("pmd", old));
         assert!(is_group("pmd:security") && !is_group("upper-ell"));
         assert!(is_selector("upper-ell") && !is_selector("pmd:"));
     }

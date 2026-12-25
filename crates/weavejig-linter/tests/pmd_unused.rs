@@ -52,6 +52,44 @@ class C {
 }
 
 #[test]
+fn members_used_through_enum_constants() {
+    let text = "\
+enum Mode {
+  LOCAL(1), REMOTE(2);
+  static { LOCAL.set(3); }
+  private final int code;
+  private final int spare;
+  Mode(int code) { this.code = code; this.spare = code; }
+  private void set(int x) {}
+  private void reset() {}
+  static boolean isLocal(int code) { return LOCAL.code == code; }
+}
+";
+    assert_eq!(lines("unused-private-field", text), [5]);
+    assert_eq!(lines("unused-private-method", text), [8]);
+}
+
+#[test]
+fn members_named_by_annotations() {
+    let text = "\
+class Tests {
+  private static final int[] SIZES = {1};
+  private static final int[] ALSO = {1};
+  private static int[] bySize = {1};
+  private static int[] other = {1};
+  @FieldSource(\"SIZES\") void a(int size) {}
+  @FieldSource({\"x\", \"Tests#ALSO\"}) void b(int size) {}
+  @FieldSource void bySize(int size) {}
+  @ClusterTemplate(\"config\") void c() { log(\"other\"); log(\"spare\"); }
+  private static int config() { return 1; }
+  private static int spare() { return 1; }
+}
+";
+    assert_eq!(lines("unused-private-field", text), [5]);
+    assert_eq!(lines("unused-private-method", text), [11]);
+}
+
+#[test]
 fn unused_formal_parameters() {
     let rule = "unused-formal-parameter";
     let text = "\

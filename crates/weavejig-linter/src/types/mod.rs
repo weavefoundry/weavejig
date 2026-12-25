@@ -236,6 +236,10 @@ pub(crate) struct Method {
     pub(crate) name: Rc<str>,
     /// The full name of the class that declares it.
     pub(crate) owner: Rc<str>,
+    /// The version of Java that gave it to its class; 0 for a method that is
+    /// as old as the class, or older than Java 9.
+    pub(crate) since: u8,
+    pub(crate) is_public: bool,
     pub(crate) is_static: bool,
     /// The method or constructor in the file, if it is there.
     pub(crate) node: Option<SyntaxNode>,

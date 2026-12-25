@@ -134,19 +134,10 @@ impl Rule for LiteralsFirstInComparisons {
         &[METHOD_CALL]
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, arguments)) = ast::call(node) else {
             return;
         };
-        let any_receiver = matches!(name.text(), "equals" | "equalsIgnoreCase");
-        if !any_receiver
-            && !matches!(
-                name.text(),
-                "compareTo" | "compareToIgnoreCase" | "contentEquals"
-            )
-        {
-            return;
-        }
         let Some(receiver) = ast::receiver(node) else {
             return;
         };
@@ -157,15 +148,19 @@ impl Rule for LiteralsFirstInComparisons {
         if !is_constant_string(argument, 0) || is_constant_string(&receiver, 0) {
             return;
         }
-        // The methods that only `String` has are reported where the
-        // receiver is seen to be one.
-        let known_string = match name.text() {
-            // Nothing but `String` has `contentEquals`.
-            "contentEquals" => scope::evident_type(&ast::unparenthesized(&receiver))
-                .is_none_or(|ty| matches!(ty.as_str(), "String" | "java.lang.String")),
-            _ => is_string(&receiver),
+        // Anything can be asked whether it `equals` a string. The other
+        // methods could be another class's own.
+        let is_reported = match name.text() {
+            "equals" => true,
+            // Hardly any class but `String` has these.
+            "equalsIgnoreCase" | "contentEquals" => {
+                let ty = ctx.types().of(&receiver);
+                ty.is_string() || !ty.is_known()
+            }
+            "compareTo" | "compareToIgnoreCase" => is_string(&receiver),
+            _ => false,
         };
-        if !any_receiver && !known_string {
+        if !is_reported {
             return;
         }
         out.push(Diagnostic::new(

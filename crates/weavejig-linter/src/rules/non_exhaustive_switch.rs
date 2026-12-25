@@ -1,6 +1,6 @@
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, types::Type};
 
 /// A `switch` statement without `default` does nothing for the values it
 /// does not name, and says nothing about whether that was meant. One that
@@ -9,8 +9,8 @@ use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 /// `missing-switch-default` is Checkstyle's version, which asks every
 /// `switch` statement for a `default`. This one follows PMD and lets an
 /// enum that is fully covered pass. Whether it is fully covered shows only
-/// when the enum is declared in the same file; a `switch` over the
-/// constants of an enum declared elsewhere is taken to cover it.
+/// when the enum is one of the JDK's or declared in the same file; a
+/// `switch` over the constants of any other is taken to cover it.
 pub(crate) struct NonExhaustiveSwitch;
 
 static META: RuleMeta = RuleMeta::new(
@@ -19,16 +19,6 @@ static META: RuleMeta = RuleMeta::new(
 )
 .pmd("bestpractices", "NonExhaustiveSwitch")
 .opt_in();
-
-/// The enum declared in this file that `name` (simple or qualified) means.
-fn enum_named(root: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
-    let simple = name.rsplit('.').next().unwrap_or(name);
-    ast::names(root)
-        .types(simple)
-        .iter()
-        .find(|node| node.kind() == ENUM_DECL)
-        .cloned()
-}
 
 impl Rule for NonExhaustiveSwitch {
     fn meta(&self) -> &'static RuleMeta {
@@ -70,22 +60,19 @@ impl Rule for NonExhaustiveSwitch {
         }
         if !constants.is_empty() && constants.iter().all(|c| c.kind() == NAME_EXPR) {
             // Constants of an enum, by the look of them.
-            let declared = node
+            let types = ctx.types();
+            let ty = node
                 .children()
                 .next()
-                .and_then(|selector| scope::evident_type(&selector))
-                .and_then(|ty| enum_named(ctx.root, &ty));
-            let Some(declared) = declared else {
-                return;
+                .map_or(Type::Unknown, |selector| types.of(&selector));
+            let is_covered = match types.enum_constants(&ty) {
+                Some(all) => all
+                    .iter()
+                    .all(|name| constants.iter().any(|c| ast::name_text(c) == *name)),
+                // Nobody names every string or number.
+                None => !ty.is_string() && ty.unboxed().is_none(),
             };
-            let covered = ast::members(&declared)
-                .iter()
-                .filter(|member| member.kind() == ENUM_CONSTANT)
-                .all(|constant| {
-                    let name = ast::name_text(constant);
-                    constants.iter().any(|c| ast::name_text(c) == name)
-                });
-            if covered {
+            if is_covered {
                 return;
             }
         }

@@ -83,12 +83,30 @@ impl Rule for MissingOverridePmd {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if ast::has_annotation(node, "Override") || !ctx.types().overrides(node) {
+        if ast::has_annotation(node, "Override") {
             return;
         }
+        // The first version of Java where it overrides anything.
+        let overridden = ctx.types().overridden(node);
+        let Some(since) = overridden.iter().map(|method| method.since).min() else {
+            return;
+        };
         let (Some(name), Some(first)) = (ast::name(node), first_token(node)) else {
             return;
         };
+        if since > 0 {
+            // For an earlier version, `@Override` would be an error.
+            out.push(Diagnostic::new(
+                &PMD_META,
+                name.text_range(),
+                format!(
+                    "`{}` overrides a method since Java {since} and should be annotated \
+                     `@Override`, unless the code is for an earlier version",
+                    name.text()
+                ),
+            ));
+            return;
+        }
         let start = first.text_range().start();
         let indentation = indentation(ctx.text, start);
         let is_first_on_line = ctx.column(start) as usize == indentation.chars().count() + 1;

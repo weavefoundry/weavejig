@@ -1,5 +1,7 @@
+import com.sun.source.util.JavacTask;
 import java.io.IOException;
 import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
@@ -12,12 +14,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Types;
+import javax.tools.ToolProvider;
 
 /**
  * Writes down the public API of the JDK that runs it, for the linter to look
@@ -28,10 +38,18 @@ class JdkApi {
   private static final List<String> MODULES =
       List.of("java.base", "java.logging", "java.management", "java.net.http", "java.sql");
 
+  /** All there is of {@code java.desktop}: the listeners, which are for others to implement. */
+  private static final List<String> DESKTOP = List.of("java.awt.event", "java.beans");
+
   /** Large packages that few programs have to do with. */
   private static final List<String> LEFT_OUT =
       List.of(
           "java.lang.classfile", "java.lang.constant", "java.lang.foreign", "java.lang.module");
+
+  /** The first release that javac can still compile for. */
+  private static final int FIRST_RELEASE = 8;
+
+  private static Map<Integer, Map<String, Set<String>>> HISTORY;
 
   public static void main(String[] args) throws IOException {
     var classes = new TreeMap<String, Class<?>>();
@@ -43,16 +61,27 @@ class JdkApi {
           continue;
         }
         try (Stream<Path> files = Files.walk(root)) {
-          for (Path file : (Iterable<Path>) files::iterator) {
-            String name = modules.resolve(module).relativize(file).toString();
-            if (name.endsWith(".class") && !name.endsWith("-info.class")) {
-              add(name.substring(0, name.length() - ".class".length()).replace('/', '.'), classes);
-            }
-          }
+          addAll(modules.resolve(module), files, classes);
         }
       }
     }
+    for (String name : DESKTOP) {
+      Path root = modules.resolve("java.desktop").resolve(name.replace('.', '/'));
+      try (Stream<Path> files = Files.list(root)) {
+        addAll(modules.resolve("java.desktop"), files, classes);
+      }
+    }
+    HISTORY = history(classes.keySet());
     classes.values().forEach(JdkApi::print);
+  }
+
+  private static void addAll(Path module, Stream<Path> files, TreeMap<String, Class<?>> classes) {
+    for (Path file : (Iterable<Path>) files::iterator) {
+      String name = module.relativize(file).toString();
+      if (name.endsWith(".class") && !name.endsWith("-info.class")) {
+        add(name.substring(0, name.length() - ".class".length()).replace('/', '.'), classes);
+      }
+    }
   }
 
   private static void add(String name, TreeMap<String, Class<?>> classes) {
@@ -107,17 +136,17 @@ class JdkApi {
     }
     supertypes.removeIf(JdkApi::isLeftOut);
     System.out.println(
-        kind + " " + type.getCanonicalName() + variables(type.getTypeParameters())
+        since(type) + kind + " " + type.getCanonicalName() + variables(type.getTypeParameters())
             + supertypes.stream().distinct().map(t -> " " + name(t)).collect(Collectors.joining()));
     var members = new TreeSet<String>();
     for (var field : type.getDeclaredFields()) {
       if (isApi(field.getModifiers()) && !field.isSynthetic()) {
-        members.add(" " + isStatic(field.getModifiers()) + field.getName() + " " + name(field.getGenericType()));
+        members.add(" " + modifiers(field) + field.getName() + " " + name(field.getGenericType()));
       }
     }
     for (var constructor : type.getDeclaredConstructors()) {
       if (isApi(constructor.getModifiers()) && !constructor.isSynthetic()) {
-        members.add(" new" + parameters(constructor.getGenericParameterTypes(), constructor.isVarArgs()));
+        members.add(" " + modifiers(constructor) + "new" + parameters(constructor.getGenericParameterTypes(), constructor.isVarArgs()));
       }
     }
     var methods = new ArrayList<Method>(Arrays.asList(type.getDeclaredMethods()));
@@ -129,7 +158,7 @@ class JdkApi {
           && signatures.add(method.getName() + Arrays.toString(method.getParameterTypes()))) {
         boolean isAbstract = type.isInterface() && Modifier.isAbstract(method.getModifiers());
         members.add(
-            " " + isStatic(method.getModifiers()) + (isAbstract ? "abstract " : "")
+            " " + since(type, method) + modifiers(method) + (isAbstract ? "abstract " : "")
                 + variables(method.getTypeParameters()) + method.getName()
                 + parameters(method.getGenericParameterTypes(), method.isVarArgs())
                 + name(method.getGenericReturnType()));
@@ -138,8 +167,70 @@ class JdkApi {
     members.forEach(System.out::println);
   }
 
-  private static String isStatic(int modifiers) {
-    return Modifier.isStatic(modifiers) ? "static " : "";
+  /**
+   * The methods that a class had in each of the releases javac knows, its inherited ones included,
+   * by name and erased parameter types.
+   */
+  private static Map<Integer, Map<String, Set<String>>> history(Collection<String> classes) {
+    var history = new TreeMap<Integer, Map<String, Set<String>>>();
+    for (int release = FIRST_RELEASE; release < Runtime.version().feature(); release++) {
+      var compiler = ToolProvider.getSystemJavaCompiler();
+      var options = List.of("--release", Integer.toString(release), "-proc:none");
+      var task = (JavacTask) compiler.getTask(null, null, d -> {}, options, List.of("Object"), null);
+      var methods = new HashMap<String, Set<String>>();
+      for (String name : classes) {
+        var type = task.getElements().getTypeElement(name);
+        if (type != null) {
+          methods.put(
+              name,
+              ElementFilter.methodsIn(task.getElements().getAllMembers(type)).stream()
+                  .map(method -> signature(method, task.getTypes()))
+                  .collect(Collectors.toSet()));
+        }
+      }
+      history.put(release, methods);
+    }
+    return history;
+  }
+
+  private static String signature(ExecutableElement method, Types types) {
+    return method.getParameters().stream()
+        .map(param -> types.erasure(param.asType()).toString().replaceAll("@\\S+ ", ""))
+        .collect(Collectors.joining(",", method.getSimpleName() + "(", ")"));
+  }
+
+  private static String signature(Method method) {
+    return Stream.of(method.getParameterTypes())
+        .map(Class::getCanonicalName)
+        .collect(Collectors.joining(",", method.getName() + "(", ")"));
+  }
+
+  /** The release that a class is new in, if that is known. */
+  private static String since(Class<?> type) {
+    int since = 0;
+    for (var release : HISTORY.entrySet()) {
+      if (!release.getValue().containsKey(type.getCanonicalName())) {
+        since = release.getKey() + 1;
+      }
+    }
+    return since == 0 ? "" : since + " ";
+  }
+
+  /** The release that gave a class a method, if the class is older than that. */
+  private static String since(Class<?> type, Method method) {
+    int since = 0;
+    for (var release : HISTORY.entrySet()) {
+      var methods = release.getValue().get(type.getCanonicalName());
+      if (methods != null && !methods.contains(signature(method))) {
+        since = release.getKey() + 1;
+      }
+    }
+    return since == 0 ? "" : since + " ";
+  }
+
+  private static String modifiers(Member member) {
+    return (Modifier.isProtected(member.getModifiers()) ? "protected " : "")
+        + (Modifier.isStatic(member.getModifiers()) ? "static " : "");
   }
 
   private static String variables(TypeVariable<?>[] variables) {
