@@ -7,6 +7,7 @@
 mod annotation_location;
 mod annotation_style;
 mod array_type_style;
+mod assigned_values;
 mod assignments;
 mod avoid_escaped_unicode_characters;
 mod avoid_inline_conditionals;
@@ -21,6 +22,7 @@ mod clone_finalize;
 mod comments_indentation;
 mod comparisons;
 mod complexity;
+mod construction;
 mod covariant_equals;
 mod declaration_order;
 mod declarations_extra;
@@ -61,6 +63,7 @@ mod junit;
 mod line_length;
 mod literal_use;
 mod literals;
+mod logging;
 mod loops;
 mod magic_number;
 mod member_grouping;
@@ -138,6 +141,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::ArrayTrailingComma,
     &array_type_style::ArrayTypeStyle,
     &assignments::AssignmentInOperand,
+    &construction::AssignmentToNonFinalStatic,
     &class_design::AtLeastOneConstructor,
     &javadoc_tags::AtclauseOrder,
     &jdk_usage::AvoidAccessibilityAlteration,
@@ -163,6 +167,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &avoid_nested_blocks::AvoidNestedBlocks,
     &declarations_extra::AvoidNoArgumentSuperConstructorCall,
     &exceptions::AvoidPrintStackTrace,
+    &operators::AvoidReassigningCatchVariables,
     &operators::AvoidReassigningLoopVariables,
     &operators::AvoidReassigningParameters,
     &exceptions::AvoidRethrowingException,
@@ -207,6 +212,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &strings::ConsecutiveLiteralAppends,
     &naming::CONSTANT_NAME,
     &class_design::ConstantsInInterface,
+    &construction::ConstructorCallsOverridableMethod,
     &member_grouping::ConstructorsDeclarationGrouping,
     &covariant_equals::CovariantEquals,
     &import_order::CustomImportOrder,
@@ -220,6 +226,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::DoNotCallGarbageCollectionExplicitly,
     &exceptions::DoNotExtendJavaLangError,
     &exceptions::DoNotExtendJavaLangThrowable,
+    &jdk_usage::DoNotTerminateVm,
     &exceptions::DoNotThrowExceptionInFinally,
     &risky_calls::DontCallThreadRun,
     &risky_calls::DontUseFloatTypeForLoopIndices,
@@ -265,6 +272,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &google_naming::GoogleMethodName,
     &google_naming::GoogleNonConstantFieldName,
     &braces::GoogleRightCurly,
+    &logging::GuardLogStatement,
     &literal_use::HardCodedCryptoKey,
     &regexp::Header,
     &declarations_extra::HexLiteralCase,
@@ -280,6 +288,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &statements_extra::IllegalToken,
     &illegal_token_text::IllegalTokenText,
     &illegal_type::IllegalType,
+    &assigned_values::ImmutableField,
     &import_control::ImportControl,
     &import_order::ImportOrder,
     &indentation::Indentation,
@@ -295,6 +304,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::InterfaceMemberImpliedModifier,
     &naming::INTERFACE_TYPE_PARAMETER_NAME,
     &invalid_javadoc_position::InvalidJavadocPosition,
+    &logging::InvalidLogMessageFormat,
     &metrics::JavaNcss,
     &javadoc_asterisks::JavadocBlockTagLocation,
     &javadoc_asterisks::JavadocContentLocation,
@@ -344,10 +354,12 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &javadoc_package::MissingJavadocPackage,
     &missing_javadoc::MissingJavadocType,
     &missing_override::MissingOverride,
+    &jdk_usage::MissingSerialVersionUid,
     &class_design::MissingStaticMethodInNonInstantiatableClass,
     &missing_switch_default::MissingSwitchDefault,
     &statements_extra::ModifiedControlVariable,
     &modifier_order::ModifierOrder,
+    &logging::MoreThanOneLogger,
     &javadoc_asterisks::MultilineCommentLeadingAsteriskPresence,
     &multiple_string_literals::MultipleStringLiterals,
     &multiple_variable_declarations::MultipleVariableDeclarations,
@@ -396,8 +408,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &padding::ParenPad,
     &unused::PatternVariableAssignment,
     &naming::PATTERN_VARIABLE_NAME,
+    &exceptions::PreserveStackTrace,
     &jdk_usage::PrimitiveWrapperInstantiation,
     &clone_finalize::ProperCloneImplementation,
+    &logging::ProperLogger,
     &class_design::ProtectedMemberInFinalClass,
     &class_design::PublicMemberInNonPublicType,
     &naming::RECORD_COMPONENT_NAME,
@@ -437,6 +451,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &class_design::SingleMethodSingleton,
     &whitespace::SingleSpaceSeparator,
     &class_design::SingletonClassReturningNewInstance,
+    &assigned_values::SingularField,
     &naming::STATIC_VARIABLE_NAME,
     &strings::StringInstantiation,
     &string_literal_equality::StringLiteralEquality,
@@ -485,9 +500,11 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::UnnecessarySemicolonAfterTypeMemberDeclaration,
     &declarations_extra::UnnecessarySemicolonInEnumeration,
     &declarations_extra::UnnecessarySemicolonInTryWithResources,
+    &assigned_values::UnusedAssignment,
     &unused::UnusedCatchParameterShouldBeUnnamed,
     &unused::UnusedFormalParameter,
     &unused_imports::UnusedImports,
+    &loops::UnusedLabel,
     &unused::UnusedLambdaParameterShouldBeUnnamed,
     &unused::UnusedLocalVariable,
     &risky_calls::UnusedNullCheckInEquals,
@@ -496,6 +513,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &upper_ell::UpperEll,
     &loops::UseArraysAsList,
     &jdk_usage::UseConcurrentHashMap,
+    &logging::UseCorrectExceptionLogging,
     &strings::UseEqualsToCompareStrings,
     &strings::UseIndexOfChar,
     &jdk_usage::UseProperClassLoader,
@@ -503,6 +521,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::UseStandardCharsets,
     &strings::UseStringBufferForStringAppends,
     &strings::UseStringBufferLength,
+    &jdk_usage::UseTryWithResources,
     &literal_use::UseUnderscoresInNumericLiterals,
     &jdk_usage::UseVarargs,
     &needless::UselessOverridingMethod,
