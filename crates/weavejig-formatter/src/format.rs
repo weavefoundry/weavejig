@@ -613,7 +613,7 @@ impl<'a> Formatter<'a> {
             METHOD_CALL | FIELD_ACCESS | ARRAY_ACCESS | CLASS_LITERAL => Some(self.chain(node)),
             NEW_EXPR => self.inner_creation(node),
             ARRAY_CREATION_EXPR => self.array_creation(node),
-            ARG_LIST | PARAM_LIST | LAMBDA_PARAMS | ANNOTATION_ARGS => self.list(node, None),
+            ARG_LIST | PARAM_LIST | LAMBDA_PARAMS | ANNOTATION_ARGS => self.list(node, None, None),
             CAST_EXPR => self.cast(node),
             INSTANCEOF_EXPR => self.instance_of(node),
             METHOD_REF => self.method_ref(node),
@@ -1020,8 +1020,12 @@ impl<'a> Formatter<'a> {
                 // after their `)` if it fits there, unless they take a line
                 // each.
                 NodeOrToken::Node(components) if components.kind() == PARAM_LIST => {
-                    docs.append(&mut before_clauses);
-                    docs.push(self.list(components, Some(components_wrap))?);
+                    // Without any, the clauses do what the parameters would.
+                    let empty = significant_children(components).count() == 2;
+                    let type_params = if empty { components_wrap } else { self.tag() };
+                    let before = concat(std::mem::take(&mut before_clauses));
+                    docs.push(tagged_group(type_params, before));
+                    docs.push(self.list(components, Some(components_wrap), Some(type_params))?);
                 }
                 NodeOrToken::Node(node) if is_tail(node.kind()) => {
                     before_clauses.push(self.node(node));
@@ -1057,6 +1061,19 @@ impl<'a> Formatter<'a> {
                 ]),
             ));
             return Some(concat(docs));
+        }
+        if parent_is(clause, 1, ENUM_DECL) {
+            // Those of an enum fill lines instead, below the keyword.
+            let types: Vec<&[SyntaxElement]> =
+                types.split_inclusive(|el| el.kind() == COMMA).collect();
+            let types = concat(vec![Doc::Line, self.filled(&types)]);
+            return Some(concat(vec![
+                self.element(keyword),
+                comment_indent(
+                    self.continuation_indent(),
+                    group(indent(self.continuation_indent(), types)),
+                ),
+            ]));
         }
         Some(concat(vec![
             self.element(keyword),
@@ -1164,7 +1181,7 @@ impl<'a> Formatter<'a> {
         };
         let mut tail = vec![
             method_name,
-            self.list(elements[params].as_node()?, Some(one_per_line))?,
+            self.list(elements[params].as_node()?, Some(one_per_line), None)?,
         ];
         let mut body = Vec::new();
         for element in &elements[params + 1..] {
@@ -1415,10 +1432,10 @@ impl<'a> Formatter<'a> {
             declaration.extend(array);
         } else {
             // Of several variables, the first starts a line if it does not
-            // fit after the type.
-            declaration.push(indent(continuation, ty));
+            // fit after the type, or if the type wraps.
+            declaration.push(tagged_group(after_type, indent(continuation, ty)));
             let first = concat(vec![Doc::Line, self.element(first)]);
-            declaration.push(group(indent(continuation, first)));
+            declaration.push(group_if(after_type, indent(continuation, first)));
             declaration.push(indent(continuation, self.comma_separated(others)));
         }
 
@@ -3467,6 +3484,7 @@ impl<'a> Formatter<'a> {
     /// A parenthesised, comma-separated list. If it does not fit after the
     /// `(`, it moves to the next line; if it still does not fit, every item
     /// gets its own line. `one_per_line`, if given, tags that last step.
+    /// The parameters take the next line if the group `after` has wrapped.
     ///
     /// Arguments have three more layouts:
     ///
@@ -3476,8 +3494,13 @@ impl<'a> Formatter<'a> {
     /// - short arguments fill lines instead of taking one each;
     /// - the arguments after a format string wrap apart from it: all on
     ///   the line after it, or one per line.
-    fn list(&self, node: &SyntaxNode, one_per_line: Option<Tag>) -> Option<Doc> {
-        let doc = self.list_layout(node, one_per_line)?;
+    fn list(
+        &self,
+        node: &SyntaxNode,
+        one_per_line: Option<Tag>,
+        after: Option<Tag>,
+    ) -> Option<Doc> {
+        let doc = self.list_layout(node, one_per_line, after)?;
 
         Some(match node.kind() {
             LAMBDA_PARAMS => doc,
@@ -3485,7 +3508,12 @@ impl<'a> Formatter<'a> {
         })
     }
 
-    fn list_layout(&self, node: &SyntaxNode, one_per_line: Option<Tag>) -> Option<Doc> {
+    fn list_layout(
+        &self,
+        node: &SyntaxNode,
+        one_per_line: Option<Tag>,
+        after: Option<Tag>,
+    ) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let (open, rest) = elements.split_first()?;
         let (close, items) = rest.split_last()?;
@@ -3516,9 +3544,13 @@ impl<'a> Formatter<'a> {
             before.push(inner);
             // Not so for parameters, where the `)` is outside the group.
             if node.kind() == PARAM_LIST {
+                let inner = indent(continuation, concat(before));
                 return concat(vec![
                     self.element(open),
-                    group(indent(continuation, concat(before))),
+                    match after {
+                        Some(after) => group_if(after, inner),
+                        None => group(inner),
+                    },
                     self.element(close),
                 ]);
             }

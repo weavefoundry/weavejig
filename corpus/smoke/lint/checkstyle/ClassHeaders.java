@@ -62,7 +62,7 @@ class D1 extends B // x
 class D2
     extends B
 { }
-class D3 permits
+sealed class D3 permits
     B { }
 sealed class D4 extends B permits C,
     D { }

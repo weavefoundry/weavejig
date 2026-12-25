@@ -249,6 +249,12 @@ impl Lexer<'_> {
 
     /// Lexes the rest of a text block after its opening `"""`.
     fn text_block(&mut self, start: usize) -> SyntaxKind {
+        while matches!(self.peek(), Some(' ' | '\t' | '\x0c')) {
+            self.bump();
+        }
+        if matches!(self.peek(), Some(c) if c != '\n' && c != '\r') {
+            self.error(start, "a text block starts on the line after its `\"\"\"`");
+        }
         loop {
             if self.at("\"\"\"") {
                 self.pos += 3;
