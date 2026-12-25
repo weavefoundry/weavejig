@@ -10,7 +10,7 @@
 //! The rules were worked out from what google-java-format prints for small
 //! inputs; `tests/fixtures/reference/markdown*.java` records those.
 
-use super::{Gap, Last, ListLevel, Writer, is_space, tokenize};
+use super::{Gap, Last, ListLevel, Writer, is_space, tokenize, tokenize_after};
 
 /// How deeply lists and quotes may be nested. No comment that means
 /// anything gets close.
@@ -96,10 +96,15 @@ enum Block {
     Space,
     /// Words to wrap, with inline tags and HTML among them.
     Text(String),
+    /// The same, on the line of a block tag.
+    TagText(String),
+
     /// The `#`s of a heading, and its text.
     Heading(String, String),
-    /// Fenced code or a table: lines that stay as they are.
+    /// Fenced code: lines that stay as they are.
     Verbatim(Vec<String>),
+    /// The same, but only the first line is indented with what is around it.
+    Table(Vec<String>),
     /// `-` or `1.`, and whether more than one space follows it.
     ItemStart(String, bool),
     ItemEnd,
@@ -135,8 +140,8 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
         if !std::mem::take(&mut first) {
             // Text goes on in the HTML after it, but not the other way.
             let after = lines[i - 1].trim_start_matches(' ');
-            let in_text =
-                heading(after).is_none() && !matches!(out.last(), Some(Block::Verbatim(_)));
+            let in_text = heading(after).is_none()
+                && !matches!(out.last(), Some(Block::Verbatim(_) | Block::Table(_)));
             let leaves = matches!(out.last(), Some(Block::ItemEnd | Block::QuoteEnd))
                 && Marker::of(body).is_none()
                 && !interrupts(&lines[i..], top);
@@ -183,6 +188,14 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
             i += 1;
         } else if body.starts_with('>') {
             let (inner, length) = quoted(&lines[i..], top);
+            // A block tag right after a quote is taken for part of it.
+            if lines
+                .get(i + length)
+                .is_some_and(|next| is_tag(next.trim_start_matches(' ')))
+            {
+                return None;
+            }
+
             out.push(Block::QuoteStart);
             parse(&inner, out, false, depth + 1)?;
             out.push(Block::QuoteEnd);
@@ -219,7 +232,11 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
                 }
             } else {
                 // Not code, or a list, whatever it looks like.
+                let first = out.len();
                 let length = paragraph(&inner, out, false)?;
+                if let Block::Text(text) = &mut out[first] {
+                    out[first] = Block::TagText(std::mem::take(text));
+                }
                 inner.drain(..length);
                 if inner.iter().any(|line| !line.is_empty()) {
                     out.push(Block::Break(inner[0].is_empty()));
@@ -230,23 +247,44 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
                 inner.pop();
             }
             parse(&inner, out, false, depth + 1)?;
+            // A block tag right after a quote is taken for part of it.
+            let is_quote = matches!(out.last(), Some(Block::QuoteEnd));
+            if is_quote && end < lines.len() && !lines[end - 1].is_empty() {
+                return None;
+            }
             i = end;
             blank = lines[end - 1].is_empty();
         } else if starts_table(&lines[i..]) {
             let length = lines[i..]
                 .iter()
-                .position(|line| line.is_empty())
+                .position(|line| ends_table(line))
                 .unwrap_or(lines.len() - i);
-            let rows = lines[i..i + length]
-                .iter()
-                .map(|line| line[indentation(line).min(indent)..].to_string());
-            out.push(Block::Verbatim(rows.collect()));
+            let rows = &lines[i..i + length];
+            out.push(if is_marked(out) {
+                let cut = |line: &String| line[indentation(line).min(indent)..].to_string();
+                Block::Verbatim(rows.iter().map(cut).collect())
+            } else {
+                Block::Table(rows.to_vec())
+            });
             i += length;
         } else {
             i += paragraph(&lines[i..], out, top)?;
         }
     }
     Some(())
+}
+
+/// Whether what comes after `blocks` is in a list or a quote.
+fn is_marked(blocks: &[Block]) -> bool {
+    let count = |starts: bool| {
+        let marks = blocks.iter().filter(|block| match block {
+            Block::ItemStart(..) | Block::QuoteStart => starts,
+            Block::ItemEnd | Block::QuoteEnd => !starts,
+            _ => false,
+        });
+        marks.count()
+    };
+    count(true) > count(false)
 }
 
 /// Adds the paragraph that `lines` start with, and returns how many of them
@@ -463,6 +501,7 @@ fn continues(before: &[String], lines: &[String], top: bool) -> bool {
     !html
         && !lines[0].is_empty()
         && !is_html(&lines[0])
+        && !lines[0].trim_start_matches(' ').starts_with("<!--")
         && previous.is_some_and(|line| {
             let body = line.trim_start_matches(' ');
             !body.is_empty() && heading(body).is_none() && Fence::opening(body).is_none()
@@ -473,12 +512,21 @@ fn continues(before: &[String], lines: &[String], top: bool) -> bool {
 /// How many lines come before the next block tag.
 fn tag_end(lines: &[String]) -> usize {
     let mut open: Option<Fence> = None;
+    let mut in_table = false;
+
     for (i, line) in lines.iter().enumerate() {
         let body = line.trim_start_matches(' ');
         match &open {
             Some(fence) if fence.closes(line) => open = None,
             Some(_) => {}
+            // To a table, any line is one more row.
+            None if in_table && !ends_table(line) => {}
             None if is_tag(body) && line.len() - body.len() < 4 => return i,
+            None if starts_table(&lines[i..]) => in_table = true,
+            None if in_table => {
+                in_table = false;
+                open = Fence::opening(body);
+            }
             None => open = Fence::opening(body),
         }
     }
@@ -625,17 +673,36 @@ fn starts_table(lines: &[String]) -> bool {
         })
 }
 
+/// Whether a line after a table is no row of it: it is empty, or starts a
+/// block of another kind.
+fn ends_table(line: &str) -> bool {
+    let body = line.trim_start_matches(' ');
+    body.is_empty()
+        || line.len() - body.len() < 4
+            && (Fence::opening(body).is_some()
+                || heading(body).is_some()
+                || body.starts_with('>')
+                || Marker::of(body).is_some()
+                || body.starts_with("<!--")
+                || is_html(line))
+}
+
 impl Writer {
     fn block(&mut self, block: &Block) {
         // Code goes on the line of the `-` in front of it.
         let opened = std::mem::take(&mut self.opened);
+
         match block {
             Block::Space => self.request(Gap::Space),
             Block::Break(blank) => self.request(if *blank { Gap::BlankLine } else { Gap::Newline }),
-            Block::Text(text) => {
-                for token in tokenize(text, true).iter().flatten() {
+            Block::Text(text) | Block::TagText(text) => {
+                let in_line = matches!(block, Block::TagText(_));
+                for token in tokenize_after(text, true, in_line).iter().flatten() {
                     self.token(token);
                 }
+                let last_line = text.lines().last().unwrap_or_default();
+                self.after_comment =
+                    last_line.starts_with("<!--") && !(in_line && !text.contains('\n'));
             }
             Block::Heading(marks, text) => {
                 self.request(Gap::BlankLine);
@@ -644,7 +711,7 @@ impl Writer {
                 self.block(&Block::Text(text.clone()));
                 self.request(Gap::BlankLine);
             }
-            Block::Verbatim(lines) => {
+            Block::Verbatim(lines) | Block::Table(lines) => {
                 if !opened {
                     self.request(Gap::BlankLine);
                 }
@@ -654,7 +721,11 @@ impl Writer {
                         self.glued = true;
                         self.write(line, indent);
                     } else {
-                        self.new_line(indent);
+                        self.new_line(if matches!(block, Block::Table(_)) {
+                            0
+                        } else {
+                            indent
+                        });
                         self.current.push_str(line);
                     }
                 }
@@ -692,11 +763,18 @@ impl Writer {
                 }
             }
             Block::Tag(tag) => {
+                if std::mem::take(&mut self.after_comment) {
+                    self.request(Gap::BlankLine);
+                }
+
                 self.token(&super::Token::BlockTag(tag));
                 self.request(Gap::Space);
             }
         }
-        if matches!(block, Block::Heading(..) | Block::Verbatim(_)) {
+        if matches!(
+            block,
+            Block::Heading(..) | Block::Verbatim(_) | Block::Table(_)
+        ) {
             self.last = Last::Block;
         }
     }

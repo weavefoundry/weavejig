@@ -450,10 +450,10 @@ fn tag(text: &str) -> Option<(Token<'_>, usize)> {
     Some((token, tag_len))
 }
 
-/// The type parameter in `@param <T>`, with the spaces in front of it, that
+/// The type parameter in `@param <T>`, with the space in front of it, that
 /// `text`, which comes after the tag, starts with.
 fn type_parameter(text: &str) -> Option<&str> {
-    let name = text.trim_start_matches(' ');
+    let name = text.trim_start_matches(is_space);
     if name.len() == text.len() {
         return None;
     }
@@ -495,10 +495,18 @@ pub(crate) fn code_span(text: &str) -> Option<usize> {
 /// `markdown`, code between backquotes is text like that of inline tags, and
 /// block tags have been dealt with.
 fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
+    tokenize_after(input, markdown, false)
+}
+
+/// [`tokenize`] for text that may be `in_line`, behind something else.
+fn tokenize_after(input: &str, markdown: bool, in_line: bool) -> Option<Vec<Token<'_>>> {
     let mut tokens = Vec::new();
     let mut at = 0;
     // Whether only whitespace separates `at` from the start of its line.
-    let mut line_start = true;
+    let mut line_start = !in_line;
+    // Whether the block that `at` is in ends with the line.
+    let mut ends_block = false;
+
     // The end of the inline tag (`{@code ...}`) that `at` is inside. What
     // an inline tag holds is text: no HTML and no block tags. An empty
     // line still starts a paragraph there.
@@ -511,17 +519,20 @@ fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
         let blank = rest.len() - rest.trim_start_matches(is_space).len();
         if blank > 0 {
             let newlines = rest[..blank].matches('\n').count();
-            tokens.push(if newlines >= 2 {
+            tokens.push(if newlines >= 2 || (newlines == 1 && ends_block) {
                 Token::ParagraphBreak
             } else {
                 Token::Space
             });
             line_start |= newlines > 0;
+            ends_block &= newlines == 0;
             at += blank;
             continue;
         }
         if line_start && !inline && !markdown && starts_block_tag(rest) {
-            let mut len = rest.find(is_space).unwrap_or(rest.len());
+            let mut len = rest
+                .find(|c| matches!(c, '<' | '{') || is_space(c))
+                .unwrap_or(rest.len());
             if &rest[..len] == "@param" {
                 len += type_parameter(&rest[len..]).map_or(0, str::len);
             }
@@ -530,18 +541,12 @@ fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
             line_start = false;
             continue;
         }
-        line_start = false;
+        let starts_line = std::mem::take(&mut line_start);
         if !inline && let Some((token, len)) = special(rest).ok()? {
-            // A comment that ends a line of Markdown is a block of its own.
-            let ends_block = markdown
-                && matches!(token, Token::HtmlComment(_))
-                && rest[len..]
-                    .trim_start_matches([' ', '\t'])
-                    .starts_with('\n');
+            // In Markdown, a comment at the start of a line is a block, which
+            // ends with the line that the comment does.
+            ends_block |= markdown && starts_line && matches!(token, Token::HtmlComment(_));
             tokens.push(token);
-            if ends_block {
-                tokens.push(Token::ParagraphBreak);
-            }
             at += len;
             continue;
         }
@@ -701,6 +706,8 @@ struct Writer {
     quotes: Vec<usize>,
     /// The last thing written is a `-` or `>`.
     opened: bool,
+    /// The last line of the text so far is a comment, in Markdown.
+    after_comment: bool,
     /// How much longer the current line counts as than it is.
     uncounted: usize,
 }
@@ -728,6 +735,8 @@ impl Writer {
             markdown: false,
             quotes: Vec::new(),
             opened: false,
+            after_comment: false,
+
             uncounted: 0,
         }
     }
