@@ -1466,6 +1466,28 @@ checkstyle/AnnotatedDeclarations.java
   unused-local-variable 44:26 45:18 45:30 47:31
   unused-try-resource-should-be-unnamed 45:18 45:30
   visibility-modifier 5:10 7:10 7:17 8:10 9:5 10:10 14:14 18:7 21:10 24:10 26:16 27:19 28:10 31:7 32:7 34:10 36:13 40:7
+checkstyle/AnnotatedKnownNames.java
+  at-least-one-constructor 3:7
+  avoid-star-import 2:1
+  comment-required 3:7 3:50 3:70 4:17 5:17 6:18 7:19 8:32
+  data-class 3:7
+  empty-line-separator 2:1 3:1 3:53 4:1 5:1 6:1 7:1 8:1
+  empty-line-wrapping-in-block 3:27 9:1
+  google-non-constant-field-name 3:50 3:70 4:17 5:17 6:18 7:19 8:32
+  indentation 4:1 5:1 6:1 7:1 8:1
+  javadoc-variable 3:29 3:53 4:1 5:1 6:1 7:1 8:1
+  left-curly 3:27
+  missing-ctor 3:1
+  multiple-variable-declarations 3:53
+  one-statement-per-line 3:71
+  package-declaration 1:1
+  public-member-in-non-public-type 3:50 3:70 4:17 5:17 6:18 7:19 8:32
+  regexp 1:1
+  short-variable 3:50 3:70 4:17 5:17 6:18 7:19 8:32
+  type-body-padding 3:27 9:1
+  type-name-mismatch 1:1
+  unnecessary-fully-qualified-name 8:2
+  visibility-modifier 3:50 3:70 4:17 5:17 6:18 7:19 8:32
 checkstyle/AnnotatedLines.java
   annotation-location 7:6 8:6 15:6 19:6 46:12 89:4 90:4
   annotation-on-same-line 2:1 5:3 8:3 8:6 10:3 11:3 13:3 15:3 15:6 16:3 18:3 19:3 19:6 29:3 38:3 40:3 43:3 45:3 46:12 64:3 66:9 68:9 68:12 74:3 76:3 80:33 82:36 87:1
@@ -1746,6 +1768,58 @@ checkstyle/AnnotationLines.java
   unused-local-variable 26:22 27:9 70:9 71:7 73:7
   unused-try-resource-should-be-unnamed 71:7
   visibility-modifier 3:10 5:7 6:13 8:10 10:7 12:13 15:7 16:17 18:7 20:10 22:7 24:7 48:8 49:10 51:10 56:8 65:7 77:7 79:7 81:3
+checkstyle/AnnotationSpaces.java
+  annotation-location 5:3 5:8 6:7 16:3 40:3 40:8 40:12
+  annotation-on-same-line 2:1 8:3 18:3
+  annotation-use-style 1:1 4:3 6:3 7:3 8:3 10:3 11:10 12:3 13:10 13:44 14:6 15:7 17:3 18:3 20:8 21:3 22:3 23:4 24:15 25:18 26:7 27:19 28:3 29:3 29:17 29:24 30:3 30:23 31:3 32:3 32:17 32:30 33:3 34:3 36:3 37:28 38:20 38:39 39:20 39:46 39:64 39:88 40:8 41:13
+  array-bracket-no-whitespace 26:11
+  at-least-one-constructor 28:13 38:9
+  class-member-implied-modifier 29:3 31:3 32:3
+  comment-default-access-modifier 4:11 5:15 6:14 7:12 9:7 12:14 13:8 14:16 15:25 16:28 17:18 19:7 20:20 21:17 22:16 23:16 24:10 25:10 26:14 27:8 28:13 29:12 30:18 31:17 32:14 33:7 34:15 35:10 36:12 37:10 38:9 39:8 40:19 41:22
+  comment-required 3:7 4:11 5:15 6:14 7:12 9:7 10:18 11:18 12:14 14:16 15:25 16:28 17:18 19:7 20:20 24:10 25:10 26:14 28:13 29:12 30:31 31:17 34:15 35:10 36:12 37:10 38:9 40:19 41:22
+  declaration-order 10:3 11:3 14:3 15:3 16:3 17:3 18:3 20:3 24:3 25:3 26:3 33:3 34:3 35:3 36:3 37:3 40:3 41:3
+  empty-block 39:35 39:79
+  empty-catch-block 39:55
+  empty-control-statement 39:15 39:59
+  empty-line-separator 2:1 5:3 6:3 7:3 8:3 10:3 11:3 12:3 13:3 14:3 15:3 16:3 17:3 18:3 20:3 21:3 22:3 23:3 24:3 25:3 26:3 27:3 28:3 29:3 30:3 32:3 33:3 34:3 35:3 36:3 37:3 38:3 39:3 40:3 41:3
+  empty-line-wrapping-in-block 3:24 28:16 28:18 29:15 29:30 30:21 30:36 31:20 31:22 38:47 38:49 42:1
+  field-declarations-should-be-at-start-of-class 14:16 15:25 16:28 17:18 19:7 20:20 24:10 25:10 26:14 34:15 35:10 36:12 37:10 40:19 41:22
+  file-tab-character 35:5
+  final-local-variable 13:52
+  final-parameters 13:10
+  final-pattern-variable 37:36
+  generic-whitespace 22:7
+  google-method-name 13:8 21:17 22:16 23:16 27:8
+  google-non-constant-field-name 4:11 5:15 6:14 7:12 9:7 10:18 11:18 12:14 14:16 15:25 16:28 17:18 19:7 20:20 24:10 25:10 26:14
+  google-right-curly 13:55 21:23 22:22 23:22 27:27 28:18 30:36 31:22 32:39 32:41 33:28 38:49 39:37 39:57 39:81 39:106
+  hidden-field 37:36 39:52 39:72 39:96
+  indentation 4:3 5:3 6:3 7:3 8:3 10:3 11:3 12:3 13:3 14:3 15:3 16:3 17:3 18:3 20:3 21:3 22:3 23:3 24:3 25:3 26:3 27:3 28:3 29:3 30:3 31:3 32:3 33:3 34:3 35:3 36:3 37:3 38:3 39:3 40:3 41:3
+  inner-type-last 33:3 34:3 35:3 36:3 37:3 39:3 40:3 41:3
+  javadoc-variable 4:3 5:3 6:3 7:3 8:3 10:3 11:3 12:3 14:3 15:3 16:3 17:3 18:3 20:3 24:3 25:3 26:3 29:17 29:24 34:3 35:3 36:3 37:3 40:3 41:3
+  left-curly 13:42 29:15 30:21 32:28 39:13
+  line-length 39:1
+  missing-ctor 28:3 38:3
+  package-annotation 1:14
+  package-declaration 1:14
+  public-member-in-non-public-type 10:18 11:18
+  regexp 1:1
+  right-curly 39:57
+  short-class-name 28:13 31:17 38:9
+  short-method-name 13:8 21:17 22:16 23:16 27:8 30:31 39:8
+  short-variable 4:11 5:15 6:14 7:12 9:7 10:18 11:18 12:14 13:18 13:39 13:52 14:16 15:25 16:28 17:18 19:7 20:20 24:10 25:10 26:14 29:21 29:28 32:25 34:15 35:10 36:12 37:10 37:36 39:28 40:19 41:22
+  single-space-separator 35:5 36:7
+  too-many-fields 3:7
+  trailing-comment 18:7
+  type-body-padding 3:24 42:1
+  type-name-mismatch 1:1
+  uncommented-empty-constructor 33:3
+  uncommented-empty-method-body 21:21 22:20 23:20 27:25
+  unnecessary-constructor 33:7
+  unused-catch-parameter-should-be-unnamed 39:46
+  unused-lambda-parameter-should-be-unnamed 39:96
+  unused-local-variable 13:52 37:36 39:28 39:72
+  unused-try-resource-should-be-unnamed 39:28
+  visibility-modifier 4:11 5:15 6:14 7:12 9:7 10:18 11:18 12:14 14:16 15:25 16:28 17:18 19:7 20:20 24:10 25:10 26:14 34:15 35:10 36:12 37:10 40:19 41:22
 checkstyle/AuthorTags.java
   annotation-on-same-line 31:3
   at-least-one-constructor 7:9 9:9 11:9 17:9 18:9 21:9 23:9 25:9 27:9 32:9 34:9 46:29 50:9 53:9 55:9 58:9 60:9 62:9 64:9 67:9
@@ -1899,6 +1973,44 @@ checkstyle/BlockPaddingLines.java
   type-body-padding 21:11 29:1
   type-name-mismatch 1:1 6:7 7:7 11:7 14:7 17:7 21:7 26:7
   visibility-modifier 11:17 16:7 22:7
+checkstyle/BodylessParens.java
+  abstract-class-name 82:1
+  annotation-on-same-line 64:3 112:3
+  array-trailing-comma 61:9
+  at-least-one-constructor 82:16
+  avoid-synchronized-statement 51:5
+  class-header-wrap-openjdk 78:1
+  comment-default-access-modifier 70:3 83:17 86:17 88:17 92:15 94:14
+  comment-required 2:11 3:8 6:8 9:8 12:8 15:16 19:16 67:8 69:7 82:16 94:22 97:11 98:8 101:8 104:12 108:8 113:8 115:7
+  empty-block 30:9 34:9 43:9 46:9 49:9 52:9
+  empty-control-statement 28:5 32:5 42:5 45:5 48:5 51:5
+  empty-line-separator 2:1 6:3 9:3 12:3 15:3 19:3 64:3 69:1 78:1 82:1 86:3 88:3 92:3 94:3 97:1 101:3 104:3 108:3 112:3 115:3
+  empty-line-wrapping-in-block 2:26 68:1 69:11 77:1 82:20 94:16 95:11 96:1 97:15 117:1
+  final-local-variable 36:9 60:11
+  final-parameters 16:7 20:7 71:7
+  google-method-name 3:8 6:8 9:8 12:8 15:16 19:16 67:8 83:17 86:17 88:17 92:15 98:8 101:8 104:12 108:8 113:8 115:7
+  google-right-curly 95:11
+  indentation 3:3 6:3 9:3 12:3 15:3 18:3 19:3 21:3 22:5 23:9 24:5 25:5 26:9 27:7 28:5 29:9 30:7 31:5 32:5 33:9 34:7 35:5 36:5 39:5 40:9 42:5 43:7 44:5 45:5 46:7 47:5 48:5 49:7 50:5 51:5 52:7 53:5 54:5 55:9 56:7 57:5 59:7 60:5 62:7 63:3 64:3 70:3 73:5 75:7 76:3 80:3 83:3 86:3 88:3 92:3 94:3 98:3 101:3 104:3 107:3 108:3 112:3 115:3
+  interface-member-implied-modifier 3:3 3:3 6:3 6:3 9:3 9:3 12:3 12:3 15:3 19:3 64:3 64:3 98:3 98:3 101:3 101:3 104:3 104:3 108:3 108:3 112:3 112:3 115:3 115:3
+  left-curly 94:16
+  local-variable-declaration-should-be-at-start-of-block 36:9 36:9 60:11 60:11
+  method-argument-could-be-final 20:11
+  missing-switch-default 48:5
+  one-top-level-class 69:1 78:1 82:1 97:1
+  openjdk-method-throws-alignment 91:7 103:3 107:3 111:7
+  outer-type-number 1:1
+  package-declaration 1:1
+  regexp 1:1
+  short-class-name 69:7 82:16 97:11
+  short-method-name 3:8 6:8 9:8 12:8 15:16 19:16 67:8 83:17 86:17 88:17 92:15 94:22 98:8 101:8 104:12 108:8 113:8 115:7
+  short-variable 4:11 7:11 10:11 13:11 16:11 20:11 36:9 42:12 60:11 71:11 79:9 84:11 89:11 92:21 99:11 102:11 105:11 109:11 115:13 115:20
+  type-body-padding 2:26 68:1 69:11 77:1 82:20 96:1 97:15 117:1
+  type-name-mismatch 1:1 69:7 78:8 82:16 97:11
+  uncommented-empty-method-body 17:7
+  unnecessary-parentheses 55:9
+  unused-local-variable 36:9 42:12 45:14 60:11
+  unused-try-resource-should-be-unnamed 42:12
+  useless-parentheses 54:9
 checkstyle/CarriageReturns.java
   at-least-one-constructor 2:7
   comment-required 2:7
@@ -2059,6 +2171,28 @@ checkstyle/CodeElements.java
   type-body-padding 2:10 114:1
   type-name-mismatch 1:1 2:7
   visibility-modifier 4:5 8:5 12:5 14:5 16:5 18:5 20:5 22:5 24:5 26:5 28:5 30:5 32:5 34:5 39:5 44:5 49:5 54:5 59:5 64:5 68:5 71:5 74:5 76:5 79:5 81:5 83:5 85:5 89:5 91:5 93:5 95:5 97:5 99:5 101:5 103:5 105:5 107:5 109:5 111:5 113:5
+checkstyle/CommentSpaces.java
+  at-least-one-constructor 2:7
+  comment-default-access-modifier 3:7 4:7 8:8
+  comment-required 2:7 3:7 4:7
+  empty-line-separator 2:1 4:3 8:3
+  empty-line-wrapping-in-block 2:21 10:1
+  file-tab-character 7:5
+  google-method-name 8:8
+  google-non-constant-field-name 3:7 4:7
+  indentation 3:3 4:3 8:3 9:3
+  javadoc-variable 3:3 4:3
+  left-curly 8:12
+  missing-ctor 2:1
+  package-declaration 1:1
+  regexp 1:1
+  short-method-name 8:8
+  short-variable 3:7 4:7
+  trailing-comment 3:10 4:10 8:23
+  type-body-padding 2:21 10:1
+  type-name-mismatch 1:1
+  visibility-modifier 3:7 4:7
+  whitespace-after 8:22
 checkstyle/CompactSource.java
   at-least-one-constructor 16:14 25:13
   avoid-synchronized-at-method-level 12:19 22:42
@@ -4362,6 +4496,46 @@ checkstyle/ThrowsTags.java
   useless-parentheses 71:112
   variable-can-be-inlined 79:48
   visibility-modifier 45:7 73:7
+checkstyle/TypeAnnotationSpaces.java
+  annotation-location 31:10 31:23
+  annotation-use-style 2:38 2:57 2:65 3:8 3:12 4:8 4:12 5:8 5:13 8:8 9:18 10:8 11:14 11:24 12:10 13:22 14:15 14:25 15:11 16:3 16:11 18:14 18:41 19:14 19:36 20:32 20:55 21:5 21:13 22:4 22:23 22:46 22:50 22:57 23:19 23:56 24:32 24:59 28:8 30:11 30:18 31:6 31:10 32:11 32:22 32:26 33:22 33:31
+  array-bracket-no-whitespace 11:18 13:26 15:15 16:15 17:9 18:47
+  array-type-style 15:8 15:15
+  comment-default-access-modifier 3:24 4:25 5:25 6:21 7:25 8:27 9:27 10:15 11:8 12:8 13:10 14:10 15:7 16:18 17:12 18:8 18:34 19:8 20:10 21:21 22:35 23:14 24:3 26:13 27:23 28:22
+  comment-required 2:7 3:24 4:25 5:25 6:21 7:25 8:27 9:27 10:15 13:10 14:10 15:7 16:18 17:12 20:10 21:21 23:27 23:44 26:13 27:23 28:22 30:6 33:11
+  declaration-order 13:3 14:3 15:3 16:3 17:3 20:3 21:3 24:3 25:3 27:3 28:3
+  empty-block 19:55
+  empty-control-statement 19:25
+  empty-for-iterator-pad 19:51
+  empty-line-separator 2:1 4:3 5:3 6:3 7:3 8:3 9:3 10:3 11:3 12:3 13:3 14:3 15:3 16:3 17:3 18:3 18:29 19:3 20:3 21:3 22:3 23:3 25:3 27:3 28:3 30:1 32:1 33:1
+  empty-line-wrapping-in-block 2:72 23:17 23:62 29:1 30:9 31:16 31:18 31:41 33:39 33:41
+  field-declarations-should-be-at-start-of-class 13:10 14:10 15:7 16:18 17:12 20:10 21:21 26:13 27:23 28:22
+  final-local-variable 19:22
+  final-parameters 11:10 11:24 18:10 18:37
+  generic-whitespace 24:58
+  google-method-name 11:8 12:8 18:8 19:8 22:35
+  google-non-constant-field-name 3:24 4:25 5:25 7:25 8:27 9:27 10:15 13:10 14:10 15:7 16:18 17:12 20:10 21:21
+  google-right-curly 11:64 12:49 18:27 18:58 19:57 19:59 20:86 22:65 23:62 24:70 32:51 33:41
+  hidden-field 19:22
+  indentation 3:3 4:3 5:3 6:3 7:3 8:3 9:3 10:3 11:3 12:3 13:3 14:3 15:3 16:3 17:3 18:3 19:3 20:3 21:3 22:3 23:3 24:3 25:3 26:5 27:3 28:3
+  javadoc-variable 3:3 4:3 5:3 6:3 7:3 8:3 9:3 10:3 13:3 14:3 15:3 16:3 17:3 20:3 21:3 25:3 27:3 28:3 30:11 30:18 31:6 31:21 31:32
+  left-curly 19:12 20:25 23:17 24:26
+  magic-number 13:27
+  missing-null-case-in-switch 20:14
+  one-statement-per-line 20:70 20:84 23:60 24:68
+  one-top-level-class 30:1 32:1 33:1
+  outer-type-number 1:1
+  package-declaration 1:1
+  regexp 1:1
+  short-class-name 33:11
+  short-method-name 11:8 12:8 18:8 18:34 19:8 22:35 23:27 23:44
+  short-variable 3:24 4:25 5:25 6:21 7:25 8:27 9:27 10:15 11:21 13:10 14:10 15:7 16:18 17:12 18:22 18:53 19:22 20:10 20:40 20:63 21:21 26:13 27:23 28:22 30:15 31:3 31:14 31:26 31:39 32:19 32:34 32:46
+  too-many-fields 2:7
+  type-body-padding 2:72 29:1 30:9 31:41
+  type-name-mismatch 1:1 30:6 32:8 33:11
+  uncommented-empty-method-body 11:62 12:47 18:25 18:56 22:63
+  unused-local-variable 19:22 19:44 20:40 20:63
+  visibility-modifier 3:24 4:25 5:25 6:21 7:25 8:27 9:27 10:15 13:10 14:10 15:7 16:18 17:12 20:10 21:21 26:13 27:23 28:22
 checkstyle/TypePadding.java
   at-least-one-constructor 2:14 5:9 6:18 10:9 11:9 13:9 16:9 19:9 20:9 24:9 42:11 52:9 59:9 65:9 70:9 73:9 76:9 77:9 85:7 88:7 96:7 99:7 103:7 105:11 111:7
   class-member-implied-modifier 28:3 30:3 33:3 35:3 48:5

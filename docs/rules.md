@@ -3736,7 +3736,7 @@ Commas, semicolons, casts and keywords should be followed by whitespace.
 
 | Option | Default | |
 |---|---|---|
-| `tokens` | `["comma", "semi", "typecast", "literal-if", "literal-else", "literal-while", "literal-do", "literal-for", "literal-finally", "literal-return", "literal-yield", "literal-catch", "do-while", "ellipsis", "literal-switch", "literal-synchronized", "literal-try", "literal-case", "lambda", "literal-when"]` | the tokens to check, by Checkstyle's names in lower case; a `typecast` is checked after its `)` |
+| `tokens` | `["comma", "semi", "typecast", "literal-if", "literal-else", "literal-while", "literal-do", "literal-for", "literal-finally", "literal-return", "literal-yield", "literal-catch", "do-while", "ellipsis", "literal-switch", "literal-synchronized", "literal-try", "literal-case", "lambda", "literal-when"]` | the tokens to check, by Checkstyle's names in lower case; a `typecast` is checked after its `)`. `annotations` and `single-line-comment` can be added |
 
 ### whitespace-around
 
