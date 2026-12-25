@@ -448,7 +448,8 @@ const ALIASES: [(&str, &str, &str); 3] = [
 
 /// Options that are regular expressions which Checkstyle requires to match
 /// the whole of a name, where WeaveJig looks for a match anywhere.
-const WHOLE_MATCH: [(&str, &str); 4] = [
+const WHOLE_MATCH: [(&str, &str); 5] = [
+    ("unused-private-field-checkstyle", "ignored-field-pattern"),
     (
         "variable-declaration-usage-distance",
         "ignore-variable-pattern",
@@ -1761,7 +1762,7 @@ mod tests {
     <module name="WhitespaceAround"/>
     <module name="Indentation"/>
     <module name="JavadocStyle"/>
-    <module name="RequireThis">
+    <module name="MatchXpath">
       <property name="severity" value="ignore"/>
     </module>
     <module name="UpperEll">
@@ -1855,8 +1856,8 @@ rules = ['noFormat']
 "#;
         assert_eq!(migration.toml, expected);
         let notes = migration.notes.join("\n");
-        assert!(notes.contains("no rule yet for: JavadocStyle, RequireThis"));
-        assert_eq!(migration.without_rule, ["JavadocStyle", "RequireThis"]);
+        assert!(notes.contains("no rule yet for: JavadocStyle, MatchXpath"));
+        assert_eq!(migration.without_rule, ["JavadocStyle", "MatchXpath"]);
         assert!(notes.contains("`SuppressionXpathFilter` has no counterpart"));
         assert!(notes.contains("`UpperEll` has severity `ignore`"));
         assert!(notes.contains("for some lines only"));
