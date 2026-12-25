@@ -57,3 +57,7 @@ Rules are written from the reference tools' documentation and from what they are
 Formatting rules live in `crates/weavejig-formatter/src/format.rs`; a node kind without a rule is laid out on one line by the spacing table in `spacing.rs`. Javadoc is reflowed in `javadoc.rs` and text blocks are re-indented in `textblock.rs`, both while printing, when the column they land on is known. Long string literals are split after layout, in `strings.rs`.
 
 Where the documentation of google-java-format does not say what it does, find out by running it on a small probe, and keep the probe as a reference fixture. Fixtures in `crates/weavejig-formatter/tests/fixtures/` record current output so that changes show up in review; see the README there.
+
+## Releases
+
+Set `version` in the root `Cargo.toml`, merge that, and push a tag `v` followed by the version. The release workflow then builds the binaries for Linux, macOS and Windows and drafts a release with them, for a maintainer to look over and publish.
