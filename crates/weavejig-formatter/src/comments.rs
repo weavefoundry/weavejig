@@ -100,6 +100,16 @@ pub(crate) struct TokenTrivia {
 }
 
 impl TokenTrivia {
+    /// Puts the comments that share the line of the token on the line before.
+    fn stay_on_line(&mut self) {
+        for comment in &mut self.leading {
+            if comment.before_code {
+                comment.newlines_before = 0;
+                comment.before_code = false;
+            }
+        }
+    }
+
     /// Whether the source has an empty line before the token, or before the
     /// first of its leading comments.
     pub(crate) fn blank_line_before(&self) -> bool {
@@ -152,11 +162,25 @@ impl Comments {
                         comments.attach_markdown(previous, &mut pending);
                     }
                     comments.attach_to_previous(previous, &mut pending, &mut newlines);
+                    // What `/* name= */` is in front of stays on its line, but
+                    // not if there are spaces at the end of that line, or on
+                    // an empty one.
+                    if pending.last().is_some_and(Comment::names_argument)
+                        && current.prev_token().is_some_and(|space| {
+                            let breaks = ['\n', '\r'];
+                            !space.text().trim_start_matches(breaks).contains(breaks)
+                        })
+                    {
+                        newlines = 0;
+                    }
                     if !pending.is_empty() || newlines > 0 {
                         let trivia = comments.tokens.entry(start).or_default();
                         trivia.leading = std::mem::take(&mut pending);
                         trivia.newlines_before = newlines;
                         note_comments_before_code(trivia);
+                        if never_starts_line(&current) {
+                            trivia.stay_on_line();
+                        }
                         if documented {
                             join_markdown(&mut trivia.leading);
                         }
@@ -214,7 +238,7 @@ impl Comments {
         };
         let mut count = count_trailing(kind, pending, *newlines_after);
         // `(/* a */` at the end of a line: the comment gets a line of its own.
-        if matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::LT)
+        if matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::LT | SyntaxKind::DOT)
             && pending[..count].first().is_some_and(|c| !c.is_line)
         {
             for comment in &mut pending[..count] {
@@ -292,13 +316,82 @@ fn join_markdown(comments: &mut Vec<Comment>) {
     }
 }
 
+/// Whether no line can begin with a token, as it belongs with what is before
+/// it: `f(`, `new A`, `for (int a`.
+fn never_starts_line(token: &SyntaxToken) -> bool {
+    use SyntaxKind::*;
+    // The largest node that starts with the token, but not with what comes
+    // before it, and the one around that.
+    let mut node = token.parent();
+    while let Some(parent) = node
+        .as_ref()
+        .filter(|node| first_token(node).as_ref() == Some(token))
+        .and_then(SyntaxNode::parent)
+    {
+        node = Some(parent);
+    }
+    let Some(parent) = node.map(|node| node.kind()) else {
+        return false;
+    };
+    let before = weavejig_syntax::prev_significant_token(token);
+    if before
+        .as_ref()
+        .is_some_and(|before| before.kind().is_modifier_keyword())
+    {
+        return matches!(
+            parent,
+            MODIFIERS | FIELD_DECL | LOCAL_VAR_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL
+        );
+    }
+    match token.kind() {
+        L_PAREN => matches!(
+            parent,
+            METHOD_CALL
+                | NEW_EXPR
+                | METHOD_DECL
+                | CONSTRUCTOR_DECL
+                | ANNOTATION
+                | IF_STMT
+                | FOR_STMT
+                | FOREACH_STMT
+        ),
+
+        R_PAREN => matches!(parent, ARG_LIST | PARAM_LIST),
+        L_BRACE => match parent {
+            METHOD_DECL | CONSTRUCTOR_DECL | LAMBDA_EXPR => true,
+            IF_STMT | TRY_STMT => before.is_some_and(|before| before.kind() == R_PAREN),
+            _ => false,
+        },
+        R_BRACE => parent == ARRAY_INIT,
+        SEMI => matches!(parent, FIELD_DECL | LOCAL_VAR_DECL),
+        EQ => parent == RESOURCE,
+        _ if parent == ASSERT_STMT => true,
+        COLON if before.is_some_and(|before| before.kind() == DEFAULT_KW) => false,
+        COLON => matches!(parent, FOREACH_STMT | SWITCH_GROUP | CASE_LABEL),
+        ARROW => matches!(parent, SWITCH_RULE | CASE_LABEL),
+        IDENT => matches!(
+            parent,
+            NEW_EXPR
+                | BREAK_STMT
+                | CONTINUE_STMT
+                | METHOD_DECL
+                | FOREACH_STMT
+                | RESOURCE
+                | ANNOTATION
+                | FIELD_DECL
+                | LOCAL_VAR_DECL
+                | ENUM_DECL
+        ),
+        kind => parent == FOREACH_STMT && kind.is_primitive_type(),
+    }
+}
+
 /// Finds the comments in front of a token that share its line.
 fn note_comments_before_code(trivia: &mut TokenTrivia) {
-    let Some(last) = trivia.leading.last() else {
-        return;
-    };
-    if last.names_argument() {
-        trivia.newlines_before = 0;
+    for comment in &mut trivia.leading {
+        if comment.names_argument() {
+            comment.newlines_before = comment.newlines_before.max(1);
+        }
     }
     if trivia.newlines_before > 0 {
         return;

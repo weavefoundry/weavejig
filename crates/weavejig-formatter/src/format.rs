@@ -112,18 +112,6 @@ fn is_variable_list(member: &SyntaxNode) -> bool {
     member.kind() == FIELD_DECL && declares_several(member)
 }
 
-/// Whether a comment after `token` is set close to it: one after `(` or the
-/// `<` of type arguments.
-fn is_open_bracket(token: &SyntaxToken) -> bool {
-    match token.kind() {
-        L_PAREN | DOT => true,
-        LT => token
-            .parent()
-            .is_some_and(|parent| matches!(parent.kind(), TYPE_ARGS | TYPE_PARAMS)),
-        _ => false,
-    }
-}
-
 fn first_of(element: &SyntaxElement) -> Option<SyntaxToken> {
     match element {
         NodeOrToken::Node(node) => first_token(node),
@@ -526,14 +514,10 @@ impl<'a> Formatter<'a> {
             let Some(first) = first_of(element) else {
                 continue;
             };
-            if let Some(previous) = &previous {
-                // `f(a /* why */, b)`: a comment in front of punctuation still
-                // gets a space before it.
-                let comment_first = !is_open_bracket(previous)
-                    && self.trivia(&first).is_some_and(|t| !t.leading.is_empty());
-                if comment_first || space_between(previous, &first) {
-                    docs.push(space());
-                }
+            if let Some(previous) = &previous
+                && space_between(previous, &first)
+            {
+                docs.push(space());
             }
             docs.push(self.element(element));
             previous = last_of(element);
@@ -605,6 +589,19 @@ impl<'a> Formatter<'a> {
             CATCH_CLAUSE => self.catch_clause(node),
             LABELED_STMT => self.labeled_stmt(node),
             ASSERT_STMT => self.assert_stmt(node),
+            BREAK_STMT | CONTINUE_STMT => {
+                match significant_children(node).collect::<Vec<_>>().as_slice() {
+                    [keyword, name, semicolon] => Some(concat(vec![
+                        self.element(keyword),
+                        indent(
+                            self.continuation_indent(),
+                            concat(vec![space(), self.element(name)]),
+                        ),
+                        self.element(semicolon),
+                    ])),
+                    _ => None,
+                }
+            }
             RESOURCE_LIST => self.resource_list(node),
             RESOURCE => self.resource(node).map(|doc| self.continued(doc)),
             VARIABLE_DECLARATOR | ASSIGN_EXPR | ANNOTATION_PAIR => self.assignment(node),
@@ -920,7 +917,7 @@ impl<'a> Formatter<'a> {
     /// takes what is in front of it to the next.
     fn type_name(&self, node: &SyntaxNode, elements: &[SyntaxElement]) -> Doc {
         let doc = self.spaced(elements);
-        if self.is_commented(elements) {
+        if self.any_comment(elements, |comment| comment.newlines_before > 0) {
             return doc;
         }
 
@@ -1773,7 +1770,7 @@ impl<'a> Formatter<'a> {
     }
 
     /// Whether a field always has blank lines around it: one with Javadoc,
-    /// or with annotations on lines of their own.
+    /// or with annotations on lines of their own if it declares one variable.
     fn is_spaced_out(&self, member: &SyntaxNode) -> bool {
         if member.kind() != FIELD_DECL {
             return false;
@@ -1784,11 +1781,13 @@ impl<'a> Formatter<'a> {
                     .map(|t| t.leading.iter().any(Comment::spaces_out))
             })
             .unwrap_or(false);
-        javadoc
-            || member
-                .children()
-                .find(|child| child.kind() == MODIFIERS)
-                .is_some_and(|modifiers| self.annotation_lines(&modifiers) > 0)
+        if javadoc || is_variable_list(member) {
+            return javadoc;
+        }
+        member
+            .children()
+            .find(|child| child.kind() == MODIFIERS)
+            .is_some_and(|modifiers| self.annotation_lines(&modifiers) > 0)
             || self.field_wraps_annotations(member)
     }
 
@@ -4013,6 +4012,18 @@ impl<'a> Formatter<'a> {
                     .collect(),
             ));
         }
+        // `/* a */ }`: the brace keeps the comment with it.
+        let close_is_commented = self.trivia(close).is_some_and(|trivia| {
+            trivia.newlines_before == 0
+                && !trivia.leading.is_empty()
+                && trivia
+                    .leading
+                    .iter()
+                    .all(|c| !c.is_line && c.newlines_before == 0)
+        });
+        if close_is_commented && items.is_empty() && opening_comments.is_none() {
+            return Some(concat(vec![open, self.token(close)]));
+        }
         // `{,}`
         if let [comma] = items
             && comma.kind() == COMMA
@@ -4059,7 +4070,7 @@ impl<'a> Formatter<'a> {
             return Some(concat(vec![
                 open,
                 indent(self.block_indent(), concat(inner)),
-                Doc::HardLine,
+                self.before_close(close),
                 self.token_without_leading(close),
             ]));
         }
@@ -4094,6 +4105,14 @@ impl<'a> Formatter<'a> {
         };
         if let Some(comments) = opening_comments {
             inner.insert(0, comments);
+        }
+        if close_is_commented {
+            inner.push(Doc::SoftLine);
+            return Some(group(concat(vec![
+                open,
+                indent(self.block_indent(), concat(inner)),
+                self.token(close),
+            ])));
         }
         // Comments before the `}` have lines to themselves, but do not make
         // the values wrap.
@@ -4149,6 +4168,12 @@ impl<'a> Formatter<'a> {
     /// Whether a comment ends a line in the middle of `elements`, or right
     /// after them.
     fn is_commented(&self, elements: &[SyntaxElement]) -> bool {
+        self.any_comment(elements, Comment::starts_line)
+    }
+
+    /// Whether a line comment follows any token of `elements`, or a comment
+    /// that `leads` is in front of one but the first.
+    fn any_comment(&self, elements: &[SyntaxElement], leads: fn(&Comment) -> bool) -> bool {
         let tokens = elements.iter().flat_map(|element| match element {
             NodeOrToken::Node(node) => node
                 .descendants_with_tokens()
@@ -4162,7 +4187,7 @@ impl<'a> Formatter<'a> {
             .any(|(i, token)| {
                 self.trivia(&token).is_some_and(|trivia| {
                     trivia.trailing.iter().any(|comment| comment.is_line)
-                        || (i > 0 && trivia.leading.iter().any(Comment::starts_line))
+                        || (i > 0 && trivia.leading.iter().any(leads))
                 })
             })
     }
