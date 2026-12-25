@@ -376,11 +376,19 @@ impl<'a> Formatter<'a> {
         let Some(trivia) = self.trivia(close).filter(|t| !t.leading.is_empty()) else {
             return;
         };
-        docs.push(if trivia.blank_line_before() {
+        let line = if trivia.blank_line_before() {
             Doc::BlankLine
         } else {
             Doc::HardLine
-        });
+        };
+        // `/* ... */ }` may stay on the line of the `{`.
+        docs.push(
+            if trivia.leading.iter().all(|comment| comment.before_code) {
+                Doc::IfBroken(Box::new(line))
+            } else {
+                line
+            },
+        );
         self.leading_comments(trivia, None, docs);
     }
 

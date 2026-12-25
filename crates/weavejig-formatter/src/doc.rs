@@ -171,10 +171,17 @@ impl Doc {
 }
 
 /// The columns a `//` comment takes when it is decided what fits on a
-/// line. An empty one counts as `// `, one more than it prints as:
-/// google-java-format measures it so.
+/// line. An empty one counts as `// `, one more than it prints as, and a
+/// `//$NON-NLS-1$` as if a space came after its slashes: google-java-format
+/// measures them so.
 pub(crate) fn comment_width(comment: &str) -> usize {
-    width(comment) + usize::from(comment == "//")
+    width(comment) + usize::from(comment == "//" || is_marker(comment))
+}
+
+/// Whether a comment is one that Eclipse reads, `//$NON-NLS-1$`: any other
+/// has been given a space after its slashes by the time it is in a document.
+pub(crate) fn is_marker(comment: &str) -> bool {
+    comment.starts_with("//$NON-NLS-")
 }
 
 pub(crate) fn text(text: impl Into<String>) -> Doc {
