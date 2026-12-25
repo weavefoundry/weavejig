@@ -303,6 +303,40 @@ impl Rule for NoPackage {
     }
 }
 
+// --- Upper case in a package name -----------------------------------------------
+
+/// Package names are all lower case, so that they are not taken for types,
+/// and name the same directories on every file system.
+pub(crate) struct PackageCase;
+
+static PACKAGE_CASE_META: RuleMeta =
+    RuleMeta::new("package-case", "package names should be in lower case")
+        .pmd("codestyle", "PackageCase")
+        .opt_in();
+
+impl Rule for PackageCase {
+    fn meta(&self) -> &'static RuleMeta {
+        &PACKAGE_CASE_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != PACKAGE_DECL {
+            return;
+        }
+        let Some(name) = child_node(node, NAME) else {
+            return;
+        };
+        let written = ast::compact(&name);
+        if written.contains(char::is_uppercase) {
+            out.push(Diagnostic::new(
+                &PACKAGE_CASE_META,
+                name.text_range(),
+                format!("the package name `{written}` has upper-case letters"),
+            ));
+        }
+    }
+}
+
 // --- Names that promise something else ----------------------------------------
 
 /// `getReady()` that returns a `boolean` asks a question; the convention

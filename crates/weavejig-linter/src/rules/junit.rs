@@ -346,6 +346,184 @@ fn expects_exception(method: &SyntaxNode, root: &SyntaxNode) -> bool {
         })
 }
 
+// --- Set-up and tear-down methods that are not run -----------------------------
+
+/// The `@Test` annotations of the frameworks in which `setUp` and
+/// `tearDown` are nothing but names.
+const TESTS: [&str; 3] = [
+    "org.junit.Test",
+    "org.junit.jupiter.api.Test",
+    "org.testng.annotations.Test",
+];
+
+/// Reports a method without parameters named `name`, in a class with tests,
+/// that has none of the annotations `known`.
+fn check_lifecycle_method(
+    node: &SyntaxNode,
+    ctx: &Context<'_>,
+    name: &str,
+    known: &[&str],
+    meta: &'static RuleMeta,
+    out: &mut Vec<Diagnostic>,
+) {
+    if node.kind() != METHOD_DECL
+        || ast::name_text(node) != name
+        || !ast::params(node).is_empty()
+        || has_annotation_of(node, ctx.root, known)
+    {
+        return;
+    }
+    let has_tests = ast::owner(node).is_some_and(|class| {
+        ast::members(&class).iter().any(|member| {
+            member.kind() == METHOD_DECL && has_annotation_of(member, ctx.root, &TESTS)
+        })
+    });
+    if has_tests && let Some(token) = ast::name(node) {
+        out.push(Diagnostic::new(
+            meta,
+            token.text_range(),
+            format!("`{name}` has no annotation that makes the test framework run it"),
+        ));
+    }
+}
+
+/// JUnit 3 ran a method because it was called `setUp`. Later frameworks go
+/// by its annotation: without `@Before`, `@BeforeEach` or the like it is
+/// never called.
+pub(crate) struct UnitTestShouldUseBeforeAnnotation;
+
+static USE_BEFORE_META: RuleMeta = RuleMeta::new(
+    "unit-test-should-use-before-annotation",
+    "a `setUp` method should be annotated to run before the tests",
+)
+.pmd("bestpractices", "UnitTestShouldUseBeforeAnnotation")
+.opt_in();
+
+impl Rule for UnitTestShouldUseBeforeAnnotation {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_BEFORE_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let known = [
+            "org.junit.Before",
+            "org.junit.jupiter.api.BeforeEach",
+            "org.junit.jupiter.api.BeforeAll",
+            "org.testng.annotations.BeforeMethod",
+            "org.testng.annotations.BeforeClass",
+        ];
+        check_lifecycle_method(node, ctx, "setUp", &known, &USE_BEFORE_META, out);
+    }
+}
+
+/// As `setUp`, `tearDown` is run for its annotation, not for its name.
+pub(crate) struct UnitTestShouldUseAfterAnnotation;
+
+static USE_AFTER_META: RuleMeta = RuleMeta::new(
+    "unit-test-should-use-after-annotation",
+    "a `tearDown` method should be annotated to run after the tests",
+)
+.pmd("bestpractices", "UnitTestShouldUseAfterAnnotation")
+.opt_in();
+
+impl Rule for UnitTestShouldUseAfterAnnotation {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_AFTER_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let known = [
+            "org.junit.After",
+            "org.junit.jupiter.api.AfterEach",
+            "org.junit.jupiter.api.AfterAll",
+            "org.testng.annotations.AfterMethod",
+            "org.testng.annotations.AfterClass",
+        ];
+        check_lifecycle_method(node, ctx, "tearDown", &known, &USE_AFTER_META, out);
+    }
+}
+
+/// `setup()` in a JUnit 3 `TestCase` is just another method: the one JUnit
+/// calls is `setUp()`.
+pub(crate) struct JUnitSpelling;
+
+static SPELLING_META: RuleMeta = RuleMeta::new(
+    "junit-spelling",
+    "JUnit 3's methods are spelled `setUp` and `tearDown`",
+)
+.pmd("errorprone", "JUnitSpelling")
+.opt_in();
+
+impl Rule for JUnitSpelling {
+    fn meta(&self) -> &'static RuleMeta {
+        &SPELLING_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if !is_test_case_method(node, ctx.root) {
+            return;
+        }
+        let Some(name) = ast::name(node) else {
+            return;
+        };
+        let meant = ["setUp", "tearDown"]
+            .into_iter()
+            .find(|meant| meant.eq_ignore_ascii_case(name.text()) && *meant != name.text());
+        if let Some(meant) = meant {
+            out.push(Diagnostic::new(
+                &SPELLING_META,
+                name.text_range(),
+                format!("JUnit calls `{meant}`, not `{}`", name.text()),
+            ));
+        }
+    }
+}
+
+/// Whether a method is one without parameters of a concrete JUnit 3
+/// `TestCase`.
+fn is_test_case_method(node: &SyntaxNode, root: &SyntaxNode) -> bool {
+    node.kind() == METHOD_DECL
+        && ast::params(node).is_empty()
+        && ast::owner(node).is_some_and(|class| {
+            class.kind() == CLASS_DECL
+                && !ast::has_modifier(&class, ABSTRACT_KW)
+                && extends_test_case(&class, root)
+        })
+}
+
+/// JUnit 3 finds a class's own suite in a method `public static Test
+/// suite()`. One that is not public, or not static, is passed over.
+pub(crate) struct JUnitStaticSuite;
+
+static STATIC_SUITE_META: RuleMeta = RuleMeta::new(
+    "junit-static-suite",
+    "a JUnit 3 `suite()` method should be public and static",
+)
+.pmd("errorprone", "JUnitStaticSuite")
+.opt_in();
+
+impl Rule for JUnitStaticSuite {
+    fn meta(&self) -> &'static RuleMeta {
+        &STATIC_SUITE_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if !is_test_case_method(node, ctx.root)
+            || ast::name_text(node) != "suite"
+            || ast::has_modifier(node, PUBLIC_KW) && ast::has_modifier(node, STATIC_KW)
+        {
+            return;
+        }
+        if let Some(name) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &STATIC_SUITE_META,
+                name.text_range(),
+                "JUnit calls `suite()` only where it is public and static",
+            ));
+        }
+    }
+}
+
 // --- Jupiter tests' access --------------------------------------------------------
 
 /// What a Jupiter test, or a class that has Jupiter tests, says of its

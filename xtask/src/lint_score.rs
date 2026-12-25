@@ -1871,18 +1871,7 @@ pub fn pmd_coverage(
     missing.sort_by_key(|(rule, count)| (std::cmp::Reverse(*count), *rule));
     let mismatches = missing
         .iter()
-        .map(|(rule, count)| {
-            match weavejig_linter::PMD_NEAR_RULES
-                .iter()
-                .find(|(near, _)| near == rule)
-            {
-                Some((_, ids)) => format!(
-                    "{rule}: {count} diagnostics, no rule (`{}` is close)",
-                    ids.join("`, `")
-                ),
-                None => format!("{rule}: {count} diagnostics, no rule"),
-            }
-        })
+        .map(|(rule, count)| format!("{rule}: {count} diagnostics, no rule"))
         .collect();
     Ok(Score::measured(
         PART, name, mirrored, considered, detail, mismatches,
@@ -2086,22 +2075,14 @@ mod tests {
 
     #[test]
     fn pmd_rules_set_aside_have_no_rule() {
-        // A PMD rule is mirrored, set aside as needing types, or handed to
-        // a rule that is close to it: one of the three.
+        // A PMD rule is mirrored, or set aside: one of the two.
         let mirrored = mirrored(|meta| meta.pmd.map(|pmd| pmd.name));
-        for rule in TYPE_RULES {
-            assert!(!mirrored.contains_key(rule), "{rule}");
-        }
-        assert!(TYPE_RULES.is_sorted());
-        let ids: Vec<&str> = all_rules().iter().map(|rule| rule.meta().id).collect();
-        for (rule, near) in weavejig_linter::PMD_NEAR_RULES {
-            assert!(!mirrored.contains_key(rule), "{rule}");
-            assert!(!TYPE_RULES.contains(&rule), "{rule}");
-            for id in near {
-                assert!(ids.contains(id), "{id}");
+        for rules in [&TYPE_RULES[..], &weavejig_linter::PMD_KEYWORD_RULES] {
+            for rule in rules {
+                assert!(!mirrored.contains_key(rule), "{rule}");
             }
+            assert!(rules.is_sorted());
         }
-        assert!(weavejig_linter::PMD_NEAR_RULES.is_sorted_by_key(|(rule, _)| rule));
     }
 
     #[test]

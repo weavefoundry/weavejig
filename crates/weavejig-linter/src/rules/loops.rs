@@ -887,6 +887,44 @@ impl Rule for LabeledStatement {
     }
 }
 
+// --- NonCaseLabelInSwitch -----------------------------------------------------
+
+/// Inside a `switch`, a label that is not a `case` looks like one: a
+/// misspelled `defualt:` compiles, as the name of the statement after it.
+pub(crate) struct NonCaseLabelInSwitch;
+
+static NON_CASE_LABEL_META: RuleMeta = RuleMeta::new(
+    "non-case-label-in-switch",
+    "a `switch` should not contain labels that are not cases",
+)
+.pmd("errorprone", "NonCaseLabelInSwitch")
+.opt_in();
+
+impl Rule for NonCaseLabelInSwitch {
+    fn meta(&self) -> &'static RuleMeta {
+        &NON_CASE_LABEL_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != LABELED_STMT {
+            return;
+        }
+        let in_switch = node
+            .ancestors()
+            .any(|outer| matches!(outer.kind(), SWITCH_STMT | SWITCH_EXPR));
+        if in_switch && let Some(label) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &NON_CASE_LABEL_META,
+                label.text_range(),
+                format!(
+                    "`{}` is a statement label, not a case of the `switch`",
+                    label.text()
+                ),
+            ));
+        }
+    }
+}
+
 // --- UnnecessaryBlock -------------------------------------------------------
 
 /// A block inside a block does one thing: it ends the scope of what is
