@@ -35,7 +35,7 @@ impl Rule for MissingDeprecated {
         ]
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let declares = node.kind().is_type_decl()
             || matches!(
                 node.kind(),
@@ -49,7 +49,7 @@ impl Rule for MissingDeprecated {
             return;
         };
         // A comment whose parts cannot be told apart has no tags to speak of.
-        if javadoc::Javadoc::of(&comment).malformed {
+        if ctx.javadoc(&comment).malformed {
             return;
         }
         let annotated = ast::has_annotation(node, "Deprecated");
