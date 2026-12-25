@@ -15,6 +15,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`accessor-class-generation`](#accessor-class-generation) | PMD AccessorClassGeneration |  |  |
 | [`accessor-method-generation`](#accessor-method-generation) | PMD AccessorMethodGeneration |  |  |
 | [`add-empty-string`](#add-empty-string) | PMD AddEmptyString |  |  |
+| [`annotated-declaration-visibility`](#annotated-declaration-visibility) | Checkstyle AnnotatedDeclarationVisibility |  |  |
 | [`annotation-location`](#annotation-location) | Checkstyle AnnotationLocation |  | yes |
 | [`annotation-on-same-line`](#annotation-on-same-line) | Checkstyle AnnotationOnSameLine |  | yes |
 | [`annotation-use-style`](#annotation-use-style) | Checkstyle AnnotationUseStyle |  |  |
@@ -49,6 +50,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`avoid-instantiating-objects-in-loops`](#avoid-instantiating-objects-in-loops) | PMD AvoidInstantiatingObjectsInLoops |  |  |
 | [`avoid-literals-in-if-condition`](#avoid-literals-in-if-condition) | PMD AvoidLiteralsInIfCondition |  |  |
 | [`avoid-message-digest-field`](#avoid-message-digest-field) | PMD AvoidMessageDigestField |  |  |
+| [`avoid-module-import`](#avoid-module-import) | Checkstyle AvoidModuleImport |  |  |
 | [`avoid-multiple-unary-operators`](#avoid-multiple-unary-operators) | PMD AvoidMultipleUnaryOperators |  |  |
 | [`avoid-nested-blocks`](#avoid-nested-blocks) | Checkstyle AvoidNestedBlocks | yes |  |
 | [`avoid-no-argument-super-constructor-call`](#avoid-no-argument-super-constructor-call) | Checkstyle AvoidNoArgumentSuperConstructorCall |  |  |
@@ -71,6 +73,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`avoid-using-octal-values`](#avoid-using-octal-values) | PMD AvoidUsingOctalValues |  |  |
 | [`avoid-using-volatile`](#avoid-using-volatile) | PMD AvoidUsingVolatile |  |  |
 | [`big-integer-instantiation`](#big-integer-instantiation) | PMD BigIntegerInstantiation |  |  |
+| [`block-comment-end-position`](#block-comment-end-position) | Checkstyle BlockCommentEndPosition |  | yes |
 | [`boolean-expression-complexity`](#boolean-expression-complexity) | Checkstyle BooleanExpressionComplexity |  |  |
 | [`boolean-get-method-name`](#boolean-get-method-name) | PMD BooleanGetMethodName |  |  |
 | [`broken-null-check`](#broken-null-check) | PMD BrokenNullCheck |  |  |
@@ -83,6 +86,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`class-cast-exception-with-to-array`](#class-cast-exception-with-to-array) | PMD ClassCastExceptionWithToArray |  |  |
 | [`class-data-abstraction-coupling`](#class-data-abstraction-coupling) | Checkstyle ClassDataAbstractionCoupling |  |  |
 | [`class-fan-out-complexity`](#class-fan-out-complexity) | Checkstyle ClassFanOutComplexity |  |  |
+| [`class-header-wrap-openjdk`](#class-header-wrap-openjdk) | Checkstyle ClassHeaderWrapOpenjdk |  |  |
 | [`class-member-implied-modifier`](#class-member-implied-modifier) | Checkstyle ClassMemberImpliedModifier |  |  |
 | [`class-naming-conventions`](#class-naming-conventions) | PMD ClassNamingConventions |  |  |
 | [`class-type-parameter-name`](#class-type-parameter-name) | Checkstyle ClassTypeParameterName |  |  |
@@ -132,12 +136,14 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`empty-for-initializer-pad`](#empty-for-initializer-pad) | Checkstyle EmptyForInitializerPad |  | yes |
 | [`empty-for-iterator-pad`](#empty-for-iterator-pad) | Checkstyle EmptyForIteratorPad |  | yes |
 | [`empty-line-separator`](#empty-line-separator) | Checkstyle EmptyLineSeparator |  | yes |
+| [`empty-line-wrapping-in-block`](#empty-line-wrapping-in-block) | Checkstyle EmptyLineWrappingInBlock |  | yes |
 | [`empty-method-in-abstract-class-should-be-abstract`](#empty-method-in-abstract-class-should-be-abstract) | PMD EmptyMethodInAbstractClassShouldBeAbstract |  |  |
 | [`empty-statement`](#empty-statement) | Checkstyle EmptyStatement | yes | yes |
 | [`enum-comparison`](#enum-comparison) | PMD EnumComparison |  |  |
 | [`equals-avoid-null`](#equals-avoid-null) | Checkstyle EqualsAvoidNull |  | yes |
 | [`equals-hash-code`](#equals-hash-code) | Checkstyle EqualsHashCode | yes |  |
 | [`equals-null`](#equals-null) | PMD EqualsNull |  |  |
+| [`exception-throw-should-use-context`](#exception-throw-should-use-context) | Checkstyle ExceptionThrowShouldUseContext |  |  |
 | [`excessive-imports`](#excessive-imports) | PMD ExcessiveImports |  |  |
 | [`excessive-parameter-list`](#excessive-parameter-list) | PMD ExcessiveParameterList |  |  |
 | [`excessive-public-count`](#excessive-public-count) | PMD ExcessivePublicCount |  |  |
@@ -280,6 +286,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`modified-control-variable`](#modified-control-variable) | Checkstyle ModifiedControlVariable |  |  |
 | [`modifier-order`](#modifier-order) | Checkstyle ModifierOrder | yes | yes |
 | [`modifier-order-pmd`](#modifier-order-pmd) | PMD ModifierOrder |  | yes |
+| [`module-directive-order`](#module-directive-order) | Checkstyle ModuleDirectiveOrder |  | yes |
+| [`module-import-order`](#module-import-order) | Checkstyle ModuleImportOrder |  |  |
 | [`more-than-one-logger`](#more-than-one-logger) | PMD MoreThanOneLogger |  |  |
 | [`multiline-comment-leading-asterisk-presence`](#multiline-comment-leading-asterisk-presence) | Checkstyle MultilineCommentLeadingAsteriskPresence |  |  |
 | [`multiple-string-literals`](#multiple-string-literals) | Checkstyle MultipleStringLiterals |  |  |
@@ -316,6 +324,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`one-statement-per-line`](#one-statement-per-line) | Checkstyle OneStatementPerLine | yes |  |
 | [`one-top-level-class`](#one-top-level-class) | Checkstyle OneTopLevelClass | yes |  |
 | [`only-one-return`](#only-one-return) | PMD OnlyOneReturn |  |  |
+| [`openjdk-annotation-location`](#openjdk-annotation-location) | Checkstyle OpenjdkAnnotationLocation |  |  |
+| [`openjdk-method-parameter-alignment`](#openjdk-method-parameter-alignment) | Checkstyle OpenjdkMethodParameterAlignment |  |  |
+| [`openjdk-method-throws-alignment`](#openjdk-method-throws-alignment) | Checkstyle OpenjdkMethodThrowsAlignment |  |  |
 | [`operator-wrap`](#operator-wrap) | Checkstyle OperatorWrap |  | yes |
 | [`optimizable-to-array-call`](#optimizable-to-array-call) | PMD OptimizableToArrayCall |  |  |
 | [`outer-type-filename`](#outer-type-filename) | Checkstyle OuterTypeFilename | yes |  |
@@ -348,6 +359,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`redundant-field-initializer`](#redundant-field-initializer) | PMD RedundantFieldInitializer |  | yes |
 | [`redundant-import`](#redundant-import) | Checkstyle RedundantImport | yes | yes |
 | [`redundant-modifier`](#redundant-modifier) | Checkstyle RedundantModifier | yes | yes |
+| [`redundant-modifier-compact-source`](#redundant-modifier-compact-source) | Checkstyle RedundantModifierCompactSource |  | yes |
 | [`redundant-this`](#redundant-this) | Checkstyle RedundantThis |  | yes |
 | [`regexp`](#regexp) | Checkstyle Regexp |  |  |
 | [`regexp-header`](#regexp-header) | Checkstyle RegexpHeader | yes |  |
@@ -538,6 +550,16 @@ A member that another class of the file uses should not be private (Java 10 and 
 ### add-empty-string
 
 Values should not be turned into strings by adding `""`.
+
+### annotated-declaration-visibility
+
+What is annotated with `@VisibleForTesting` should not be public.
+
+| Option | Default | |
+|---|---|---|
+| `annotations` | `["com.google.common.annotations.VisibleForTesting"]` | the annotations, written in full |
+| `tokens` | `["class", "interface", "enum", "record", "method", "constructor", "variable", "annotation"]` | the kinds of declarations to check, where `variable` is a field |
+| `visibility` | `["protected", "package"]` | what they may be: `public`, `protected`, `package` or `private` |
 
 ### annotation-location
 
@@ -755,6 +777,15 @@ Objects should not be created on every turn of a loop.
 
 `MessageDigest` should not be a field.
 
+### avoid-module-import
+
+Imports should name types or packages, not a module.
+
+| Option | Default | |
+|---|---|---|
+| `excludes` | `[]` | modules that may be imported |
+| `max-allowed-module-imports` | `0` | how many module imports a file may have before they are reported |
+
 ### avoid-multiple-unary-operators
 
 Unary operators should not be applied one on top of another.
@@ -873,6 +904,14 @@ Fields should not be `volatile`.
 
 Use the `ZERO`, `ONE` and `TEN` constants of `BigInteger` and `BigDecimal`.
 
+### block-comment-end-position
+
+The `*/` of a Javadoc comment should be on a line of its own.
+
+| Option | Default | |
+|---|---|---|
+| `strategy` | `"alone_or_singleline"` | `alone_or_singleline`, or `alone` to have even `/** Text. */` on two lines |
+
 ### boolean-expression-complexity
 
 Expressions should not have too many boolean operators.
@@ -948,6 +987,10 @@ Classes should not depend on too many other classes.
 | `excluded-classes` | `["ArrayIndexOutOfBoundsException", "ArrayList", "Boolean", "Byte", "Character", "Class", "Collection", "Deprecated", "Deque", "Double", "DoubleStream", "EnumSet", "Exception", "Float", "FunctionalInterface", "HashMap", "HashSet", "IllegalArgumentException", "IllegalStateException", "IndexOutOfBoundsException", "IntStream", "Integer", "LinkedHashMap", "LinkedHashSet", "LinkedList", "List", "Long", "LongStream", "Map", "NullPointerException", "Object", "Optional", "OptionalDouble", "OptionalInt", "OptionalLong", "Override", "Queue", "RuntimeException", "SafeVarargs", "SecurityException", "Set", "Short", "SortedMap", "SortedSet", "Stream", "String", "StringBuffer", "StringBuilder", "SuppressWarnings", "Throwable", "TreeMap", "TreeSet", "UnsupportedOperationException", "Void", "boolean", "byte", "char", "double", "float", "int", "long", "short", "var", "void"]` | classes not counted, by the name they are written with |
 | `excluded-packages` | `[]` | packages whose classes are not counted |
 | `exclude-classes-regexps` | `["^$"]` | patterns for the names of classes not counted |
+
+### class-header-wrap-openjdk
+
+The header of a type should only be wrapped if needed, before `extends` and `implements`.
 
 ### class-member-implied-modifier
 
@@ -1294,6 +1337,16 @@ Declarations should be separated by an empty line.
 | `allow-no-empty-line-between-fields` | `false` | accept fields that follow each other with no empty line between them |
 | `tokens` | `["package-def", "import", "static-import", "module-import", "class-def", "interface-def", "enum-def", "enum-constant-def", "static-init", "instance-init", "method-def", "ctor-def", "variable-def", "record-def", "compact-ctor-def"]` | the declarations to check, by Checkstyle's names in lower case |
 
+### empty-line-wrapping-in-block
+
+One blank line should be after the opening brace and before the closing one.
+
+| Option | Default | |
+|---|---|---|
+| `bottom-separator` | `"empty_line"` | what is before the `}`: one blank line (`empty_line`), none (`no_empty_line`), or either (`empty_line_allowed`) |
+| `tokens` | `["class-def", "interface-def", "annotation-def", "enum-def", "enum-constant-def"]` | whose blocks to check, by Checkstyle's names in lower case |
+| `top-separator` | `"empty_line"` | what is after the `{`: one blank line (`empty_line`), none (`no_empty_line`), or either (`empty_line_allowed`) |
+
 ### empty-method-in-abstract-class-should-be-abstract
 
 An empty method of an abstract class should be abstract.
@@ -1321,6 +1374,10 @@ Classes that override `equals` or `hashCode` should override both.
 ### equals-null
 
 `null` should be tested for with `==`, not `equals`.
+
+### exception-throw-should-use-context
+
+An exception thrown in a `catch` block should say which values led to it.
 
 ### excessive-imports
 
@@ -2339,6 +2396,24 @@ Modifiers should follow the order suggested by the JLS, after the annotations.
 |---|---|---|
 | `type-annotations` | `"anywhere"` | where type annotations go: `on-type`, next to the type; `on-decl`, before the keywords; or `anywhere`, for either |
 
+### module-directive-order
+
+The directives of a module should be in blocks by kind, in the usual order.
+
+| Option | Default | |
+|---|---|---|
+| `order` | `["requires", "exports", "opens", "uses", "provides"]` | the kinds of directives, in the order of their blocks |
+| `validate-block-separation` | `true` | whether one blank line has to be between blocks, and none within them |
+
+### module-import-order
+
+Module imports should be sorted, and before or after all other imports.
+
+| Option | Default | |
+|---|---|---|
+| `option` | `"top"` | whether module imports come first (`top`) or last (`bottom`) |
+| `separated` | `false` | whether a blank line or a comment is needed between them and the other imports |
+
 ### more-than-one-logger
 
 A class should have one logger.
@@ -2566,6 +2641,26 @@ A method should have one `return`, at its end.
 | `ignored-method-names` | `["compareTo", "equals"]` | methods that may return in several places |
 | `allow-guard-ifs` | `false` | allow `if (…) return …;` and `if (…) throw …;` at the start of a method |
 
+### openjdk-annotation-location
+
+Annotations should be above what they annotate, on one line or each on its own.
+
+| Option | Default | |
+|---|---|---|
+| `tokens` | `["class-def", "interface-def", "package-def", "enum-constant-def", "enum-def", "method-def", "ctor-def", "variable-def", "annotation-def", "annotation-field-def", "record-def", "compact-ctor-def", "module-def"]` | the declarations to check, by Checkstyle's names in lower case |
+
+### openjdk-method-parameter-alignment
+
+Wrapped parameters should be aligned one to a line or indented by eight columns.
+
+| Option | Default | |
+|---|---|---|
+| `tab-width` | `8` | how many columns a tab character takes |
+
+### openjdk-method-throws-alignment
+
+`throws` after wrapped parameters should start a line, indented by eight columns.
+
 ### operator-wrap
 
 A line broken at an operator should break before it, or after it, as the style has it.
@@ -2760,6 +2855,10 @@ Modifiers that the language already implies should be removed.
 |---|---|---|
 | `jdk-version` | `22` | the version of Java the code is written for: `strictfp` is redundant from 17, `final` on an unnamed variable from 22 |
 | `tokens` | `["method", "variable", "annotation-field", "interface", "constructor", "class", "enum", "resource", "annotation", "record", "pattern-variable", "catch", "lambda"]` | the kinds of declaration whose modifiers are checked; `catch` and `lambda` are their unnamed parameters |
+
+### redundant-modifier-compact-source
+
+The methods and fields of a compact source file need no visibility and no `static`.
 
 ### redundant-this
 

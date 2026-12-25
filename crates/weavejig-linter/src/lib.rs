@@ -43,14 +43,16 @@ pub use crate::suppress::{CommentFilter, Covers, Marks, SuppressionNames};
 /// braces and line breaks go. Each has a rule that mirrors it, for a
 /// project that keeps the layout it has instead of the formatter's; the
 /// formatter needs none of them. Sorted.
-pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
+pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 32] = [
     "AnnotationLocation",
     "ArrayBracketNoWhitespace",
+    "ClassHeaderWrapOpenjdk",
     "CommentsIndentation",
     "CustomImportOrder",
     "EmptyForInitializerPad",
     "EmptyForIteratorPad",
     "EmptyLineSeparator",
+    "EmptyLineWrappingInBlock",
     "GenericWhitespace",
     "GoogleRightCurly",
     "ImportOrder",
@@ -61,6 +63,9 @@ pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
     "NoWhitespaceAfter",
     "NoWhitespaceBefore",
     "NoWhitespaceBeforeCaseDefaultColon",
+    "OpenjdkAnnotationLocation",
+    "OpenjdkMethodParameterAlignment",
+    "OpenjdkMethodThrowsAlignment",
     "OperatorWrap",
     "ParenPad",
     "RightCurly",
