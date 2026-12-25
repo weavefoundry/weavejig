@@ -522,11 +522,13 @@ class CTest {
     assertEquals(\"x\", x, 1);
     Assertions.assertEquals(x, 1);
     Assertions.assertEquals(1, x);
+    assertArrayEquals(a, b);
+    assertArrayEquals(\"x\", a, b);
   }
 }
 ";
     let rule = "unit-test-assertions-should-include-message";
-    assert_eq!(lines(rule, text), [5, 7, 8, 13, 14, 16, 17]);
+    assert_eq!(lines(rule, text), [5, 7, 8, 13, 14, 16, 17, 18]);
     assert_eq!(lines("assert-equals-argument-order", text), [13, 15, 16]);
 }
 
