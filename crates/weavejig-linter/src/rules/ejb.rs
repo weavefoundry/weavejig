@@ -3,10 +3,10 @@
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange};
 
-use super::jdk_usage::{is_a, names_class, supertypes};
+use super::jdk_usage::{is_a, names_class};
 use crate::flow::initializer;
 use crate::types::{Type, Types};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 // --- Names of beans and their interfaces ------------------------------------
 
@@ -37,7 +37,7 @@ fn check_suffix(
 ) {
     let Some(name) = ast::name(class) else { return };
     if name.text().ends_with(rule.suffix)
-        || !supertypes(class)
+        || !classes::supertypes(class)
             .iter()
             .any(|supertype| is_a(ctx, supertype, rule.supertypes))
     {
@@ -195,7 +195,7 @@ impl Rule for RemoteInterfaceNaming {
         else {
             return;
         };
-        if supertypes(node)
+        if classes::supertypes(node)
             .iter()
             .any(|supertype| is_a(ctx, supertype, &[&REMOTE_OBJECT]))
         {

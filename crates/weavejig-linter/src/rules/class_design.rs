@@ -1591,32 +1591,6 @@ static PUBLIC_MEMBER_META: RuleMeta = RuleMeta::new(
 /// number of parameters.
 const OBJECT_METHODS: [(&str, usize); 3] = [("toString", 0), ("hashCode", 0), ("equals", 1)];
 
-/// The names of the types a class body's owner extends or implements, as
-/// written, without type arguments.
-fn supertypes(owner: &SyntaxNode) -> Vec<String> {
-    match owner.kind() {
-        NEW_EXPR => classes::instantiated(owner)
-            .map(|ty| vec![classes::type_name(&ty)])
-            .unwrap_or_default(),
-        ENUM_CONSTANT => owner
-            .ancestors()
-            .find(|ancestor| ancestor.kind() == ENUM_DECL)
-            .map(|parent| vec![ast::name_text(&parent)])
-            .unwrap_or_default(),
-        _ => owner
-            .children()
-            .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-            .flat_map(|clause| {
-                clause
-                    .children()
-                    .filter(|child| child.kind() == NAMED_TYPE)
-                    .map(|ty| classes::type_name(&ty))
-                    .collect::<Vec<_>>()
-            })
-            .collect(),
-    }
-}
-
 /// Methods of the JDK's most implemented types, which are public: the
 /// type's name, then each method's name and number of parameters.
 const JDK_METHODS: [(&str, &[(&str, usize)]); 14] = [
@@ -1704,47 +1678,44 @@ fn listed(
 /// Whether the method `name` with `arity` parameters that a type body's
 /// owner inherits is public: `None` where neither the file nor the JDK's
 /// best-known types say.
-fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize, depth: usize) -> Option<bool> {
-    if depth > 6 {
-        return None;
-    }
+fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize) -> Option<bool> {
     let root = owner.ancestors().last().unwrap_or_else(|| owner.clone());
     let mut found = None;
-    for parent in supertypes(owner) {
-        let simple = classes::simple_name(&parent);
-        if listed(&JDK_METHODS, &root, &parent, name, arity) {
-            return Some(true);
-        }
-        if listed(&PROTECTED_METHODS, &root, &parent, name, arity) {
-            found = Some(false);
-        }
-        // A type of the same name as the owner is one from elsewhere.
-        for ty in ast::names(&root).types(simple) {
-            if ty == owner {
-                continue;
+    for (index, ty) in classes::lineage(owner, &root, classes::supertypes)
+        .iter()
+        .enumerate()
+    {
+        for parent in classes::supertypes(ty) {
+            if listed(&JDK_METHODS, &root, &parent, name, arity) {
+                return Some(true);
             }
-            let implicit = ast::is_interface(ty);
-            let declared = members_of(ty, METHOD_DECL)
-                .into_iter()
-                .find(|method| {
-                    ast::name_text(method) == name
-                        && ast::params(method).len() == arity
-                        && !ast::has_modifier(method, STATIC_KW)
-                })
-                .map(|method| implicit || ast::has_modifier(&method, PUBLIC_KW));
-            let component = ty.kind() == RECORD_DECL
+            if listed(&PROTECTED_METHODS, &root, &parent, name, arity) {
+                found = Some(false);
+            }
+        }
+        // What the owner has itself is not inherited.
+        if index == 0 {
+            continue;
+        }
+        let declared = members_of(ty, METHOD_DECL).into_iter().find(|method| {
+            ast::name_text(method) == name
+                && ast::params(method).len() == arity
+                && !ast::has_modifier(method, STATIC_KW)
+        });
+        let is_component = || {
+            ty.kind() == RECORD_DECL
                 && arity == 0
                 && ast::params(ty)
                     .iter()
-                    .any(|component| ast::name_text(component) == name);
-            match declared
-                .or(component.then_some(true))
-                .or_else(|| inherited_is_public(ty, name, arity, depth + 1))
-            {
-                Some(true) => return Some(true),
-                Some(false) => found = Some(false),
-                None => {}
+                    .any(|component| ast::name_text(component) == name)
+        };
+        match declared {
+            Some(method) if ast::is_interface(ty) || ast::has_modifier(&method, PUBLIC_KW) => {
+                return Some(true);
             }
+            Some(_) => found = Some(false),
+            None if is_component() => return Some(true),
+            None => {}
         }
     }
     found
@@ -1770,7 +1741,7 @@ fn overrides_public(ctx: &Context<'_>, method: &SyntaxNode, owner: &SyntaxNode) 
     if OBJECT_METHODS.contains(&(name.as_str(), arity)) && overrides_object {
         return true;
     }
-    if let Some(public) = inherited_is_public(owner, &name, arity, 0) {
+    if let Some(public) = inherited_is_public(owner, &name, arity) {
         return public;
     }
     // `clone` and `finalize` are protected in `Object`: overriding those

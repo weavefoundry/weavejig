@@ -2,6 +2,8 @@
 //! class, a test class. PMD's rules draw these lines, and the rules that
 //! mirror them draw them the same way.
 
+use std::collections::HashSet;
+
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::ast;
@@ -78,29 +80,68 @@ pub(crate) fn is_test_class(class: &SyntaxNode) -> bool {
 /// itself or through superclasses declared in the file `root`. A class of
 /// that name declared in the file is not JUnit's.
 pub(crate) fn is_test_case_subclass(class: &SyntaxNode, root: &SyntaxNode) -> bool {
-    extends_test_case(class, root, 0)
+    // A qualified name is that of a class from elsewhere.
+    let in_file = |class: &SyntaxNode| -> Vec<String> {
+        superclass(class)
+            .into_iter()
+            .filter(|name| class.kind() == CLASS_DECL && !name.contains('.'))
+            .collect()
+    };
+    let is_junit = |class: &SyntaxNode| match superclass(class).as_deref() {
+        Some("junit.framework.TestCase") => true,
+        Some("TestCase") => !ast::names(root)
+            .types("TestCase")
+            .iter()
+            .any(|declared| declared.kind() == CLASS_DECL),
+        _ => false,
+    };
+    lineage(class, root, in_file)
+        .iter()
+        .any(|class| class.kind() == CLASS_DECL && is_junit(class))
 }
 
-fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
-    let Some(name) = superclass(class) else {
-        return false;
-    };
-    if name == "junit.framework.TestCase" {
-        return true;
+/// The names of the types a type declaration, an anonymous class or an
+/// enum constant with a body extends or implements, as written, without
+/// type arguments.
+pub(crate) fn supertypes(ty: &SyntaxNode) -> Vec<String> {
+    match ty.kind() {
+        NEW_EXPR => instantiated(ty).iter().map(type_name).collect(),
+        ENUM_CONSTANT => ast::owner(ty).iter().map(ast::name_text).collect(),
+        _ => ty
+            .children()
+            .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
+            .flat_map(|clause| clause.children())
+            .filter(|child| child.kind() == NAMED_TYPE)
+            .map(|ty| type_name(&ty))
+            .collect(),
     }
-    let simple = name.split('<').next().unwrap_or_default();
+}
+
+/// A type, and what the file `root` declares of the types above it, nearest
+/// first: those that `above` names, those that it names for them, and so
+/// on. A name stands for every type of the file that has it, wherever that
+/// is. Generated code can have hundreds of classes called `Builder` that
+/// extend a `Builder` from elsewhere, so each name is followed only once.
+pub(crate) fn lineage(
+    ty: &SyntaxNode,
+    root: &SyntaxNode,
+    above: impl Fn(&SyntaxNode) -> Vec<String>,
+) -> Vec<SyntaxNode> {
     let names = ast::names(root);
-    let mut declared = names
-        .types(simple)
-        .iter()
-        .filter(|declared| declared.kind() == CLASS_DECL)
-        .peekable();
-    if declared.peek().is_none() {
-        return simple == "TestCase";
+    let mut followed = HashSet::new();
+    let mut found = vec![ty.clone()];
+    let mut next = 0;
+    while let Some(current) = found.get(next) {
+        next += 1;
+        for name in above(current) {
+            let simple = simple_name(&name).to_string();
+            let declared = names.types(&simple);
+            if followed.insert(simple) {
+                found.extend(declared.iter().filter(|other| *other != ty).cloned());
+            }
+        }
     }
-    depth < 8
-        && declared
-            .any(|superclass| superclass != class && extends_test_case(superclass, root, depth + 1))
+    found
 }
 
 /// `public static void main(String[] args)`, or with varargs.

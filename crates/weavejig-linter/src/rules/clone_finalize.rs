@@ -275,41 +275,22 @@ impl Rule for AvoidCallingFinalize {
 
 // --- clone --------------------------------------------------------------------
 
-/// The names of the types a type declaration extends or implements, as
-/// written, without type arguments.
-fn supertypes(ty: &SyntaxNode) -> Vec<String> {
-    ty.children()
-        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-        .flat_map(|clause| {
-            clause
-                .children()
-                .filter(|child| child.kind() == NAMED_TYPE)
-                .map(|ty| classes::type_name(&ty))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
 /// Whether a type may be `Cloneable`: it says so, a type of this file that
 /// it extends or implements is, or it extends a class the file does not
 /// show, which may be.
-fn may_be_cloneable(ty: &SyntaxNode, depth: usize) -> bool {
-    if depth > 6 {
-        return true;
-    }
+fn may_be_cloneable(ty: &SyntaxNode) -> bool {
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
     let names = ast::names(&root);
-    let declared = |name: &str| names.types(name);
-    let unknown_superclass = ty.kind() == CLASS_DECL
-        && classes::superclass(ty)
-            .is_some_and(|parent| declared(classes::simple_name(&parent)).is_empty());
-    unknown_superclass
-        || supertypes(ty).iter().any(|parent| {
-            let simple = classes::simple_name(parent);
-            simple == "Cloneable"
-                || declared(simple)
+    classes::lineage(ty, &root, classes::supertypes)
+        .iter()
+        .any(|ty| {
+            let unknown_superclass = ty.kind() == CLASS_DECL
+                && classes::superclass(ty)
+                    .is_some_and(|parent| names.types(classes::simple_name(&parent)).is_empty());
+            unknown_superclass
+                || classes::supertypes(ty)
                     .iter()
-                    .any(|parent| may_be_cloneable(parent, depth + 1))
+                    .any(|parent| classes::simple_name(parent) == "Cloneable")
         })
 }
 
@@ -359,7 +340,7 @@ impl Rule for CloneMethodMustImplementCloneable {
         else {
             return;
         };
-        if !may_be_cloneable(&owner, 0) {
+        if !may_be_cloneable(&owner) {
             out.push(Diagnostic::new(
                 &CLONEABLE_META,
                 name_range(node),
