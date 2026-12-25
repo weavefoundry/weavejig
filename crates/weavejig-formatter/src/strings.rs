@@ -35,10 +35,12 @@
 //!   method call or field access, a cast's operand, and the like.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::width::width;
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, TextSize, parse, significant_children,
+    SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, first_token, last_token, parse,
+    significant_children,
 };
 
 /// The shortest piece that is broken off at a space.
@@ -432,9 +434,16 @@ fn column(text: &str, offset: usize) -> usize {
     width(&text[line_start..offset])
 }
 
+/// Text with its long strings split.
+pub(crate) struct Reflowed {
+    pub(crate) text: String,
+    /// Where the statements that had a string split in them were before.
+    pub(crate) statements: Vec<Range<usize>>,
+}
+
 /// `formatted` with every long string literal split as google-java-format
 /// splits it, or `None` if nothing changes.
-pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
+pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<Reflowed> {
     let long = long_lines(formatted, line_width);
     if !long
         .iter()
@@ -460,7 +469,9 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
         return None;
     }
     let mut edits = Vec::new();
-    for run in runs(&parse.syntax()) {
+    let mut statements = Vec::new();
+    let root = parse.syntax();
+    for run in runs(&root) {
         if !run.splittable {
             continue;
         }
@@ -472,7 +483,7 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
             if long && let Some(edit) = reflow_run(formatted, &run, line_width) {
                 edits.push(edit);
                 if let Some(first) = run.literals.first() {
-                    edits.extend(comments_above(formatted, first));
+                    statements.extend(statement_of(first));
                 }
             }
         }
@@ -481,11 +492,10 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
         return None;
     }
     edits.sort_by_key(|&(start, _, _)| start);
-    // Two runs in one statement ask for the same comments.
-    edits.dedup();
 
     let mut out = String::with_capacity(formatted.len() + edits.len() * 16);
     let mut done = 0;
+
     for (i, (start, end, replacement)) in edits.into_iter().enumerate() {
         // Each edit was worked out from the columns of `formatted`. A run
         // that starts on the line where the previous edit ended has moved,
@@ -498,38 +508,46 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
         done = end;
     }
     out.push_str(&formatted[done..]);
-    Some(out)
+    statements.sort_by_key(|range: &TextRange| (range.start(), range.end()));
+    statements.dedup();
+    Some(Reflowed {
+        text: out,
+        statements: statements.into_iter().map(Range::from).collect(),
+    })
 }
 
-/// The edits that line up the `//` comments on the lines above the statement
-/// of a rewritten literal with that statement. One that wrapped at the end of
-/// the statement before goes on there, under its first line; once the string
-/// is split, google-java-format takes that part for a comment of its own.
-fn comments_above(text: &str, literal: &SyntaxToken) -> Vec<(usize, usize, String)> {
-    let statement = literal.parent_ancestors().find(|node| {
-        node.parent()
-            .is_some_and(|parent| matches!(parent.kind(), BLOCK | CLASS_BODY | SWITCH_GROUP))
-    });
-    let Some(first) = statement.and_then(|statement| statement.first_token()) else {
-        return Vec::new();
-    };
-    let indent = column(text, usize::from(first.text_range().start()));
-    let mut edits = Vec::new();
-    let mut token = first.prev_token();
-    while let Some(comment) = token.filter(|t| matches!(t.kind(), WHITESPACE | LINE_COMMENT)) {
-        if comment.kind() == LINE_COMMENT {
-            let start = usize::from(comment.text_range().start());
-            let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
-            if !text[line..start].trim().is_empty() {
-                break;
-            }
-            if start - line != indent {
-                edits.push((line, start, " ".repeat(indent)));
-            }
+/// The statement or member with a rewritten literal in it, as far as
+/// google-java-format lays it out again: a statement around a lambda, an
+/// anonymous class or a `switch` that has a value goes with all of that, but
+/// `if (a) {..}` or a class only with the part the literal is in.
+fn statement_of(literal: &SyntaxToken) -> Option<TextRange> {
+    let mut statement = None;
+    let mut inner = None;
+    for node in literal.parent_ancestors() {
+        let parent = node.parent()?.kind();
+        if matches!(node.kind(), LAMBDA_EXPR | NEW_EXPR | SWITCH_EXPR) {
+            statement = None;
+        } else if statement.is_none()
+            && matches!(parent, BLOCK | CLASS_BODY | SWITCH_GROUP | SWITCH_RULE)
+        {
+            let has_body = node
+                .children()
+                .any(|child| matches!(child.kind(), BLOCK | CLASS_BODY | SWITCH_BLOCK));
+            let end = match &inner {
+                Some(inner) if has_body => inner,
+                _ => &node,
+            };
+            statement = Some(TextRange::new(
+                first_token(&node)?.text_range().start(),
+                last_token(end)?.text_range().end(),
+            ));
         }
-        token = comment.prev_token();
+        if parent == COMPILATION_UNIT {
+            break;
+        }
+        inner = Some(node);
     }
-    edits
+    statement
 }
 
 /// `run` cut wherever a comment lies between two of its literals: the
@@ -759,7 +777,7 @@ mod tests {
         let text = format!(
             "class A {{\n  Object o = f(\"{first}\", \"{second}\");\n  Object p = g(\"{first}\");\n}}\n"
         );
-        let out = reflow(&text, 100).unwrap();
+        let out = reflow(&text, 100).unwrap().text;
         // The first run is split...
         assert!(!out.contains(&format!("f(\"{first}\"")), "{out}");
         // ...so the second, on the same line, keeps its text...

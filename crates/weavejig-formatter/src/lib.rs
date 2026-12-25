@@ -39,8 +39,11 @@ mod verify;
 mod width;
 
 use std::borrow::Cow;
+use std::ops::Range;
 
-use weavejig_syntax::{BYTE_ORDER_MARK, Parse, SyntaxError, TextRange, TextSize, parse};
+use weavejig_syntax::{
+    BYTE_ORDER_MARK, Parse, SyntaxError, SyntaxNode, TextRange, TextSize, parse,
+};
 
 /// The two styles google-java-format offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -118,16 +121,86 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
             "fixing modifiers, imports or redundant tokens broke the syntax".to_string(),
         ));
     }
-    let root = parse.syntax();
-    let doc = doc::place_comment_breaks(format::Formatter::new(&root, options).node(&root));
-    let formatted = printer::print(&doc, FormatOptions::LINE_WIDTH);
-    let formatted = strings::reflow(&formatted, FormatOptions::LINE_WIDTH).unwrap_or(formatted);
+    let formatted = lay_out(&parse.syntax(), options);
+    let split = |text: &str| strings::reflow(text, FormatOptions::LINE_WIDTH);
+    let formatted = match split(&formatted) {
+        None => formatted,
+        Some(first) => match lay_out_again(&formatted, &first.statements, options) {
+            Some(again) => split(&again).map_or(again, |second| second.text),
+            None => first.text,
+        },
+    };
+
     let mut formatted = with_line_separator(&formatted, line_separator(text));
     if text.starts_with(BYTE_ORDER_MARK) {
         formatted.insert(0, BYTE_ORDER_MARK);
     }
     verify::check(text, &original, &formatted).map_err(FormatError::Internal)?;
     Ok(formatted)
+}
+
+fn lay_out(root: &SyntaxNode, options: &FormatOptions) -> String {
+    let doc = format::Formatter::new(root, options).node(root);
+    printer::print(&doc::place_comment_breaks(doc), FormatOptions::LINE_WIDTH)
+}
+
+/// google-java-format lays the statements out again that it splits a string
+/// in, before it does so. That only shows if there are comments: a `//`
+/// comment that wrapped at the end of a line is several by then, and all but
+/// the first have lines of their own.
+fn lay_out_again(
+    text: &str,
+    statements: &[Range<usize>],
+    options: &FormatOptions,
+) -> Option<String> {
+    let parse = parse(text);
+    let before = significant_ranges(&parse.syntax());
+    // From the end of the token before a statement, so that comments above it
+    // are part of it.
+    let mut commented = Vec::new();
+    for statement in statements {
+        let first = before.partition_point(|token| token.end <= statement.start);
+        let after = before.partition_point(|token| token.start < statement.end);
+        let start = first.checked_sub(1).map_or(0, |token| before[token].end);
+        if text[start..statement.end].contains("//") {
+            commented.push(first..after);
+        }
+    }
+    if commented.is_empty() || !parse.is_ok() {
+        return None;
+    }
+    let again = lay_out(&parse.syntax(), options);
+    let after = significant_ranges(&weavejig_syntax::parse(&again).syntax());
+    if after.len() != before.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for tokens in commented {
+        // From the end of one token to the end of another.
+        let part = |ranges: &[Range<usize>]| {
+            let start = tokens.start.checked_sub(1).map_or(0, |i| ranges[i].end);
+            start..ranges[tokens.end - 1].end
+        };
+        let (old, new) = (part(&before), part(&after));
+        // Statements inside one that was laid out again went with it.
+        if old.start >= at {
+            out.push_str(&text[at..old.start]);
+            out.push_str(&again[new]);
+            at = old.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    Some(out)
+}
+
+/// Where the tokens are that are not whitespace or comments.
+fn significant_ranges(root: &SyntaxNode) -> Vec<Range<usize>> {
+    root.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !token.kind().is_trivia() && !token.text().is_empty())
+        .map(|token| token.text_range().into())
+        .collect()
 }
 
 /// A replacement of part of the source text.

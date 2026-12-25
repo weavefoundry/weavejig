@@ -592,7 +592,7 @@ impl Formatter<'_> {
                 } else {
                     self.continuation_indent()
                 };
-                inner.push(group(concat(vec![first, indent(columns, rest)])));
+                inner.push(group(indent(columns, concat(vec![first, rest]))));
             }
             self.dangling_comments(close, &mut inner);
             return Some(concat(vec![
