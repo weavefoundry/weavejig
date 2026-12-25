@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node, ParsingOptions};
 use weavejig_linter::{
-    CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_NEAR_RULES,
+    CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_KEYWORD_RULES,
     PMD_TYPE_RULES, Pattern, RuleMeta, all_rules, checkstyle_class_name, layout_token,
 };
 
@@ -1199,10 +1199,19 @@ fn pmd_ruleset(ruleset: Node<'_, '_>, plan: &mut Plan) {
 
 /// PMD rules under the names they had before PMD 7 renamed them, and the
 /// name each has now.
-const PMD_RENAMED: [(&str, &str); 12] = [
+const PMD_RENAMED: [(&str, &str); 16] = [
+    ("BadComparison", "ComparisonWithNaN"),
     (
         "DefaultLabelNotLastInSwitchStmt",
         "DefaultLabelNotLastInSwitch",
+    ),
+    (
+        "JUnit4TestShouldUseAfterAnnotation",
+        "UnitTestShouldUseAfterAnnotation",
+    ),
+    (
+        "JUnit4TestShouldUseBeforeAnnotation",
+        "UnitTestShouldUseBeforeAnnotation",
     ),
     (
         "JUnit4TestShouldUseTestAnnotation",
@@ -1235,6 +1244,10 @@ const PMD_RENAMED: [(&str, &str); 12] = [
         "TooFewBranchesForSwitch",
     ),
     ("UnnecessaryLocalBeforeReturn", "VariableCanBeInlined"),
+    (
+        "UnsynchronizedStaticDateFormatter",
+        "UnsynchronizedStaticFormatter",
+    ),
     ("UseUtilityClass", "InstantiableUtilityClass"),
 ];
 
@@ -1385,6 +1398,8 @@ fn pmd_select(
                     .map(|kind| kind.to_ascii_lowercase().replace(' ', "-"))
                     .collect(),
             )),
+            // One of a few words, which are in kebab case here.
+            ("ModifierOrder", "typeAnnotations") => Some(Value::Str(kebab(value.trim()))),
             _ => match spec.default {
                 OptionDefault::Bool(_) => match value.trim() {
                     "true" => Some(Value::Bool(true)),
@@ -1505,25 +1520,9 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         pmd_select(meta, name, &properties, plan);
         return;
     }
-    if let Some((_, near)) = PMD_NEAR_RULES.iter().find(|(pmd, _)| *pmd == name) {
-        for id in *near {
-            if let Some(meta) = all_rules()
-                .iter()
-                .map(|rule| rule.meta())
-                .find(|meta| meta.id == *id)
-            {
-                plan.rules.entry(meta.id).or_default();
-            }
-        }
-        let ids: Vec<String> = near.iter().map(|id| format!("`{id}`")).collect();
+    if PMD_KEYWORD_RULES.contains(&name) {
         plan.note(format!(
-            "PMD's `{name}` has no rule of its own; {} was selected instead, which is close but does not report exactly the same{}",
-            ids.join(" and "),
-            if properties.is_empty() {
-                ""
-            } else {
-                ", and its properties were not converted"
-            }
+            "PMD's `{name}` needs no rule: what it reports is a syntax error, which WeaveJig always reports"
         ));
         return;
     }
@@ -2034,7 +2033,10 @@ rules = ['noFormat']
         let pmd = r#"<?xml version="1.0"?>
 <ruleset name="ours" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
   <rule ref="category/java/bestpractices.xml/AvoidUsingHardCodedIP"/>
-  <rule ref="category/java/codestyle.xml/ModifierOrder"/>
+  <rule ref="category/java/codestyle.xml/ModifierOrder">
+    <properties><property name="typeAnnotations" value="onType"/></properties>
+  </rule>
+  <rule ref="category/java/errorprone.xml/AvoidEnumAsIdentifier"/>
 </ruleset>
 "#;
         let migration = migrate(
@@ -2060,9 +2062,8 @@ rules = ['noFormat']
         };
         let ip = rule_for_pmd("AvoidUsingHardCodedIP").unwrap().id;
         assert_eq!(severity_of(ip), weavejig_linter::Severity::Error);
-        // A rule PMD's is near to, which has no options of its own.
         assert_eq!(
-            severity_of("modifier-order"),
+            severity_of("modifier-order-pmd"),
             weavejig_linter::Severity::Error
         );
         assert_eq!(severity_of("upper-ell"), weavejig_linter::Severity::Warning);
@@ -2201,7 +2202,10 @@ rules = ['noFormat']
   <rule ref="category/java/bestpractices.xml/NoSuchRule"/>
   <rule ref="category/java/errorprone.xml/CloseResource"/>
   <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
-  <rule ref="category/java/codestyle.xml/ModifierOrder"/>
+  <rule ref="category/java/codestyle.xml/ModifierOrder">
+    <properties><property name="typeAnnotations" value="onType"/></properties>
+  </rule>
+  <rule ref="category/java/errorprone.xml/AvoidEnumAsIdentifier"/>
   <rule ref="category/java/design.xml/UseUtilityClass"/>
   <rule ref="category/java/documentation.xml/UncommentedEmptyConstructor">
     <properties><property name="ignoreExplicitConstructorInvocation" value="true"/></properties>
@@ -2232,8 +2236,7 @@ rules = ['noFormat']
         // A rule under the name it had before PMD 7.
         assert!(toml.contains("  'instantiable-utility-class',\n"));
         assert!(toml.contains("  'unnecessary-import',\n"));
-        // A rule that stands in for one WeaveJig does not have.
-        assert!(toml.contains("  'modifier-order',\n"));
+        assert!(toml.contains("[lint.rules.modifier-order-pmd]\ntype-annotations = 'on-type'\n"));
         // Properties become options: by name, anchored where PMD matches
         // the whole name, and in WeaveJig's spelling of the values.
         assert!(toml.contains("[lint.rules.assignment-in-operand]\nallow-while = true\n"));
@@ -2250,7 +2253,7 @@ rules = ['noFormat']
         assert!(notes.contains("no rule yet for: PMD NoSuchRule"));
         assert!(notes.contains("need the types of the whole program"));
         assert!(notes.contains("PMD CloseResource"));
-        assert!(notes.contains("PMD's `ModifierOrder` has no rule of its own"));
+        assert!(notes.contains("PMD's `AvoidEnumAsIdentifier` needs no rule"));
         assert!(notes.contains("`rulesets/java/quickstart.xml` is not to a category"));
         assert!(notes.contains(
             "no option for the property `ignoreExplicitConstructorInvocation` of `UncommentedEmptyConstructor`"

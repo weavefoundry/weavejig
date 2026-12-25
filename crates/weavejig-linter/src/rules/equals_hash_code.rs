@@ -1,6 +1,7 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, first_token};
 
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
+use super::jdk_usage::{is_a, supertypes};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Equal objects must have equal hash codes, so a class that overrides
 /// `equals` or `hashCode` must override both.
@@ -148,5 +149,85 @@ impl Rule for OverrideBothEqualsAndHashcode {
             return;
         }
         check_body(&PMD_META, node, true, out);
+    }
+}
+
+/// A class ordered by `compareTo` goes into sorted sets and maps, which
+/// take two objects for the same when `compareTo` says so; everything else
+/// asks `equals` and `hashCode`. A class that defines the one should define
+/// the others, so that the answers agree. A record's own `equals` and
+/// `hashCode` will do.
+pub(crate) struct OverrideBothEqualsAndHashCodeOnComparable;
+
+static COMPARABLE_META: RuleMeta = RuleMeta::new(
+    "override-both-equals-and-hash-code-on-comparable",
+    "a class with a `compareTo` should override `equals` and `hashCode`",
+)
+.pmd("errorprone", "OverrideBothEqualsAndHashCodeOnComparable")
+.opt_in();
+
+/// `Comparable`, and the interfaces of the JDK that extend it.
+const COMPARABLES: [&str; 6] = [
+    "java.lang.Comparable",
+    "java.lang.ProcessHandle",
+    "java.nio.file.Path",
+    "java.util.concurrent.Delayed",
+    "java.util.concurrent.RunnableScheduledFuture",
+    "java.util.concurrent.ScheduledFuture",
+];
+
+impl Rule for OverrideBothEqualsAndHashCodeOnComparable {
+    fn meta(&self) -> &'static RuleMeta {
+        &COMPARABLE_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if !matches!(node.kind(), CLASS_DECL | RECORD_DECL | NEW_EXPR) {
+            return;
+        }
+        let members = ast::members(node);
+        let Some(compare_to) = members.iter().find(|member| {
+            member.kind() == METHOD_DECL
+                && ast::name_text(member) == "compareTo"
+                && ast::params(member).len() == 1
+        }) else {
+            return;
+        };
+        let supertypes = match classes::instantiated(node) {
+            Some(ty) => vec![scope::type_text(&ty)],
+            None => supertypes(node),
+        };
+        if !supertypes
+            .iter()
+            .any(|supertype| is_a(ctx, supertype, &[&COMPARABLES]))
+        {
+            return;
+        }
+        let equals = members
+            .iter()
+            .find(|member| is_equals_declared(member, true));
+        let hash_code = members.iter().find(|member| is_hash_code(member, true));
+        let (method, message) = match (equals, hash_code) {
+            (None, None) if node.kind() != RECORD_DECL => (
+                compare_to,
+                "a class with a `compareTo` should override `equals` and `hashCode`",
+            ),
+            (Some(equals), None) => (
+                equals,
+                "a class with a `compareTo` that overrides `equals` should override `hashCode`",
+            ),
+            (None, Some(hash_code)) => (
+                hash_code,
+                "a class with a `compareTo` that overrides `hashCode` should override `equals`",
+            ),
+            _ => return,
+        };
+        if let Some(name) = ast::name(method) {
+            out.push(Diagnostic::new(
+                &COMPARABLE_META,
+                name.text_range(),
+                message,
+            ));
+        }
     }
 }

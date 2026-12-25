@@ -171,3 +171,45 @@ impl Rule for LiteralsFirstInComparisons {
         ));
     }
 }
+
+// --- ComparisonWithNaN --------------------------------------------------------
+
+/// `x == Double.NaN` is false whatever `x` is, NaN included, and `!=` is
+/// always true. `Double.isNaN(x)` is the test that was meant.
+pub(crate) struct ComparisonWithNaN;
+
+static COMPARISON_WITH_NAN_META: RuleMeta = RuleMeta::new(
+    "comparison-with-nan",
+    "use `Double.isNaN` or `Float.isNaN`: nothing compares equal to `NaN`",
+)
+.pmd("errorprone", "ComparisonWithNaN")
+.opt_in();
+
+impl Rule for ComparisonWithNaN {
+    fn meta(&self) -> &'static RuleMeta {
+        &COMPARISON_WITH_NAN_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != BINARY_EXPR {
+            return;
+        }
+        let operator = ast::operator(node);
+        if !matches!(operator.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            return;
+        }
+        for operand in node.children() {
+            let class = match ast::compact(&ast::unparenthesized(&operand)).as_str() {
+                "Double.NaN" | "java.lang.Double.NaN" => "Double",
+                "Float.NaN" | "java.lang.Float.NaN" => "Float",
+                _ => continue,
+            };
+            let answer = if operator == "!=" { "true" } else { "false" };
+            out.push(Diagnostic::new(
+                &COMPARISON_WITH_NAN_META,
+                operand.text_range(),
+                format!("comparing with `NaN` is always {answer}; use `{class}.isNaN(...)`"),
+            ));
+        }
+    }
+}

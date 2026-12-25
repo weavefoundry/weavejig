@@ -479,9 +479,13 @@ class C {
         [2, 3, 5, 7, 9]
     );
     // A rule that mirrors nothing of PMD's is not PMD's to switch off.
-    let text = "class C {\n  long a = 1l; // NOPMD\n}\n";
+    let text = "class C {\n  int a = b ? 1 : 2; // NOPMD\n}\n";
     assert_eq!(
-        unsuppressed("upper-ell", SuppressionNames::default(), text),
+        unsuppressed(
+            "avoid-inline-conditionals",
+            SuppressionNames::default(),
+            text
+        ),
         [2]
     );
 }

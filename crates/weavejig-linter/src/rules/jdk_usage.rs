@@ -1850,3 +1850,143 @@ impl Rule for OverridingThreadRun {
         }
     }
 }
+
+/// `notify()` wakes one waiting thread, and which one is chance: if it was
+/// waiting for something else, the thread that could go on sleeps on.
+/// `notifyAll()` lets each look for itself.
+pub(crate) struct UseNotifyAllInsteadOfNotify;
+
+static USE_NOTIFY_ALL_META: RuleMeta = RuleMeta::new(
+    "use-notify-all-instead-of-notify",
+    "wake waiting threads with `notifyAll()`, not `notify()`",
+)
+.pmd("multithreading", "UseNotifyAllInsteadOfNotify")
+.opt_in();
+
+impl Rule for UseNotifyAllInsteadOfNotify {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_NOTIFY_ALL_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if let Some((name, _, args)) = call_parts(node)
+            && name == "notify"
+            && args.is_empty()
+        {
+            out.push(Diagnostic::new(
+                &USE_NOTIFY_ALL_META,
+                node.text_range(),
+                "`notify()` wakes one thread, chosen by chance; use `notifyAll()`",
+            ));
+        }
+    }
+}
+
+/// `java.text.Format` and the classes of the JDK that extend it.
+const FORMATS: [&str; 9] = [
+    "java.text.Format",
+    "java.text.DateFormat",
+    "java.text.SimpleDateFormat",
+    "java.text.NumberFormat",
+    "java.text.DecimalFormat",
+    "java.text.CompactNumberFormat",
+    "java.text.ChoiceFormat",
+    "java.text.MessageFormat",
+    "java.text.ListFormat",
+];
+
+/// A `SimpleDateFormat` keeps the date it is working on in fields of its
+/// own. Shared by a static field and used by two threads at once, it gives
+/// one the other's answer.
+pub(crate) struct UnsynchronizedStaticFormatter;
+
+static UNSYNCHRONIZED_FORMATTER_META: RuleMeta = RuleMeta::new(
+    "unsynchronized-static-formatter",
+    "a `java.text` formatter in a static field should be used inside `synchronized`",
+)
+.pmd("multithreading", "UnsynchronizedStaticFormatter")
+.opt_in()
+.options(&[OptionSpec {
+    name: "allow-method-level-synchronization",
+    default: OptionDefault::Bool(false),
+    help: "accept the use of a formatter in a method that is `static synchronized`",
+}]);
+
+/// The static field an expression names: `f`, `this.f` or `Type.f`, with
+/// the field declared in this file.
+fn static_field(ctx: &Context<'_>, expr: &SyntaxNode) -> Option<scope::Declared> {
+    let expr = ast::unparenthesized(expr);
+    let other_class = || {
+        let class = ast::receiver(&expr).filter(|class| class.kind() == NAME_EXPR)?;
+        let name = ast::tokens(&expr)
+            .filter(|token| token.kind() == IDENT)
+            .last()?;
+        scope::field(ctx.type_named(&ast::name_text(&class))?, name.text())
+    };
+    let field = field_named(&expr)
+        .or_else(|| {
+            (expr.kind() == NAME_EXPR)
+                .then(|| inherited_field(&expr))
+                .flatten()
+        })
+        .or_else(other_class)?;
+    let declaration = field.node.parent()?;
+    let is_static = ast::has_modifier(&declaration, STATIC_KW)
+        || ast::owner(&declaration).is_some_and(|owner| ast::is_interface(&owner));
+    is_static.then_some(field)
+}
+
+impl Rule for UnsynchronizedStaticFormatter {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNSYNCHRONIZED_FORMATTER_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != METHOD_CALL {
+            return;
+        }
+        let Some(receiver) = ast::receiver(node) else {
+            return;
+        };
+        let used = ast::unparenthesized(&receiver);
+        if !matches!(used.kind(), NAME_EXPR | FIELD_ACCESS) {
+            return;
+        }
+        let is_formatter = static_field(ctx, &used)
+            .and_then(|field| scope::declared_type_text(&field))
+            .is_some_and(|ty| is_a(ctx, &ty, &[&FORMATS]));
+        if !is_formatter {
+            return;
+        }
+        // While a class is initialized, one thread at a time has it.
+        if node
+            .ancestors()
+            .any(|outer| outer.kind() == INITIALIZER_BLOCK && ast::has_modifier(&outer, STATIC_KW))
+        {
+            return;
+        }
+        if ctx.options.bool("allow-method-level-synchronization")
+            && enclosing_method(node).is_some_and(|method| {
+                ast::has_modifier(&method, SYNCHRONIZED_KW) && ast::has_modifier(&method, STATIC_KW)
+            })
+        {
+            return;
+        }
+        // The innermost `synchronized` has to be on the formatter itself.
+        let lock = node
+            .ancestors()
+            .find(|outer| outer.kind() == SYNCHRONIZED_STMT)
+            .and_then(|statement| statement.children().next())
+            .map(|lock| ast::compact(&ast::unparenthesized(&lock)));
+        let written = ast::compact(&used);
+        if lock.as_ref() != Some(&written) {
+            out.push(Diagnostic::new(
+                &UNSYNCHRONIZED_FORMATTER_META,
+                receiver.text_range(),
+                format!(
+                    "`{written}` is shared by all threads and is not thread safe; use it inside `synchronized ({written})`"
+                ),
+            ));
+        }
+    }
+}
