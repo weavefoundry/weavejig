@@ -1,6 +1,6 @@
 //! Rules about unit tests: JUnit 3, 4 and Jupiter, and TestNG.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
@@ -43,8 +43,12 @@ impl Rule for UnitTestShouldUseTestAnnotation {
         &USE_TEST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || has_test_annotation(node) {
+        if has_test_annotation(node) {
             return;
         }
         let Some(name) = ast::name(node) else {
@@ -93,9 +97,12 @@ impl Rule for DetachedTestCase {
         &DETACHED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || !ast::annotations(node).is_empty()
+        if !ast::annotations(node).is_empty()
             || !ast::params(node).is_empty()
             || ast::has_modifier(node, PRIVATE_KW)
             || ast::has_modifier(node, PROTECTED_KW)
@@ -256,6 +263,10 @@ impl Rule for UnitTestContainsTooManyAsserts {
         &TOO_MANY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_test(node, ctx.root) {
             return;
@@ -295,6 +306,10 @@ static INCLUDE_ASSERT_META: RuleMeta = RuleMeta::new(
 impl Rule for UnitTestShouldIncludeAssert {
     fn meta(&self) -> &'static RuleMeta {
         &INCLUDE_ASSERT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -366,8 +381,7 @@ fn check_lifecycle_method(
     meta: &'static RuleMeta,
     out: &mut Vec<Diagnostic>,
 ) {
-    if node.kind() != METHOD_DECL
-        || ast::name_text(node) != name
+    if ast::name_text(node) != name
         || !ast::params(node).is_empty()
         || has_annotation_of(node, ctx.root, known)
     {
@@ -404,6 +418,10 @@ impl Rule for UnitTestShouldUseBeforeAnnotation {
         &USE_BEFORE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let known = [
             "org.junit.Before",
@@ -429,6 +447,10 @@ static USE_AFTER_META: RuleMeta = RuleMeta::new(
 impl Rule for UnitTestShouldUseAfterAnnotation {
     fn meta(&self) -> &'static RuleMeta {
         &USE_AFTER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -457,6 +479,10 @@ static SPELLING_META: RuleMeta = RuleMeta::new(
 impl Rule for JUnitSpelling {
     fn meta(&self) -> &'static RuleMeta {
         &SPELLING_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -505,6 +531,10 @@ static STATIC_SUITE_META: RuleMeta = RuleMeta::new(
 impl Rule for JUnitStaticSuite {
     fn meta(&self) -> &'static RuleMeta {
         &STATIC_SUITE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -593,12 +623,11 @@ fn has_jupiter_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> boo
                     .any(|name| name == "Nested")
         })
         || supertypes(class).iter().any(|simple| {
-            root.descendants()
-                .filter(|node| {
-                    matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-                        && ast::name_text(node) == *simple
-                })
-                .any(|supertype| has_jupiter_tests(&supertype, root, depth + 1))
+            ast::names(root)
+                .types(simple)
+                .iter()
+                .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
+                .any(|supertype| has_jupiter_tests(supertype, root, depth + 1))
         })
 }
 
@@ -616,6 +645,10 @@ static PACKAGE_PRIVATE_META: RuleMeta = RuleMeta::new(
 impl Rule for JUnitJupiterTestShouldBePackagePrivate {
     fn meta(&self) -> &'static RuleMeta {
         &PACKAGE_PRIVATE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -655,6 +688,10 @@ static NO_PRIVATE_META: RuleMeta = RuleMeta::new(
 impl Rule for JUnitJupiterTestNoPrivateModifier {
     fn meta(&self) -> &'static RuleMeta {
         &NO_PRIVATE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -701,8 +738,12 @@ impl Rule for TestClassWithoutTestCases {
         &WITHOUT_TESTS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL || ast::has_modifier(node, ABSTRACT_KW) {
+        if ast::has_modifier(node, ABSTRACT_KW) {
             return;
         }
         let Some(name) = ast::name(node) else {
@@ -761,12 +802,11 @@ fn has_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
             || member.kind() == CLASS_DECL
                 && has_annotation_of(member, root, &["org.junit.jupiter.api.Nested"])
     }) || supertypes(class).iter().any(|simple| {
-        root.descendants()
-            .filter(|node| {
-                matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-                    && ast::name_text(node) == *simple
-            })
-            .any(|supertype| has_tests(&supertype, root, depth + 1))
+        ast::names(root)
+            .types(simple)
+            .iter()
+            .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
+            .any(|supertype| has_tests(supertype, root, depth + 1))
     })
 }
 
@@ -788,9 +828,12 @@ impl Rule for JUnit4SuitesShouldUseSuiteAnnotation {
         &SUITE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::name_text(node) != "suite"
+        if ast::name_text(node) != "suite"
             || !ast::params(node).is_empty()
             || !ast::declared_type(node).is_some_and(|ty| {
                 matches!(
@@ -832,10 +875,11 @@ impl Rule for JUnitUseExpected {
         &EXPECTED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let Some(method) = node.ancestors().find(|n| n.kind() == METHOD_DECL) else {
             return;
         };
@@ -896,10 +940,11 @@ impl Rule for UnnecessaryBooleanAssertion {
         &BOOLEAN_ASSERTION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_CALL {
-            return;
-        }
         let Some((name, args)) = ast::call(node) else {
             return;
         };
@@ -971,10 +1016,11 @@ impl Rule for WrongTestAnnotation {
         &WRONG_ANNOTATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         for annotation in ast::annotations(node) {
             let Some((qualified, framework)) = FOREIGN_ANNOTATIONS
                 .iter()

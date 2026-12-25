@@ -3,7 +3,8 @@
 //! declaration does not deliver.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node, first_token,
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node,
+    first_token,
 };
 
 use crate::options::{OptionDefault, OptionSpec};
@@ -85,6 +86,10 @@ impl Rule for ShortVariable {
         &SHORT_VARIABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Loop variables, lambda parameters and caught exceptions live for
         // a few lines, where a short name is the custom.
@@ -136,6 +141,10 @@ impl Rule for LongVariable {
         &LONG_VARIABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if variable(node).is_none() {
             return;
@@ -175,10 +184,11 @@ impl Rule for ShortMethodName {
         &SHORT_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let Some(name) = ast::name(node) else {
             return;
         };
@@ -215,10 +225,11 @@ impl Rule for ShortClassName {
         &SHORT_CLASS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let Some(name) = ast::name(node) else {
             return;
         };
@@ -250,6 +261,10 @@ static DOLLAR_META: RuleMeta = RuleMeta::new("avoid-dollar-signs", "names should
 impl Rule for AvoidDollarSigns {
     fn meta(&self) -> &'static RuleMeta {
         &DOLLAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -287,6 +302,10 @@ impl Rule for NoPackage {
         &NO_PACKAGE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Once for a file: at its first type.
         let first_type = ctx
@@ -319,10 +338,11 @@ impl Rule for PackageCase {
         &PACKAGE_CASE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PACKAGE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PACKAGE_DECL {
-            return;
-        }
         let Some(name) = child_node(node, NAME) else {
             return;
         };
@@ -367,8 +387,12 @@ impl Rule for BooleanGetMethodName {
         &BOOLEAN_GET_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::has_annotation(node, "Override") {
+        if ast::has_annotation(node, "Override") {
             return;
         }
         let Some(name) = ast::name(node).filter(|name| name.text().starts_with("get")) else {
@@ -428,10 +452,11 @@ impl Rule for SuspiciousEqualsMethodName {
         &SUSPICIOUS_EQUALS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let Some(name) = ast::name(node) else {
             return;
         };
@@ -474,8 +499,12 @@ impl Rule for SuspiciousHashcodeMethodName {
         &SUSPICIOUS_HASHCODE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || !ast::params(node).is_empty() {
+        if !ast::params(node).is_empty() {
             return;
         }
         let Some(name) = ast::name(node) else {
@@ -513,10 +542,13 @@ impl Rule for MethodWithSameNameAsEnclosingClass {
         &SAME_NAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || !ast::owner(node)
-                .is_some_and(|owner| matches!(owner.kind(), CLASS_DECL | INTERFACE_DECL))
+        if !ast::owner(node)
+            .is_some_and(|owner| matches!(owner.kind(), CLASS_DECL | INTERFACE_DECL))
         {
             return;
         }
@@ -556,6 +588,10 @@ static NATIVE_META: RuleMeta = RuleMeta::new(
 impl Rule for AvoidUsingNativeCode {
     fn meta(&self) -> &'static RuleMeta {
         &NATIVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -738,17 +774,14 @@ fn is_predicate(ty: &SyntaxNode, written: &str) -> bool {
         }
         let simple = crate::classes::simple_name(written);
         depth < 4
-            && root
-                .descendants()
-                .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
-                .any(|class| {
-                    class
-                        .children()
-                        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-                        .flat_map(|clause| clause.children().collect::<Vec<_>>())
-                        .filter(|supertype| ast::is_type(supertype.kind()))
-                        .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
-                })
+            && ast::names(root).types(simple).iter().any(|class| {
+                class
+                    .children()
+                    .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
+                    .flat_map(|clause| clause.children().collect::<Vec<_>>())
+                    .filter(|supertype| ast::is_type(supertype.kind()))
+                    .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
+            })
     }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
     known(&root, written, 0)
@@ -819,6 +852,10 @@ fn is_void(ty: &SyntaxNode) -> bool {
 impl Rule for LinguisticNaming {
     fn meta(&self) -> &'static RuleMeta {
         &LINGUISTIC_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

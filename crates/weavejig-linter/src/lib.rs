@@ -25,7 +25,9 @@ mod suppress;
 mod types;
 mod usages;
 
-use weavejig_syntax::{LineIndex, NodeOrToken, SyntaxNode, SyntaxToken, TextRange, WalkEvent};
+use weavejig_syntax::{
+    LineIndex, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, WalkEvent,
+};
 
 pub use crate::checkstyle::{CHECKSTYLE_FILE_CHECKS, checkstyle_class_name};
 pub use crate::context::{Context, Source};
@@ -308,6 +310,12 @@ pub trait Rule: Sync {
     /// file as a whole, or that need to look at all of it at once.
     fn check_file(&self, _ctx: &Context<'_>, _out: &mut Vec<Diagnostic>) {}
 
+    /// The kinds of node the rule looks at. It is not offered any other.
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[]
+    }
+
+    /// Called for every node that is of one of the [`kinds`](Rule::kinds).
     fn check_node(&self, _node: &SyntaxNode, _ctx: &Context<'_>, _out: &mut Vec<Diagnostic>) {}
 
     /// Whether the rule looks at tokens. Most rules are about nodes, and
@@ -383,13 +391,22 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
         .enumerate()
         .filter(|(_, (rule, _))| rule.checks_tokens())
         .collect();
+    // For each kind of node, the rules that look at it.
+    let mut by_kind: Vec<Vec<usize>> = vec![Vec::new(); SyntaxKind::NODES.len()];
+    let first_kind = SyntaxKind::NODES[0] as usize;
+    for (entry, (rule, _)) in contexts.iter().enumerate() {
+        for kind in rule.kinds() {
+            by_kind[*kind as usize - first_kind].push(entry);
+        }
+    }
     for event in root.preorder_with_tokens() {
         let WalkEvent::Enter(element) = event else {
             continue;
         };
         match element {
             NodeOrToken::Node(node) => {
-                for (entry, (rule, ctx)) in contexts.iter().enumerate() {
+                for &entry in &by_kind[node.kind() as usize - first_kind] {
+                    let (rule, ctx) = &contexts[entry];
                     let from = diagnostics.len();
                     rule.check_node(&node, ctx, &mut diagnostics);
                     mark(&mut diagnostics, from, entry);
@@ -405,6 +422,7 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
             NodeOrToken::Token(_) => {}
         }
     }
+    ast::forget_names();
     let suppressions = suppress::Suppressions::collect(
         root,
         &lines,

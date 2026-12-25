@@ -1,6 +1,6 @@
 //! How the local variables of a method are declared, as PMD has it.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token};
 
 use super::annotation_style::choice;
 use crate::options::{OptionDefault, OptionSpec};
@@ -75,8 +75,12 @@ impl Rule for UseExplicitTypes {
         &EXPLICIT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LOCAL_VAR_DECL, RESOURCE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), LOCAL_VAR_DECL | RESOURCE) || !is_var(node) {
+        if !is_var(node) {
             return;
         }
         // `var` declares one variable at a time.
@@ -194,10 +198,11 @@ impl Rule for LocalVariableDeclarationShouldBeAtStartOfBlock {
         &START_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK, SWITCH_GROUP]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), BLOCK | SWITCH_GROUP) {
-            return;
-        }
         let statements: Vec<SyntaxNode> = node
             .children()
             .filter(|child| child.kind() != CASE_LABEL)

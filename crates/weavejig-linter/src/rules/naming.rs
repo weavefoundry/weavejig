@@ -1,7 +1,9 @@
 //! Naming conventions. Each rule picks the names it is about and checks
 //! them against its `format` option, a regular expression.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token,
+};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -18,6 +20,10 @@ pub(crate) struct NameRule {
 impl Rule for NameRule {
     fn meta(&self) -> &'static RuleMeta {
         self.meta
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -253,10 +259,11 @@ impl Rule for LocalVariableName {
         &LOCAL_VARIABLE_NAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LOCAL_VAR_DECL {
-            return;
-        }
         let in_for = node
             .parent()
             .is_some_and(|parent| matches!(parent.kind(), FOR_STMT | FOREACH_STMT));
@@ -368,6 +375,10 @@ pub(crate) static PARAMETER_NAME: ParameterName = ParameterName;
 impl Rule for ParameterName {
     fn meta(&self) -> &'static RuleMeta {
         &PARAMETER_NAME_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PARAM]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -594,10 +605,11 @@ impl Rule for PackageName {
         &PACKAGE_NAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PACKAGE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PACKAGE_DECL {
-            return;
-        }
         let Some(name) = child_node(node, NAME) else {
             return;
         };
@@ -659,6 +671,10 @@ static METHOD_NAME_META: RuleMeta = RuleMeta::new(
 impl Rule for MethodName {
     fn meta(&self) -> &'static RuleMeta {
         &METHOD_NAME_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -791,6 +807,10 @@ impl Rule for AbbreviationAsWordInName {
         &ABBREVIATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let options = ctx.options;
         if !ast::in_tokens(options.list("tokens"), node) {
@@ -890,6 +910,10 @@ static ILLEGAL_IDENTIFIER_NAME_META: RuleMeta = RuleMeta::new(
 impl Rule for IllegalIdentifierName {
     fn meta(&self) -> &'static RuleMeta {
         &ILLEGAL_IDENTIFIER_NAME_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

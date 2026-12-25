@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -24,10 +24,11 @@ impl Rule for DefaultComesLast {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != SWITCH_BLOCK {
-            return;
-        }
         // `default` may share the last group with `case` labels, in any
         // order: what matters is that no other branch comes after its own.
         let entries: Vec<SyntaxNode> = node.children().collect();

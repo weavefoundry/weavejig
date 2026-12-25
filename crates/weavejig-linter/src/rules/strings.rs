@@ -7,7 +7,7 @@
 //! them; what a method of some other class returns is not known, and the
 //! rules say nothing about it.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::types::Type;
@@ -430,13 +430,15 @@ fn is_known_class(site: &SyntaxNode, ty: &str) -> bool {
     let Some(root) = site.ancestors().last() else {
         return false;
     };
-    ast::imports(&root).iter().any(|(_, import)| {
+    let names = ast::names(&root);
+    names.imports.iter().any(|import| {
         !import.is_static
             && import.simple_name() == Some(ty)
             && (import.name.starts_with("java.") || import.name.starts_with("javax."))
-    }) || root.descendants().any(|node| {
-        (node.kind().is_type_decl() || node.kind() == TYPE_PARAM) && ast::name_text(&node) == ty
-    })
+    }) || !names.types(ty).is_empty()
+        || root
+            .descendants()
+            .any(|node| node.kind() == TYPE_PARAM && ast::name_text(&node) == ty)
 }
 
 // --- Shapes -------------------------------------------------------------------
@@ -547,6 +549,10 @@ impl Rule for AppendCharacterWithChar {
         &APPEND_CHAR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
@@ -641,10 +647,11 @@ impl Rule for ConsecutiveAppendsShouldReuse {
         &REUSE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EXPR_STMT, LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), EXPR_STMT | LOCAL_VAR_DECL) {
-            return;
-        }
         // Statements of one block; the branches of an `if` without braces
         // are siblings too, but do not follow one another.
         if !node
@@ -691,6 +698,10 @@ static INSTANTIATION_META: RuleMeta = RuleMeta::new(
 impl Rule for StringInstantiation {
     fn meta(&self) -> &'static RuleMeta {
         &INSTANTIATION_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -777,6 +788,10 @@ impl Rule for UseStringBufferForStringAppends {
         &APPENDS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Local variables only: a field or a parameter is what it is for
         // reasons outside the method.
@@ -836,10 +851,11 @@ impl Rule for UseEqualsToCompareStrings {
         &EQUALS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
         let operator = ast::operator(node);
         if !matches!(operator.as_str(), "==" | "!=") {
             return;
@@ -874,6 +890,10 @@ static INDEX_OF_META: RuleMeta = RuleMeta::new(
 impl Rule for UseIndexOfChar {
     fn meta(&self) -> &'static RuleMeta {
         &INDEX_OF_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -911,6 +931,10 @@ static DATE_FORMAT_META: RuleMeta = RuleMeta::new(
 impl Rule for SimpleDateFormatNeedsLocale {
     fn meta(&self) -> &'static RuleMeta {
         &DATE_FORMAT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -954,6 +978,10 @@ fn to_string_receiver_type(expr: &SyntaxNode) -> Option<String> {
 impl Rule for UseStringBufferLength {
     fn meta(&self) -> &'static RuleMeta {
         &LENGTH_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1021,6 +1049,10 @@ fn is_constant(expr: &SyntaxNode, depth: usize) -> bool {
 impl Rule for InefficientStringBuffering {
     fn meta(&self) -> &'static RuleMeta {
         &BUFFERING_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1129,6 +1161,10 @@ impl Rule for InefficientEmptyStringCheck {
         &EMPTY_CHECK_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let found = match node.kind() {
             METHOD_CALL => call(node).is_some_and(|call| {
@@ -1182,6 +1218,10 @@ impl Rule for StringToString {
         &TO_STRING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
@@ -1215,6 +1255,10 @@ static VALUE_OF_META: RuleMeta = RuleMeta::new(
 impl Rule for UselessStringValueOf {
     fn meta(&self) -> &'static RuleMeta {
         &VALUE_OF_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1453,6 +1497,10 @@ fn uses_scope(declared: &scope::Declared) -> Option<SyntaxNode> {
 impl Rule for ConsecutiveLiteralAppends {
     fn meta(&self) -> &'static RuleMeta {
         &LITERAL_APPENDS_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1781,6 +1829,10 @@ impl Rule for InsufficientStringBufferDeclaration {
         &INSUFFICIENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == PARAM {
             return;
@@ -1837,6 +1889,10 @@ impl Rule for StringBufferInstantiationWithChar {
         &WITH_CHAR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let [argument] = &new_arguments(node)[..] else {
             return;
@@ -1871,6 +1927,10 @@ static CASE_CHANGE_META: RuleMeta = RuleMeta::new(
 impl Rule for UnnecessaryCaseChange {
     fn meta(&self) -> &'static RuleMeta {
         &CASE_CHANGE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

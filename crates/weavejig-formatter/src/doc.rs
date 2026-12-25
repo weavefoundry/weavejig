@@ -26,6 +26,9 @@ pub(crate) enum Doc {
     /// The line break before or after a comment inside an expression, which
     /// [`Doc::CommentIndent`] applies to.
     CommentLine(u16, Option<Tag>),
+    /// A line break in front of a comment, taken only where the document
+    /// around it is broken.
+    IfBroken(Box<Doc>),
     /// The line break that ends a trailing `//` comment. It forces nothing
     /// to break where it is written: [`place_comment_breaks`] moves it out
     /// of every document that it ends, and only what still encloses it
@@ -38,14 +41,14 @@ pub(crate) enum Doc {
     /// break becomes a blank line: google-java-format holds on to the blank
     /// line until then.
     SourceBlank,
-    /// Counts as a `SoftLine` that was not needed, for [`Doc::SourceBlank`].
-    UnusedBreak,
     /// Lets go of a [`Doc::SourceBlank`] held on to.
     ForgetBlank,
     /// The `bool` on the next three caches [`Doc::forces_break`].
     Concat(Vec<Doc>, bool),
     /// Indents line breaks inside the document by a number of columns.
     Indent(u16, Box<Doc>, bool),
+    /// Indents line breaks inside the document to the column it starts in.
+    Align(Box<Doc>, bool),
     /// Indents, by a number of columns, the lines that comments start inside
     /// the document, but no others. The
     /// largest of several counts, and an `Indent` inside it takes over. With
@@ -68,20 +71,35 @@ pub(crate) enum Doc {
     /// on the current line. A run of these fills lines with as many items
     /// as fit, as in a list of numbers.
     FillBreak(Box<Doc>, bool),
-    /// A document that may start on the next line, indented by a number of
-    /// columns. It stays where it is if it fits there flat; failing that it
-    /// moves to the next line if it fits there flat; failing that it stays
-    /// and is broken. This is how a lambda that is a call's only argument
-    /// is laid out.
-    NextLineIfFits(u16, Box<Doc>, bool),
+    /// A lambda that is the only argument of a call, which may start on the
+    /// next line, indented by a number of columns. It stays where it is if it
+    /// fits there flat; failing that it moves to the next line if it fits
+    /// there flat; failing that it stays and is broken, as long as its head,
+    /// whose width comes in [`Lambda`], fits.
+    Lambda(u16, Lambda, Box<Doc>, bool),
     /// A `//` comment on a line of its own, which is wrapped at the line
     /// width.
     LineComment(String),
     /// A `/** ... */` comment, which is reflowed for the column it lands on.
     Javadoc(String),
+    /// A `/* ... */` comment of several lines. Where all around it is flat it
+    /// stays as it is in the source, and only its first line counts as wide.
+    /// Otherwise its lines are lined up by the document.
+    BlockComment(String, Box<Doc>),
     /// A text block, whose lines are indented like the line that its
     /// opening delimiter lands on.
     TextBlock(String),
+}
+
+/// What a [`Doc::Lambda`] looks like when it is broken but starts on the line
+/// of the call.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Lambda {
+    /// The width of its parameters and arrow, and the `{` of a block.
+    pub(crate) head: usize,
+    /// Its lines are indented from the line it starts on, however deep the
+    /// documents around it are.
+    pub(crate) from_line: bool,
 }
 
 /// Names a [`Doc::TaggedGroup`].
@@ -98,8 +116,8 @@ impl Doc {
             | Doc::Line
             | Doc::SoftLine
             | Doc::CommentBreak
+            | Doc::IfBroken(_)
             | Doc::SourceBlank
-            | Doc::UnusedBreak
             | Doc::ForgetBlank => false,
             Doc::HardLine | Doc::CommentLine(..) | Doc::BlankLine => true,
             Doc::Concat(_, forced)
@@ -110,8 +128,9 @@ impl Doc {
             | Doc::IndentIf(_, _, _, forced)
             | Doc::GroupIf(_, _, _, forced)
             | Doc::FillBreak(_, forced)
-            | Doc::NextLineIfFits(_, _, forced) => *forced,
-            Doc::LineComment(_) => false,
+            | Doc::Align(_, forced)
+            | Doc::Lambda(_, _, _, forced) => *forced,
+            Doc::LineComment(_) | Doc::BlockComment(..) => false,
             Doc::Javadoc(text) => text.contains('\n'),
             Doc::TextBlock(_) => true,
         }
@@ -125,6 +144,7 @@ impl Doc {
         match self {
             Doc::Text(text) | Doc::Javadoc(text) => width(text),
             Doc::Suffix(text) | Doc::LineComment(text) => comment_width(text),
+            Doc::BlockComment(text, _) => width(text.lines().next().unwrap_or_default()) + 1,
             // Only the opening delimiter is on the line.
             Doc::TextBlock(_) => 3,
             Doc::Space | Doc::Line => 1,
@@ -133,8 +153,8 @@ impl Doc {
             | Doc::CommentLine(..)
             | Doc::BlankLine
             | Doc::CommentBreak
+            | Doc::IfBroken(_)
             | Doc::SourceBlank
-            | Doc::UnusedBreak
             | Doc::ForgetBlank => 0,
             Doc::Concat(docs, _) => docs.iter().map(Doc::flat_width).sum(),
             Doc::Indent(_, doc, _)
@@ -143,17 +163,25 @@ impl Doc {
             | Doc::TaggedGroup(_, doc, _)
             | Doc::IndentIf(_, _, doc, _)
             | Doc::GroupIf(_, _, doc, _)
-            | Doc::NextLineIfFits(_, doc, _) => doc.flat_width(),
+            | Doc::Align(doc, _)
+            | Doc::Lambda(_, _, doc, _) => doc.flat_width(),
             Doc::FillBreak(doc, _) => 1 + doc.flat_width(),
         }
     }
 }
 
 /// The columns a `//` comment takes when it is decided what fits on a
-/// line. An empty one counts as `// `, one more than it prints as:
-/// google-java-format measures it so.
+/// line. An empty one counts as `// `, one more than it prints as, and a
+/// `//$NON-NLS-1$` as if a space came after its slashes: google-java-format
+/// measures them so.
 pub(crate) fn comment_width(comment: &str) -> usize {
-    width(comment) + usize::from(comment == "//")
+    width(comment) + usize::from(comment == "//" || is_marker(comment))
+}
+
+/// Whether a comment is one that Eclipse reads, `//$NON-NLS-1$`: any other
+/// has been given a space after its slashes by the time it is in a document.
+pub(crate) fn is_marker(comment: &str) -> bool {
+    comment.starts_with("//$NON-NLS-")
 }
 
 pub(crate) fn text(text: impl Into<String>) -> Doc {
@@ -172,6 +200,11 @@ pub(crate) fn concat(docs: Vec<Doc>) -> Doc {
 pub(crate) fn indent(columns: u16, doc: Doc) -> Doc {
     let forced = doc.forces_break();
     Doc::Indent(columns, Box::new(doc), forced)
+}
+
+pub(crate) fn align(doc: Doc) -> Doc {
+    let forced = doc.forces_break();
+    Doc::Align(Box::new(doc), forced)
 }
 
 pub(crate) fn comment_line() -> Doc {
@@ -216,9 +249,9 @@ pub(crate) fn tagged_group_if(tag: Tag, own: Tag, doc: Doc) -> Doc {
     Doc::GroupIf(tag, Some(own), Box::new(doc), forced)
 }
 
-pub(crate) fn next_line_if_fits(columns: u16, doc: Doc) -> Doc {
+pub(crate) fn lambda(columns: u16, lambda: Lambda, doc: Doc) -> Doc {
     let forced = doc.forces_break();
-    Doc::NextLineIfFits(columns, Box::new(doc), forced)
+    Doc::Lambda(columns, lambda, Box::new(doc), forced)
 }
 
 pub(crate) fn fill_break(doc: Doc) -> Doc {
@@ -271,6 +304,7 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
             (*extra, *unless) = columns;
             false
         }
+        Doc::IfBroken(inner) => hoist_comment_break(inner, columns),
         Doc::CommentIndent(more, unless, inner, forced) => {
             let columns = match unless {
                 None if columns.0 > *more => columns,
@@ -290,7 +324,8 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         | Doc::IndentIf(_, _, inner, forced)
         | Doc::GroupIf(_, _, inner, forced)
         | Doc::FillBreak(inner, forced)
-        | Doc::NextLineIfFits(_, inner, forced) => {
+        | Doc::Align(inner, forced)
+        | Doc::Lambda(_, _, inner, forced) => {
             let ends = hoist_comment_break(inner, columns);
             *forced = inner.forces_break();
             ends
@@ -303,10 +338,10 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         | Doc::HardLine
         | Doc::BlankLine
         | Doc::SourceBlank
-        | Doc::UnusedBreak
         | Doc::ForgetBlank
         | Doc::LineComment(_)
         | Doc::Javadoc(_)
+        | Doc::BlockComment(..)
         | Doc::TextBlock(_) => false,
     }
 }
@@ -315,7 +350,7 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
 fn is_empty(doc: &Doc) -> bool {
     match doc {
         Doc::Text(text) => text.is_empty(),
-        Doc::SourceBlank | Doc::UnusedBreak | Doc::ForgetBlank => true,
+        Doc::SourceBlank | Doc::ForgetBlank => true,
         Doc::Concat(docs, _) => docs.iter().all(is_empty),
         Doc::Indent(_, inner, _)
         | Doc::CommentIndent(_, _, inner, _)
@@ -341,7 +376,8 @@ impl Doc {
             | Doc::IndentIf(_, _, inner, _)
             | Doc::GroupIf(_, _, inner, _)
             | Doc::FillBreak(inner, _)
-            | Doc::NextLineIfFits(_, inner, _) => inner.has_comment_break(),
+            | Doc::Align(inner, _)
+            | Doc::Lambda(_, _, inner, _) => inner.has_comment_break(),
             _ => false,
         }
     }

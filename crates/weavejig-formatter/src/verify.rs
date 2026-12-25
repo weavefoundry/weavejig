@@ -3,7 +3,8 @@
 //! google-java-format makes: imports sorted and unused ones removed,
 //! modifier keywords reordered, and long strings split.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use weavejig_syntax::{SyntaxKind, SyntaxNode, TextSize, lex, parse};
 
@@ -12,7 +13,7 @@ use crate::{imports, modifiers, strings};
 
 /// What a source file says, ignoring layout.
 #[derive(Debug, PartialEq, Eq)]
-struct Fingerprint {
+struct Fingerprint<'a> {
     /// Every token outside import declarations, in order, except those that
     /// do nothing ([`crate::redundant`]), and except that each
     /// run of string literals joined by `+` counts as one token: long
@@ -20,7 +21,7 @@ struct Fingerprint {
     /// literals' joined text, and so the string's value, as it was. Each
     /// run of modifier keywords with no annotation between them counts as
     /// one token, too, listing them alphabetically, since they are sorted.
-    tokens: Vec<String>,
+    tokens: Vec<Cow<'a, str>>,
     /// Import declarations, sorted and without duplicates, since the
     /// formatter reorders and deduplicates them.
     imports: Vec<String>,
@@ -46,13 +47,13 @@ fn modifier_runs(root: &SyntaxNode) -> HashMap<TextSize, (TextSize, String)> {
         .collect()
 }
 
-fn fingerprint(text: &str) -> Fingerprint {
-    let root = parse(text).syntax();
-    let runs = strings::run_tokens(&root);
-    let modifier_runs = modifier_runs(&root);
+/// The fingerprint of `text`, which `root` is the tree of.
+fn fingerprint<'a>(text: &'a str, root: &SyntaxNode) -> Fingerprint<'a> {
+    let runs = strings::run_tokens(root);
+    let modifier_runs = modifier_runs(root);
     let (tokens, _) = lex(text);
     // Tokens that do nothing may be dropped, so they are not compared.
-    let droppable: std::collections::HashSet<usize> = crate::redundant::tokens(&root)
+    let droppable: HashSet<usize> = crate::redundant::tokens(root)
         .into_iter()
         .map(|range| usize::from(range.start()))
         .collect();
@@ -79,16 +80,16 @@ fn fingerprint(text: &str) -> Fingerprint {
                 let at = TextSize::try_from(start).unwrap_or_default();
                 let (end, keywords) = &modifier_runs[&at];
                 run_end = usize::from(*end);
-                fingerprint.tokens.push(keywords.clone());
+                fingerprint.tokens.push(Cow::Owned(keywords.clone()));
             }
             SyntaxKind::STRING_LITERAL if import.is_none() => {
                 let at = TextSize::try_from(start).unwrap_or_default();
                 match runs.get(&at) {
                     Some((end, run)) => {
                         run_end = usize::from(*end);
-                        fingerprint.tokens.push(run.clone());
+                        fingerprint.tokens.push(Cow::Owned(run.clone()));
                     }
-                    None => fingerprint.tokens.push(token_text.to_string()),
+                    None => fingerprint.tokens.push(Cow::Borrowed(token_text)),
                 }
             }
             // `import` is a reserved word: it only ever starts an import.
@@ -99,13 +100,13 @@ fn fingerprint(text: &str) -> Fingerprint {
             // every line terminator as `\n` (JLS §3.10.6).
             SyntaxKind::TEXT_BLOCK if import.is_none() => fingerprint
                 .tokens
-                .push(crate::textblock::fingerprint(token_text)),
+                .push(Cow::Owned(crate::textblock::fingerprint(token_text))),
             _ => match &mut import {
                 Some(import) => {
                     import.push_str(token_text);
                     import.push(' ');
                 }
-                None => fingerprint.tokens.push(token_text.to_string()),
+                None => fingerprint.tokens.push(Cow::Borrowed(token_text)),
             },
         }
     }
@@ -184,10 +185,16 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
 }
 
 /// Checks that `formatted` differs from `original` only in layout. On
-/// failure, returns a description of the first difference.
-pub(crate) fn check(original: &str, formatted: &str) -> Result<(), String> {
-    let before = fingerprint(original);
-    let after = fingerprint(formatted);
+/// failure, returns a description of the first difference. `root` is the
+/// tree of `original`.
+pub(crate) fn check(original: &str, root: &SyntaxNode, formatted: &str) -> Result<(), String> {
+    if original == formatted {
+        return Ok(());
+    }
+    let parsed = parse(formatted);
+    let formatted_root = parsed.syntax();
+    let before = fingerprint(original, root);
+    let after = fingerprint(formatted, &formatted_root);
     if before.tokens != after.tokens {
         let index = before
             .tokens
@@ -195,20 +202,25 @@ pub(crate) fn check(original: &str, formatted: &str) -> Result<(), String> {
             .zip(&after.tokens)
             .position(|(a, b)| a != b)
             .unwrap_or(before.tokens.len().min(after.tokens.len()));
-        let show = |tokens: &[String]| tokens.get(index).cloned().unwrap_or("end of file".into());
+        let show = |tokens: &[Cow<'_, str>]| {
+            tokens
+                .get(index)
+                .map_or("end of file", |token| token)
+                .to_string()
+        };
         return Err(format!(
             "token {index} would change from `{}` to `{}`",
             show(&before.tokens),
             show(&after.tokens)
         ));
     }
-    check_imports(&before.imports, &after.imports, formatted)?;
+    check_imports(&before.imports, &after.imports, &formatted_root)?;
     if before.comments != after.comments {
         return Err("comments would change".to_string());
     }
     // Equal tokens can still parse differently if they were glued together
     // or pulled apart (`> >` is not `>>`).
-    if !parse(formatted).is_ok() {
+    if !parsed.is_ok() {
         return Err("output would not parse".to_string());
     }
     Ok(())
@@ -218,7 +230,7 @@ pub(crate) fn check(original: &str, formatted: &str) -> Result<(), String> {
 /// except for imports that are unused in the formatted file, or that do
 /// nothing, which may be removed. A wildcard import must stay, unless it is
 /// one that does nothing.
-fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result<(), String> {
+fn check_imports(before: &[String], after: &[String], root: &SyntaxNode) -> Result<(), String> {
     if after.iter().any(|import| !before.contains(import)) {
         return Err("imports would change".to_string());
     }
@@ -229,9 +241,8 @@ fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result
     if removed.is_empty() {
         return Ok(());
     }
-    let root = parse(formatted).syntax();
-    let used = imports::code_names(&root);
-    let package = imports::package_name(&root);
+    let used = imports::code_names(root);
+    let package = imports::package_name(root);
     for import in removed {
         // `static a . B . c `, `module a . b ` or `a . B `, as the
         // fingerprint keeps them.
@@ -262,6 +273,10 @@ fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check(original: &str, formatted: &str) -> Result<(), String> {
+        super::check(original, &parse(original).syntax(), formatted)
+    }
 
     #[test]
     fn layout_changes_are_fine() {

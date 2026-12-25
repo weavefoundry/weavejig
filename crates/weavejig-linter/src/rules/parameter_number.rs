@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -35,9 +35,12 @@ impl Rule for ParameterNumber {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
-            || !ast::in_tokens(ctx.options.list("tokens"), node)
+        if !ast::in_tokens(ctx.options.list("tokens"), node)
             || ast::has_annotation_written(node, ctx.options.list("ignore-annotated-by"))
         {
             return;
@@ -83,6 +86,10 @@ static EXCESSIVE_META: RuleMeta = RuleMeta::new(
 impl Rule for ExcessiveParameterList {
     fn meta(&self) -> &'static RuleMeta {
         &EXCESSIVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

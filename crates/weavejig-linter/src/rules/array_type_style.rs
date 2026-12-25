@@ -113,6 +113,11 @@ fn c_style(token: &SyntaxToken, out: &mut Vec<Diagnostic>) {
 /// Moves one pair of brackets to the end of the declared type. Offered only
 /// where that cannot change the type of another variable.
 fn fix(parent: &SyntaxNode, brackets: TextRange) -> Option<Fix> {
+    // `int a @NonNull []`: the annotation would have to move as well.
+    if brackets_annotated(parent) {
+        return None;
+    }
+
     let owner = match parent.kind() {
         PARAM if child_token(parent, ELLIPSIS).is_none() => parent.clone(),
         VARIABLE_DECLARATOR => {
@@ -138,4 +143,9 @@ fn fix(parent: &SyntaxNode, brackets: TextRange) -> Option<Fix> {
             Edit::delete(brackets),
         ],
     })
+}
+
+/// Whether an annotation is among the brackets after a name.
+fn brackets_annotated(parent: &SyntaxNode) -> bool {
+    parent.children().any(|child| child.kind() == ANNOTATION)
 }

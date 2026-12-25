@@ -1,8 +1,8 @@
 //! The rule about where the annotations of a declaration are written.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, first_token, last_token,
-    next_significant_token, significant_children,
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, first_token,
+    last_token, next_significant_token, significant_children,
 };
 
 use crate::layout::{Cs, blank_before, gap, indentation, line_break, space_before};
@@ -124,6 +124,10 @@ fn break_between(
 impl Rule for AnnotationLocation {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use crate::ast;
 use crate::javadoc;
@@ -25,8 +25,12 @@ impl Rule for MissingOverride {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::has_annotation(node, "Override") {
+        if ast::has_annotation(node, "Override") {
             return;
         }
         let inherits = ast::javadoc(node)

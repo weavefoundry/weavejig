@@ -138,7 +138,7 @@ pub fn run(args: CheckArgs, loaded: &Loaded) -> Result<u8> {
     let outcomes: Vec<Result<(Checked, String)>> = files
         .par_iter()
         .map(|path| {
-            let file = path.display().to_string();
+            let file = files::name(path);
             super::guarded(&file, || {
                 let text = super::read(path)?;
                 let checked = checker.check(&file, Some(path), &text);
@@ -167,7 +167,7 @@ pub fn run(args: CheckArgs, loaded: &Loaded) -> Result<u8> {
             Err(error) => {
                 eprintln!("error: {error:#}");
                 errors.push(FileError {
-                    file: path.display().to_string(),
+                    file: files::name(path),
                     message: format!("{error:#}"),
                 });
             }
@@ -195,7 +195,7 @@ pub fn run(args: CheckArgs, loaded: &Loaded) -> Result<u8> {
 fn check_stdin(args: &CheckArgs, checker: &Checker<'_>, exclude: &Exclude) -> Result<u8> {
     let text = super::read_stdin()?;
     let path = args.stdin_filename.as_deref();
-    let file = path.map_or(STDIN.to_string(), |path| path.display().to_string());
+    let file = path.map_or(STDIN.to_string(), files::name);
     let mut results = Vec::new();
     let mut changed = None;
     if !path.is_some_and(|path| exclude.matches(path)) {

@@ -1,7 +1,7 @@
 //! What a program takes from the machine it runs on without saying so: its
 //! language and its character set.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::types::{Method, Type};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -20,6 +20,10 @@ static LOCALE_META: RuleMeta = RuleMeta::new(
 impl Rule for UseLocaleWithCaseConversions {
     fn meta(&self) -> &'static RuleMeta {
         &LOCALE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -107,6 +111,10 @@ fn uses_default_charset(method: &Method) -> bool {
 impl Rule for RelianceOnDefaultCharset {
     fn meta(&self) -> &'static RuleMeta {
         &CHARSET_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR, METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

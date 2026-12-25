@@ -1,7 +1,7 @@
 //! Conversions that are written out though the compiler would make them:
 //! casts, and boxing with `valueOf` and `intValue()`.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::types::{Type, Types, binary_promoted, promoted, whole_value};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
@@ -287,10 +287,11 @@ impl Rule for UnnecessaryCast {
         &CAST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CAST_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CAST_EXPR {
-            return;
-        }
         // `(A & B) c` is there to say that it is both.
         let Some(written) = ast::declared_type(node).filter(|ty| ty.kind() != INTERSECTION_TYPE)
         else {
@@ -579,10 +580,11 @@ impl Rule for UnnecessaryBoxing {
         &BOXING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL, NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_CALL | NEW_EXPR) {
-            return;
-        }
         let types = ctx.types();
         let Some(conversion) = Conversion::find(types, node) else {
             return;

@@ -334,8 +334,7 @@ fn key(node: &SyntaxNode) -> Key {
 /// The types of one file.
 pub(crate) struct Types {
     root: SyntaxNode,
-    package: String,
-    imports: Vec<ast::Import>,
+    file: Rc<ast::Names>,
     /// The classes the file declares, by full name.
     classes: HashMap<Rc<str>, SyntaxNode>,
     class_names: HashMap<Key, Rc<str>>,
@@ -355,7 +354,7 @@ const MAX_DEPTH: usize = 100;
 
 impl Types {
     pub(crate) fn new(root: &SyntaxNode) -> Types {
-        let package = ast::package_name(root);
+        let file = ast::names(root);
         let mut classes: HashMap<Rc<str>, SyntaxNode> = HashMap::new();
         let mut class_names: HashMap<Key, Rc<str>> = HashMap::new();
         let mut params: HashMap<Rc<str>, SyntaxNode> = HashMap::new();
@@ -376,7 +375,7 @@ impl Types {
                     format!("{}.{simple}", owner.map_or("", |name| name)).into()
                 }
                 None if !is_anonymous && node.parent().is_some_and(|parent| parent == *root) => {
-                    qualified(&package, &simple).into()
+                    qualified(&file.package, &simple).into()
                 }
                 // A local or anonymous class: no name can clash with this.
                 _ => format!("{simple}#{}", u32::from(node.text_range().start())).into(),
@@ -386,11 +385,7 @@ impl Types {
         }
         Types {
             root: root.clone(),
-            package,
-            imports: ast::imports(root)
-                .into_iter()
-                .map(|(_, import)| import)
-                .collect(),
+            file,
             classes,
             class_names,
             params,
@@ -784,6 +779,7 @@ impl Types {
             }
         }
         if let Some(import) = self
+            .file
             .imports
             .iter()
             .find(|import| import.simple_name() == Some(name))
@@ -791,12 +787,16 @@ impl Types {
             return Type::class(&import.name);
         }
         let on_demand = self
+            .file
             .imports
             .iter()
             .filter(|import| import.is_wildcard)
             .map(|import| format!("{}.{name}", import.name));
         on_demand
-            .chain([qualified(&self.package, name), format!("java.lang.{name}")])
+            .chain([
+                qualified(&self.file.package, name),
+                format!("java.lang.{name}"),
+            ])
             .find(|name| self.exists(name))
             .map_or_else(|| Type::class(name), |name| Type::class(&name))
     }
@@ -890,7 +890,8 @@ impl Types {
 
     /// The classes that `import static` takes the member `name` from.
     fn imported<'a>(&'a self, name: &'a str) -> impl Iterator<Item = Type> + 'a {
-        self.imports
+        self.file
+            .imports
             .iter()
             .filter(move |import| {
                 import.is_static

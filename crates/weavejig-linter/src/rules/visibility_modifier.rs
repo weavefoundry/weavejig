@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -136,6 +136,10 @@ fn is_immutable(ty: &SyntaxNode, immutable: &[String], root: &SyntaxNode) -> boo
 impl Rule for VisibilityModifier {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

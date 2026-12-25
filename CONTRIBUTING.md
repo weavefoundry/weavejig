@@ -16,6 +16,16 @@ cargo test --workspace
 cargo xtask score
 ```
 
+```bash
+cargo xtask robustness
+```
+
+The last checks what must hold for any input: nothing panics, formatting settles, and fixes come to an end and leave valid Java, each rule's alone and all together. It uses the smoke corpus, and copies of its files with a token changed or comments put in at random; `--set dev --every 20` takes one file in twenty of the development corpus. Copies that fail are kept in `.weavejig/robustness`. To see what each pass of fixing does to a file:
+
+```bash
+cargo run -p weavejig-linter --example fixes -- File.java rule-id
+```
+
 ## Layout
 
 | Path | What |
@@ -24,7 +34,7 @@ cargo xtask score
 | `crates/weavejig-formatter` | Syntax tree → layout document → text |
 | `crates/weavejig-linter` | Lint rules and fixes, one module per rule |
 | `crates/weavejig` | The command-line binary, and as a library what it is made of: configuration, `migrate`, output formats |
-| `xtask` | The scoring harness |
+| `xtask` | The scoring harness and the robustness checks |
 | `scoring.toml` | Pinned reference tools (google-java-format, Checkstyle, PMD) and corpus |
 | `docs/` | The documentation; the list of rules in `docs/rules.md` is generated |
 | `reference/` | The `javac` parse helper the harness runs |

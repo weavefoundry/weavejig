@@ -1,6 +1,6 @@
 //! Interfaces that lambdas can implement.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
@@ -21,10 +21,12 @@ impl Rule for ImplicitFunctionalInterface {
         &IMPLICIT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != INTERFACE_DECL
-            || ast::has_annotation(node, "FunctionalInterface")
-            || ast::sealed_modifier(node).is_some()
+        if ast::has_annotation(node, "FunctionalInterface") || ast::sealed_modifier(node).is_some()
         {
             return;
         }

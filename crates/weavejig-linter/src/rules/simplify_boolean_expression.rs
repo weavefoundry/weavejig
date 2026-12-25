@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -53,6 +53,10 @@ impl Rule for SimplifyBooleanExpression {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LITERAL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !ast::is_literal(node, TRUE_KW) && !ast::is_literal(node, FALSE_KW) {
             return;
@@ -83,8 +87,12 @@ impl Rule for SimplifyBooleanExpressions {
         &COMPARISONS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR || !matches!(ast::operator(node).as_str(), "==" | "!=") {
+        if !matches!(ast::operator(node).as_str(), "==" | "!=") {
             return;
         }
         for operand in node.children() {

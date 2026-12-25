@@ -1,6 +1,6 @@
 //! Collections: how to ask whether one is empty, and which one to use.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use super::strings::mirrored;
 use crate::types::{Type, Types};
@@ -37,10 +37,11 @@ impl Rule for UseCollectionIsEmpty {
         &IS_EMPTY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
         let mut operands = node.children();
         let (Some(left), Some(right)) = (operands.next(), operands.next()) else {
             return;
@@ -119,10 +120,11 @@ impl Rule for UseEnumCollections {
         &ENUM_COLLECTIONS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR {
-            return;
-        }
         let Some(written) = ast::declared_type(node) else {
             return;
         };
@@ -161,10 +163,11 @@ impl Rule for ReplaceEnumerationWithIterator {
         &ENUMERATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IMPLEMENTS_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IMPLEMENTS_CLAUSE {
-            return;
-        }
         for implemented in node.children().filter(|child| ast::is_type(child.kind())) {
             if ctx
                 .types()
