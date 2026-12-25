@@ -220,6 +220,28 @@ impl Types {
             .collect()
     }
 
+    /// The methods called `name` that a class declares, or for `new` its
+    /// constructors. One table for each class: methods are asked for often.
+    fn methods_called(&self, class: &SyntaxNode, name: &str) -> Vec<SyntaxNode> {
+        let known = self.methods.borrow().get(&super::key(class)).cloned();
+        let names = known.unwrap_or_else(|| {
+            let mut names: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+            for member in ast::members(class) {
+                let name = match member.kind() {
+                    METHOD_DECL => ast::name_text(&member),
+                    CONSTRUCTOR_DECL => "new".to_string(),
+                    _ => continue,
+                };
+                names.entry(name).or_default().push(member);
+            }
+            let names = Rc::new(names);
+            let mut tables = self.methods.borrow_mut();
+            tables.insert(super::key(class), Rc::clone(&names));
+            names
+        });
+        names.get(name).cloned().unwrap_or_default()
+    }
+
     fn declared_methods(&self, class: &SyntaxNode, name: Option<&str>) -> Vec<Method> {
         let mut methods = Vec::new();
         let is_interface = ast::is_interface(class);
@@ -236,19 +258,20 @@ impl Types {
             params,
             returns,
         };
-        for member in ast::members(class) {
+        let members: Vec<SyntaxNode> = match name {
+            Some(name) => self.methods_called(class, name),
+            None => ast::members(class)
+                .into_iter()
+                .filter(|member| member.kind() == METHOD_DECL)
+                .collect(),
+        };
+        for member in members {
             let is_constructor = member.kind() == CONSTRUCTOR_DECL;
-            if !is_constructor && member.kind() != METHOD_DECL {
-                continue;
-            }
             let own_name = if is_constructor {
                 "new".to_string()
             } else {
                 ast::name_text(&member)
             };
-            if name.is_some_and(|name| name != own_name) || name.is_none() && is_constructor {
-                continue;
-            }
             let params = if is_constructor && child_node(&member, PARAM_LIST).is_none() {
                 // The compact constructor of a record.
                 ast::params(class)

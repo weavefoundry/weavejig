@@ -5,7 +5,7 @@
 //! shapes names, so that rules do not each index into children.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use weavejig_syntax::{
@@ -342,10 +342,23 @@ pub(crate) fn fields(class: &SyntaxNode) -> Vec<SyntaxNode> {
         .collect()
 }
 
-/// Whether a method is the getter or setter of a field of its class, going
-/// by their names: `getSize()`, `isEmpty()` and `setSize(…)`, or plainly
-/// `size()`. The field may be called `_size` or `m_size`, too.
-pub(crate) fn is_field_accessor(method: &SyntaxNode) -> bool {
+/// The properties that the fields of a class hold, in lower case: `size`
+/// for a field called `size`, `_size` or `m_size`.
+pub(crate) fn properties(class: &SyntaxNode) -> HashSet<String> {
+    let property = |field: &SyntaxNode| {
+        let name = name_text(field);
+        let plain = ["m_", "_"]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix));
+        plain.unwrap_or(&name).to_lowercase()
+    };
+    fields(class).iter().map(property).collect()
+}
+
+/// Whether a method is the getter or setter of one of the `properties` of
+/// its class, going by its name: `getSize()`, `isEmpty()` and
+/// `setSize(…)`, or plainly `size()`.
+pub(crate) fn is_property_accessor(method: &SyntaxNode, properties: &HashSet<String>) -> bool {
     let returned = declared_type(method).map_or("void".to_string(), |ty| compact(&ty));
     let prefixes: &[&str] = match params(method).len() {
         0 if returned == "boolean" => &["get", "is"],
@@ -353,22 +366,12 @@ pub(crate) fn is_field_accessor(method: &SyntaxNode) -> bool {
         1 if returned == "void" => &["set"],
         _ => return false,
     };
-    let Some(class) = owner(method) else {
-        return false;
-    };
     let name = name_text(method);
     let property = prefixes
         .iter()
         .find_map(|prefix| name.strip_prefix(prefix))
         .filter(|rest| rest.starts_with(|first: char| !first.is_lowercase()));
-    let property = property.unwrap_or(&name).to_lowercase();
-    fields(&class).iter().any(|field| {
-        let field = name_text(field);
-        let plain = ["m_", "_"]
-            .iter()
-            .find_map(|prefix| field.strip_prefix(prefix));
-        property == plain.unwrap_or(&field).to_lowercase()
-    })
+    properties.contains(&property.unwrap_or(&name).to_lowercase())
 }
 
 /// The imports of a compilation unit.

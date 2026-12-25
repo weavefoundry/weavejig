@@ -143,19 +143,17 @@ fn connected_pairs(types: &Types, class: &SyntaxNode) -> (usize, usize) {
             users.entry(*field).or_default().push(method);
         }
     }
-    let connected: usize = used
-        .iter()
-        .enumerate()
-        .map(|(method, fields)| {
-            let others: HashSet<usize> = fields
-                .iter()
-                .flat_map(|field| &users[field])
-                .copied()
-                .filter(|other| *other > method)
-                .collect();
-            others.len()
-        })
-        .sum();
+    // For each method, the last one it was found to be connected with.
+    let mut last_with = vec![usize::MAX; methods.len()];
+    let mut connected = 0;
+    for (method, fields) in used.iter().enumerate() {
+        for other in fields.iter().flat_map(|field| &users[field]) {
+            if *other > method && last_with[*other] != method {
+                last_with[*other] = method;
+                connected += 1;
+            }
+        }
+    }
     let count = methods.len();
     (connected, count * count.saturating_sub(1) / 2)
 }
@@ -232,9 +230,10 @@ impl Rule for DataClass {
                     .count()
             })
             .sum();
+        let properties = ast::properties(node);
         let (mut accessors, mut visible, mut working) = (0, 0, 0);
         for method in members.iter().filter(|m| m.kind() == METHOD_DECL) {
-            let is_accessor = ast::is_field_accessor(method);
+            let is_accessor = ast::is_property_accessor(method, &properties);
             accessors += usize::from(is_accessor);
             if !ast::has_modifier(method, PRIVATE_KW) {
                 visible += 1;
