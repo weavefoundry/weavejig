@@ -50,6 +50,20 @@ pub struct Report {
     pub failed: BTreeSet<usize>,
 }
 
+impl Report {
+    /// Checkstyle's report without the files whose findings cannot be
+    /// trusted: when a check crashes on a file, what the others found in
+    /// that file so far is reported for the next one.
+    fn without_spills(mut self) -> Report {
+        self.failed = self
+            .failed
+            .iter()
+            .flat_map(|file| [*file, file + 1])
+            .collect();
+        self
+    }
+}
+
 pub struct Settings<'a> {
     /// Reuse a reference tool's earlier output for the same checks and files.
     pub use_cache: bool,
@@ -692,7 +706,7 @@ fn checkstyle_report(
         merged.failed.extend(report.failed);
     }
     merged.violations.sort();
-    Ok(Ok(merged))
+    Ok(Ok(merged.without_spills()))
 }
 
 /// Share of diagnostics on which WeaveJig and Checkstyle agree by rule and
@@ -982,9 +996,11 @@ pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>)
     // WeaveJig's side: each module, converted.
     let mut rules_scores = Vec::new();
     let mut mismatches = Vec::new();
-    for (variant, report) in variants.iter().zip(&reports) {
+    for (variant, report) in variants.iter().zip(reports) {
         let (check, properties) = **variant;
-        let report = report.as_ref().expect("every setting has a report by now");
+        let report = report
+            .expect("every setting has a report by now")
+            .without_spills();
         let meta = rule_for_check[check];
         let label: &'static str = Box::leak(variant_label(check, properties).into_boxed_str());
         let config = modules_config(&[(check, module_xml(check, properties))]);
@@ -1011,7 +1027,7 @@ pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>)
             PART,
             &sources,
             name.clone(),
-            report,
+            &report,
             &rule_for,
             &rules.with_suppression_names(SuppressionNames::NONE),
             None,
@@ -1485,7 +1501,7 @@ pub fn takeover(
             },
         )
     })? {
-        Ok(report) => report,
+        Ok(report) => report.without_spills(),
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
@@ -1798,11 +1814,18 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
     };
 
     // PMD does not run the rules for old versions of Java on this code.
-    let rule_for = mirrored(|meta| {
+    let mut rule_for = mirrored(|meta| {
         meta.pmd
             .filter(|_| settings.wants(meta) && !meta.old_java)
             .map(|rule| rule.name)
     });
+    let left_out = if settings.only_rules.is_empty() {
+        let all = rule_for.len();
+        rule_for.retain(|_, meta| !NEEDS_JUNIT.contains(&meta.id));
+        all - rule_for.len()
+    } else {
+        0
+    };
     if rule_for.is_empty() {
         return Ok(Score::unavailable(PART, name, "has no such rule"));
     }
@@ -1813,7 +1836,7 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
     let rules = rule_set(&rule_for, SuppressionNames::PMD)?;
-    Ok(compare(
+    let mut score = compare(
         sources,
         name,
         &report,
@@ -1821,8 +1844,23 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         &rules,
         LineMatch::Within,
         settings,
-    ))
+    );
+    if left_out > 0 {
+        score.detail.push_str(&format!(
+            "; {left_out} rules left out, which PMD needs JUnit for"
+        ));
+    }
+    Ok(score)
 }
+
+/// Rules that report nothing in PMD unless the libraries that define the
+/// assertions are on its class path. They are only scored when asked for by
+/// name.
+const NEEDS_JUNIT: [&str; 3] = [
+    "assert-equals-argument-order",
+    "simplifiable-test-assertion",
+    "unit-test-assertions-should-include-message",
+];
 
 /// How much of what PMD's `quickstart` ruleset reports comes from rules
 /// WeaveJig has a rule for. `quickstart` is the ruleset PMD's documentation

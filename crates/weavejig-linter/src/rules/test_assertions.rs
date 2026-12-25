@@ -164,7 +164,8 @@ fn asserted(types: &Types, call: &SyntaxNode, message_first: bool) -> Option<Vec
     if args.len() == expected + 1 {
         let message = args.remove(if message_first { 0 } else { expected });
         // It may be how much two numbers may differ, too.
-        let is_message = message.kind() == LAMBDA_EXPR || types.of(&message).is_string();
+        let is_message =
+            expected == 1 || message.kind() == LAMBDA_EXPR || types.of(&message).is_string();
         if !is_message {
             return None;
         }
@@ -352,13 +353,14 @@ impl Rule for AssertionsShouldIncludeMessage {
         let types = ctx.types();
         // The assertions, with how many arguments they take besides a
         // message.
-        const PLAIN: [(&str, usize); 9] = [
+        const PLAIN: [(&str, usize); 10] = [
             ("fail", 0),
             ("assertTrue", 1),
             ("assertFalse", 1),
             ("assertNull", 1),
             ("assertNotNull", 1),
             ("assertEquals", 2),
+            ("assertArrayEquals", 2),
             ("assertSame", 2),
             ("assertNotSame", 2),
             ("assertThat", 2),
@@ -371,7 +373,7 @@ impl Rule for AssertionsShouldIncludeMessage {
                 .any(|(plain, count)| *plain == name && *count == args.len());
             // `assertEquals(1.0, x, 0.1)`: how much the two may differ.
             let has_delta = || {
-                name == "assertEquals"
+                matches!(name, "assertEquals" | "assertArrayEquals")
                     && matches!(&args[..], [first, _, delta]
                         if types.of(delta).is_numeric()
                             && !(message_first && types.of(first).is_string()))
