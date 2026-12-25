@@ -67,6 +67,9 @@ pub struct FixOutcome {
     /// Diagnostics that remain in the fixed text. None of them has a fix that
     /// could still be applied.
     pub remaining: Vec<Diagnostic>,
+    /// The rules whose fixes were left out because the code would no longer
+    /// parse with them. There should not be any.
+    pub breaking: Vec<&'static str>,
 }
 
 /// Lints `text` and applies fixes until none are left to apply.
@@ -82,6 +85,7 @@ pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome
     // Every text so far, with the rules that then changed it.
     let mut history: Vec<(String, BTreeSet<&'static str>)> = Vec::new();
     let mut overruled: BTreeSet<&'static str> = BTreeSet::new();
+    let mut breaking = Vec::new();
     for pass in 0.. {
         let mut diagnostics = lint(Source::new(&text, path), rules);
         for diagnostic in &mut diagnostics {
@@ -95,6 +99,7 @@ pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome
                 text,
                 fixed,
                 remaining: diagnostics,
+                breaking,
             };
         }
         let fixing: BTreeSet<&'static str> = diagnostics
@@ -105,23 +110,21 @@ pub fn fix_all<'a>(source: impl Into<Source<'a>>, rules: &RuleSet) -> FixOutcome
         // A fix must never break the code. If one does, its rule is left out.
         if !weavejig_syntax::parse(&next).is_ok() {
             debug_assert!(false, "a lint fix produced code that does not parse");
-            let breaking: Vec<&'static str> = fixing
-                .iter()
-                .copied()
-                .filter(|rule| {
-                    let alone: Vec<Diagnostic> = diagnostics
-                        .iter()
-                        .filter(|diagnostic| diagnostic.rule == *rule)
-                        .cloned()
-                        .collect();
-                    !weavejig_syntax::parse(&apply_fixes(&text, &alone).0).is_ok()
-                })
-                .collect();
-            if breaking.is_empty() {
-                overruled.extend(fixing);
-            } else {
-                overruled.extend(breaking);
+            let breaks = |rule: &&'static str| {
+                let alone: Vec<Diagnostic> = diagnostics
+                    .iter()
+                    .filter(|diagnostic| diagnostic.rule == *rule)
+                    .cloned()
+                    .collect();
+                !weavejig_syntax::parse(&apply_fixes(&text, &alone).0).is_ok()
+            };
+            let mut found: Vec<&'static str> = fixing.iter().copied().filter(breaks).collect();
+            if found.is_empty() {
+                // They only do it together.
+                found.extend(fixing);
             }
+            overruled.extend(&found);
+            breaking.extend(found);
             continue;
         }
         history.push((std::mem::replace(&mut text, next), fixing));

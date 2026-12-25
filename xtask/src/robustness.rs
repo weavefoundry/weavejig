@@ -181,31 +181,32 @@ fn linting(source: Source<'_>, rules: &RuleSet) -> Vec<String> {
     // Each rule by itself, then all of them, which may undo each other.
     for rule in fixable {
         let alone = RuleSet::from_selection(Some(&[rule.to_string()]), &[]);
-        let Ok(alone) = alone else {
-            continue;
-        };
-        match catch_unwind(AssertUnwindSafe(|| left_to_fix(source, &alone))) {
-            Ok(left) if left.is_empty() => {}
-            Ok(_) => found.push(format!("fixes of {rule} alone do not come to an end")),
-            Err(_) => found.push(format!("fixes of {rule} alone break the code")),
+        if let Ok(alone) = alone {
+            fixing(
+                source,
+                &alone,
+                &format!("fixes of {rule} alone"),
+                &mut found,
+            );
         }
     }
-    let left = left_to_fix(source, rules);
-    if !left.is_empty() {
-        found.push(format!("fixes do not come to an end: {}", left.join(", ")));
-    }
+    fixing(source, rules, "fixes of all rules", &mut found);
     found
 }
 
-/// The rules that still offer fixes once all have been applied.
-fn left_to_fix(source: Source<'_>, rules: &RuleSet) -> Vec<&'static str> {
-    let mut left: Vec<&str> = fix_all(source, rules)
-        .remaining
-        .iter()
-        .filter(|diagnostic| diagnostic.fix.is_some())
-        .map(|diagnostic| diagnostic.rule)
-        .collect();
-    left.sort_unstable();
-    left.dedup();
-    left
+/// Applies the fixes of `rules`, and notes if they break the code or if
+/// there are always more of them.
+fn fixing(source: Source<'_>, rules: &RuleSet, what: &str, found: &mut Vec<String>) {
+    // In a debug build, a fix that breaks the code panics.
+    let Ok(outcome) = catch_unwind(AssertUnwindSafe(|| fix_all(source, rules))) else {
+        found.push(format!("{what} break the code"));
+        return;
+    };
+    if !outcome.breaking.is_empty() {
+        let breaking = outcome.breaking.join(", ");
+        found.push(format!("{what} break the code: {breaking}"));
+    }
+    if fix_all(Source::new(&outcome.text, source.path), rules).text != outcome.text {
+        found.push(format!("{what} do not come to an end"));
+    }
 }

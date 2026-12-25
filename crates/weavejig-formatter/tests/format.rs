@@ -478,3 +478,11 @@ fn imports_with_comments_in_them_stay() {
          class A {\n  List x;\n}\n"
     );
 }
+
+#[test]
+fn paragraph_marks_do_not_pile_up_in_code_tags() {
+    let text = "class A {\n  /**\n   * First. {@code x\n   *\n   * text}\n   */\n  int a;\n}\n";
+    let once = fmt(text);
+    assert!(once.contains("<p>text}"));
+    assert_eq!(fmt(&once), once);
+}
