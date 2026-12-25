@@ -19,3 +19,7 @@ weavejig migrate checkstyle.xml --property config_loc=config/checkstyle   # what
 - What has no counterpart is listed on standard error, one note each: checks without a rule, checks of files that are not Java, PMD rules that need the types of the whole program, properties without an option, suppressions by line or by message. Nothing is dropped silently.
 
 The result selects exactly the rules the configuration asked for, so it is also where to see what WeaveJig would not check that the other tool did.
+
+## From google-java-format
+
+There is nothing to convert: `weavejig format` writes what google-java-format does, and `[format] style = "aosp"` what its `--aosp` does. When a codebase is formatted for the first time, run `weavejig format` twice before turning on `format --check`: like google-java-format, it still changes a few files the second time, and none after that. [Scoring](scoring.md) says where the two differ.
