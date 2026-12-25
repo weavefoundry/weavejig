@@ -12,7 +12,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Error, Result, anyhow};
 use similar::TextDiff;
 
 /// Nothing to report.
@@ -31,15 +31,28 @@ fn is_stdin(paths: &[PathBuf]) -> bool {
 }
 
 fn read_stdin() -> Result<String> {
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     std::io::stdin()
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .context("cannot read standard input")?;
-    Ok(text)
+    decode(bytes).context("cannot read standard input")
 }
 
 fn read(path: &Path) -> Result<String> {
-    fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+    let bytes = fs::read(path).map_err(Error::from);
+    bytes
+        .and_then(decode)
+        .with_context(|| format!("cannot read {}", path.display()))
+}
+
+/// The text that a file has as UTF-8, or where it is something else.
+fn decode(bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|error| {
+        let at = error.utf8_error().valid_up_to();
+        let bytes = error.as_bytes();
+        let line = bytes[..at].iter().filter(|byte| **byte == b'\n').count() + 1;
+        anyhow!("it is not UTF-8: byte 0x{:02X} on line {line}", bytes[at])
+    })
 }
 
 fn write(path: &Path, text: &str) -> Result<()> {

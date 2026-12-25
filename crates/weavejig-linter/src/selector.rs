@@ -50,18 +50,23 @@ pub fn mirrors(name: &str, meta: &RuleMeta) -> bool {
     meta.checkstyle_check() == Some(check) || meta.pmd.is_some_and(|rule| rule.name == name)
 }
 
-/// The id of the rule that was most likely meant by `name`, which is none.
-pub fn suggestion(name: &str) -> Option<&'static str> {
+/// What was most likely meant by `name`, which is neither the id of a rule
+/// nor the name of a group.
+pub fn suggestion(name: &str) -> Option<String> {
     let ids = || all_rules().iter().map(|rule| rule.meta());
     if let Some(meta) = ids().find(|meta| mirrors(name, meta)) {
-        return Some(meta.id);
+        return Some(meta.id.to_string());
     }
     let kebab = name.to_ascii_lowercase().replace('_', "-");
+    let categories = ids().filter_map(|meta| Some(format!("{PMD}:{}", meta.pmd?.category)));
     ids()
-        .map(|meta| (distance(&kebab, meta.id), meta.id))
+        .map(|meta| meta.id.to_string())
+        .chain([CHECKSTYLE.to_string()])
+        .chain(categories)
+        .map(|known| (distance(&kebab, &known), known))
         .min()
-        .filter(|(distance, id)| distance * 4 <= id.len())
-        .map(|(_, id)| id)
+        .filter(|(distance, known)| distance * 4 <= known.len())
+        .map(|(_, known)| known)
 }
 
 /// How many letters have to be put in, taken out or replaced to get from `a`
@@ -103,11 +108,14 @@ mod tests {
 
     #[test]
     fn suggestions() {
-        assert_eq!(suggestion("MagicNumber"), Some("magic-number"));
-        assert_eq!(suggestion("MagicNumberCheck"), Some("magic-number"));
-        assert_eq!(suggestion("GodClass"), Some("god-class"));
-        assert_eq!(suggestion("magic-numbr"), Some("magic-number"));
-        assert_eq!(suggestion("upper_ell"), Some("upper-ell"));
+        let some = |id: &str| Some(id.to_string());
+        assert_eq!(suggestion("MagicNumber"), some("magic-number"));
+        assert_eq!(suggestion("MagicNumberCheck"), some("magic-number"));
+        assert_eq!(suggestion("GodClass"), some("god-class"));
+        assert_eq!(suggestion("magic-numbr"), some("magic-number"));
+        assert_eq!(suggestion("upper_ell"), some("upper-ell"));
+        assert_eq!(suggestion("pmd:error-prone"), some("pmd:errorprone"));
+        assert_eq!(suggestion("PMD:Design"), some("pmd:design"));
         assert_eq!(suggestion("something-else"), None);
         assert_eq!(suggestion(""), None);
     }
