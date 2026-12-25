@@ -1,9 +1,12 @@
 //! Rules about exceptions: which to throw, which to catch, and what a
 //! `catch` should do with what it caught.
 
+use std::collections::HashSet;
+
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Shared: the shape of `try` and `throw` ----------------------------------
@@ -921,6 +924,43 @@ impl Rule for SignatureDeclareThrowsException {
     }
 }
 
+/// Nobody has to handle an unchecked exception, so `throws` does nothing for
+/// it that `@throws` in the documentation does not do better.
+pub(crate) struct AvoidUncheckedExceptionsInSignatures;
+
+static UNCHECKED_META: RuleMeta = RuleMeta::new(
+    "avoid-unchecked-exceptions-in-signatures",
+    "methods and constructors should not declare unchecked exceptions",
+)
+.pmd("design", "AvoidUncheckedExceptionsInSignatures")
+.opt_in();
+
+impl Rule for AvoidUncheckedExceptionsInSignatures {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNCHECKED_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROWS_CLAUSE]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        for ty in declared_exceptions(node) {
+            if types.is_a(&types.written(&ty), "java.lang.RuntimeException") {
+                out.push(Diagnostic::new(
+                    &UNCHECKED_META,
+                    ty.text_range(),
+                    format!(
+                        "`{}` is unchecked; say when it is thrown with `@throws` instead",
+                        scope::type_text(&ty)
+                    ),
+                ));
+            }
+        }
+    }
+}
+
 /// Whether `written` names the class `qualified` beyond doubt: in full, or
 /// by a simple name that the file imports by itself. A wildcard import of
 /// a library leaves it open what the name is.
@@ -1653,6 +1693,96 @@ impl Rule for PreserveStackTrace {
                     caught.name
                 ),
             ));
+        }
+    }
+}
+
+// --- ExceptionAsFlowControl -------------------------------------------------
+
+/// An exception that is thrown and caught in the same method is a jump to
+/// the `catch` clause, and one that is hard to follow.
+pub(crate) struct ExceptionAsFlowControl;
+
+static FLOW_CONTROL_META: RuleMeta = RuleMeta::new(
+    "exception-as-flow-control",
+    "exceptions should not be thrown just to be caught in the same method",
+)
+.pmd("design", "ExceptionAsFlowControl")
+.opt_in();
+
+/// Whether a clause catches an exception of the type `thrown`: `None`
+/// where too little is known about it.
+fn catches(types: &Types, clause: &SyntaxNode, thrown: &Type) -> Option<bool> {
+    let mut is_certain = true;
+    for ty in caught_types(clause) {
+        let caught = types.written(&ty);
+        // What is not known to be anything else is an exception.
+        let is_exception = || {
+            matches!(
+                caught.class_name(),
+                Some("java.lang.Exception" | "java.lang.Throwable")
+            ) && thrown
+                .class_name()
+                .is_some_and(|name| !name.ends_with("Error"))
+        };
+        match types.is_subtype(thrown, &caught) {
+            Some(true) => return Some(true),
+            None if is_exception() => return Some(true),
+            None => is_certain = false,
+            Some(false) => {}
+        }
+    }
+    is_certain.then_some(false)
+}
+
+/// The clause that catches what a statement throws, within the same method.
+fn caught_by(types: &Types, statement: &SyntaxNode) -> Option<SyntaxNode> {
+    let thrown = types.of(&thrown(statement)?);
+    let mut inner = statement.clone();
+    while let Some(node) = inner.parent() {
+        if matches!(node.kind(), LAMBDA_EXPR | CLASS_BODY) {
+            return None;
+        }
+        // Not from a `catch` or `finally` of the same statement.
+        if node.kind() == TRY_STMT && inner.kind() == BLOCK {
+            for clause in catch_clauses(&node) {
+                if catches(types, &clause, &thrown)? {
+                    if only_rethrows(&clause) {
+                        break;
+                    }
+                    return Some(clause);
+                }
+            }
+        }
+        inner = node;
+    }
+    None
+}
+
+impl Rule for ExceptionAsFlowControl {
+    fn meta(&self) -> &'static RuleMeta {
+        &FLOW_CONTROL_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let throws = ctx
+            .root
+            .descendants()
+            .filter(|node| node.kind() == THROW_STMT);
+        let mut reported: HashSet<SyntaxNode> = HashSet::new();
+        for statement in throws {
+            let Some(clause) = caught_by(ctx.types(), &statement) else {
+                continue;
+            };
+            let head = catch_head(&clause);
+            let line = ctx.first_line(&statement);
+            if reported.insert(clause) {
+                out.push(Diagnostic::new(
+                    &FLOW_CONTROL_META,
+                    head,
+                    format!("this catches the exception thrown on line {line}, like a `goto`"),
+                ));
+            }
         }
     }
 }

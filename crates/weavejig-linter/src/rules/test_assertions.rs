@@ -1,4 +1,4 @@
-//! What tests assert with, as PMD has it.
+//! What tests assert with, and what they pass to it, as PMD has it.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -266,35 +266,26 @@ impl Rule for SimplifiableTestAssertion {
     }
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        let mut origins = Origins::new(ctx.root);
-        let calls = ctx
-            .root
-            .descendants()
-            .filter(|node| node.kind() == METHOD_CALL);
-        for call in calls {
-            check_assertion(&call, &mut origins, ctx.types(), out);
-        }
+        const NAMES: [&str; 4] = [
+            "assertTrue",
+            "assertEquals",
+            "assertFalse",
+            "assertNotEquals",
+        ];
+        for_assertions(ctx, &NAMES, |call, name, class| {
+            check_assertion(call, name, class, ctx.types(), out);
+        });
     }
 }
 
 fn check_assertion(
     node: &SyntaxNode,
-    origins: &mut Origins<'_>,
+    name: &str,
+    (class, message_first): (&'static str, bool),
     types: &Types,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some((name, _)) = ast::call(node) else {
-        return;
-    };
-    let name = name.text();
-    let holds = match name {
-        "assertTrue" | "assertEquals" => true,
-        "assertFalse" | "assertNotEquals" => false,
-        _ => return,
-    };
-    let Some((class, message_first)) = origins.class_of(node, name) else {
-        return;
-    };
+    let holds = matches!(name, "assertTrue" | "assertEquals");
     let better = match asserted(types, node, message_first).as_deref() {
         Some([condition]) => for_condition(types, condition, holds),
         Some([a, b]) => for_equality(types, a, b, holds),
@@ -315,4 +306,161 @@ fn check_assertion(
         node.text_range(),
         message,
     ));
+}
+
+/// Goes through the calls of assertion methods in a file: `check` gets the
+/// call, the name of the method, and the class it comes from.
+fn for_assertions(
+    ctx: &Context<'_>,
+    names: &[&str],
+    mut check: impl FnMut(&SyntaxNode, &str, (&'static str, bool)),
+) {
+    let mut origins = Origins::new(ctx.root);
+    let calls = ctx
+        .root
+        .descendants()
+        .filter(|node| node.kind() == METHOD_CALL);
+    for call in calls {
+        let Some((name, _)) = ast::call(&call) else {
+            continue;
+        };
+        if names.contains(&name.text())
+            && let Some(class) = origins.class_of(&call, name.text())
+        {
+            check(&call, name.text(), class);
+        }
+    }
+}
+
+/// An assertion without a message says which values were wrong, not what
+/// was meant to be right.
+pub(crate) struct AssertionsShouldIncludeMessage;
+
+static MESSAGE_META: RuleMeta = RuleMeta::new(
+    "unit-test-assertions-should-include-message",
+    "test assertions should have a message that says what they check",
+)
+.pmd("bestpractices", "UnitTestAssertionsShouldIncludeMessage")
+.opt_in();
+
+impl Rule for AssertionsShouldIncludeMessage {
+    fn meta(&self) -> &'static RuleMeta {
+        &MESSAGE_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        // The assertions, with how many arguments they take besides a
+        // message.
+        const PLAIN: [(&str, usize); 9] = [
+            ("fail", 0),
+            ("assertTrue", 1),
+            ("assertFalse", 1),
+            ("assertNull", 1),
+            ("assertNotNull", 1),
+            ("assertEquals", 2),
+            ("assertSame", 2),
+            ("assertNotSame", 2),
+            ("assertThat", 2),
+        ];
+        let names = PLAIN.map(|(name, _)| name);
+        for_assertions(ctx, &names, |call, name, (class, message_first)| {
+            let args = ast::call(call).map_or_else(Vec::new, |(_, list)| ast::arguments(&list));
+            let without_message = PLAIN
+                .iter()
+                .any(|(plain, count)| *plain == name && *count == args.len());
+            // `assertEquals(1.0, x, 0.1)`: how much the two may differ.
+            let has_delta = || {
+                name == "assertEquals"
+                    && matches!(&args[..], [first, _, delta]
+                        if types.of(delta).is_numeric()
+                            && !(message_first && types.of(first).is_string()))
+            };
+            if name == "assertThat" && class != "org.junit.Assert" {
+                return;
+            }
+            if without_message || has_delta() {
+                out.push(Diagnostic::new(
+                    &MESSAGE_META,
+                    call.text_range(),
+                    format!("`{name}` without a message does not say what went wrong"),
+                ));
+            }
+        });
+    }
+}
+
+/// `assertEquals(result(), 3)` fails with "expected 7 but was 3", when it
+/// is the 7 that is wrong.
+pub(crate) struct AssertEqualsArgumentOrder;
+
+static ORDER_META: RuleMeta = RuleMeta::new(
+    "assert-equals-argument-order",
+    "`assertEquals` should get the expected value as such, not as the actual one",
+)
+.pmd("errorprone", "AssertEqualsArgumentOrder")
+.opt_in();
+
+/// How sure it is that a value is what a test expects, not what it got.
+fn constancy(types: &Types, value: &SyntaxNode) -> u8 {
+    let is_literal =
+        ast::literal(&ast::unparenthesized(value)).is_some_and(|token| token.kind() != NULL_KW);
+    if is_literal {
+        2
+    } else {
+        types.is_constant(value).into()
+    }
+}
+
+/// The expected and the actual value in a call of `assertEquals`.
+fn expected_and_actual(
+    types: &Types,
+    class: &str,
+    message_first: bool,
+    args: &[SyntaxNode],
+) -> Option<(SyntaxNode, SyntaxNode)> {
+    let first = match args {
+        // Either a message or how much the two may differ is the third.
+        [first, _, third] if message_first => {
+            if types.of(first).is_string() {
+                1
+            } else if types.of(third).is_numeric() {
+                0
+            } else {
+                return None;
+            }
+        }
+        [_, _, _, _] if message_first => 1,
+        _ => 0,
+    };
+    let (a, b) = (args.get(first)?.clone(), args.get(first + 1)?.clone());
+    Some(match class {
+        // Theirs is the other way around.
+        "org.testng.Assert" => (b, a),
+        _ => (a, b),
+    })
+}
+
+impl Rule for AssertEqualsArgumentOrder {
+    fn meta(&self) -> &'static RuleMeta {
+        &ORDER_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        for_assertions(ctx, &["assertEquals"], |call, _, (class, message_first)| {
+            let args = ast::call(call).map_or_else(Vec::new, |(_, list)| ast::arguments(&list));
+            let Some((expected, actual)) = expected_and_actual(types, class, message_first, &args)
+            else {
+                return;
+            };
+            if constancy(types, &actual) > constancy(types, &expected) {
+                out.push(Diagnostic::new(
+                    &ORDER_META,
+                    call.text_range(),
+                    "the expected and the actual value are the wrong way around",
+                ));
+            }
+        });
+    }
 }

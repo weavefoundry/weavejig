@@ -1,0 +1,51 @@
+package a;
+import java.util.*;
+import java.util.function.*;
+import static java.lang.Math.abs;
+class LambdasThatCall2 { String f; LambdasThatCall2 self; LambdasThatCall2[] arr; static final LambdasThatCall2 K = null; final LambdasThatCall2 fin = null; static LambdasThatCall2 st; String in(String a) { return a; } LambdasThatCall2 get() { return this; } static String sm(String a) { return a; }
+ void x(LambdasThatCall2 p) {
+  final LambdasThatCall2 loc = p; LambdasThatCall2 nn = new LambdasThatCall2();
+  Function<String, String> a1 = s -> p.in(s);
+  Function<String, String> a2 = s -> loc.in(s);
+  Function<String, String> a3 = s -> nn.in(s);
+  Function<String, String> a4 = s -> K.in(s);
+  Function<String, String> a5 = s -> fin.in(s);
+  Function<String, String> a6 = s -> self.in(s);
+  Function<String, String> a7 = s -> this.self.in(s);
+  Function<String, String> a8 = s -> this.in(s);
+  Function<String, String> a9 = s -> in(s);
+  Function<String, String> b1 = s -> sm(s);
+  Function<String, Boolean> b2 = s -> "a".equals(s);
+  Function<String, Integer> b3 = s -> s.length();
+  Function<String, String> b4 = s -> arr[0].in(s);
+  Function<String, String> b5 = s -> get().in(s);
+  Function<String, String> b6 = s -> get().self.in(s);
+  Function<String, String> b7 = s -> (p).in(s);
+  Function<String, String> b8 = s -> ((LambdasThatCall2) p).in(s);
+  Function<String, Integer> b9 = s -> (s).length();
+  Function<Object, Integer> c1 = s -> ((String) s).length();
+  Function<String, String> c2 = s -> new LambdasThatCall2().in(s);
+  Function<String, String> c3 = s -> new LambdasThatCall2().self.in(s);
+  Function<String, String> c4 = s -> (true ? p : self).in(s);
+  Function<Integer, Integer> c5 = s -> abs(s);
+  Function<String, String> c6 = s -> LambdasThatCall2.K.in(s);
+  Function<String, String> c7 = s -> st.in(s);
+  Function<String, String> c8 = s -> LambdasThatCall2.st.in(s);
+  Function<String, Boolean> c9 = s -> String.class.isInstance(s);
+  Function<LambdasThatCall2, LambdasThatCall2> d1 = s -> s.self.get();
+  Function<String, String> d2 = s -> LambdasThatCall2.this.in(s);
+  Runnable d3 = new Runnable() { public void run() { Function<String, String> e = s -> in(s); Runnable r = () -> run(); } };
+  Function<String, String> d4 = s -> ((p)).in(s);
+  Runnable d5 = () -> { return; };
+  Function<String, Boolean> d6 = (String s) -> { return "a".equals(s); };
+  Function<LambdasThatCall2, String> d7 = s -> s.in(s.f);
+  BiFunction<LambdasThatCall2, LambdasThatCall2, Boolean> d8 = (s, t) -> s.equals(t);
+  BiFunction<LambdasThatCall2, LambdasThatCall2, Boolean> d9 = (s, t) -> t.equals(t);
+  Function<LambdasThatCall2, Boolean> e1 = s -> s.equals(s);
+  Function<String, Function<String, String>> e2 = t -> s -> p.in(s);
+  Function<int[], Integer> e3 = s -> s.hashCode();
+  Supplier<String> e4 = () -> this.toString();
+  Supplier<Class<?>> e5 = () -> p.getClass();
+  Supplier<String> e6 = () -> sm("a");
+ }
+}

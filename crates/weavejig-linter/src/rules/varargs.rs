@@ -1,4 +1,4 @@
-//! Arrays made for methods that would make them.
+//! What is passed to methods that take any number of arguments.
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node};
 
@@ -93,5 +93,67 @@ impl Rule for UnnecessaryVarargsArrayCreation {
             }
             _ => diagnostic,
         });
+    }
+}
+
+/// `log(names)`, where `log` takes `Object...` and `names` is a
+/// `String[]`: is that to log all names, or one array?
+pub(crate) struct ConfusingArgumentToVarargsMethod;
+
+static CONFUSING_META: RuleMeta = RuleMeta::new(
+    "confusing-argument-to-varargs-method",
+    "an array or `null` for a varargs method should be cast to say what is meant",
+)
+.pmd("errorprone", "ConfusingArgumentToVarargsMethod")
+.opt_in();
+
+impl Rule for ConfusingArgumentToVarargsMethod {
+    fn meta(&self) -> &'static RuleMeta {
+        &CONFUSING_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ARG_LIST]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let args = ast::arguments(node);
+        let (Some(argument), Some(call)) = (args.last(), node.parent()) else {
+            return;
+        };
+        let types = ctx.types();
+        let ty = types.of(argument);
+        let is_null = Types::is_null(argument);
+        if !is_null && !matches!(ty, Type::Array(_)) {
+            return;
+        }
+        let Some(found) = types.resolve(&call, false) else {
+            return;
+        };
+        let method = found.method;
+        let is_whole = method.is_varargs && !found.one_by_one && method.params.len() == args.len();
+        let Some(Type::Array(element)) = method.params.last().filter(|_| is_whole) else {
+            return;
+        };
+        // Whether it could be one of the elements just as well.
+        let is_confusing = if is_null {
+            !element.is_primitive()
+        } else {
+            ty.erased() != element.clone().array().erased()
+                && types.is_subtype(&ty, element) == Some(true)
+        };
+        if is_confusing {
+            let element = match &**element {
+                Type::Infer(_) => Type::object(),
+                element => element.erased(),
+            };
+            out.push(Diagnostic::new(
+                &CONFUSING_META,
+                argument.text_range(),
+                format!(
+                    "is this one argument, or all of them? Cast it to `{element}` or `{element}[]`"
+                ),
+            ));
+        }
     }
 }

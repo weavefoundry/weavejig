@@ -183,3 +183,112 @@ impl Rule for ReplaceEnumerationWithIterator {
         }
     }
 }
+
+/// `Set<String> names; names.contains(42)` compiles, since `contains`
+/// takes any object, and is always false.
+pub(crate) struct CollectionTypeMismatch;
+
+static MISMATCH_META: RuleMeta = RuleMeta::new(
+    "collection-type-mismatch",
+    "a collection should not be asked for something it cannot contain",
+)
+.pmd("errorprone", "CollectionTypeMismatch")
+.opt_in();
+
+/// What the arguments of a method that takes any object are compared to:
+/// for each, the collection class, and which of its type arguments.
+fn looked_for(name: &str) -> &'static [(&'static str, usize)] {
+    const ELEMENT: (&str, usize) = ("java.util.Collection", 0);
+    const KEY: (&str, usize) = ("java.util.Map", 0);
+    const VALUE: (&str, usize) = ("java.util.Map", 1);
+    match name {
+        "contains" => &[ELEMENT, VALUE],
+        "remove" => &[ELEMENT, KEY],
+        "indexOf"
+        | "lastIndexOf"
+        | "removeAll"
+        | "retainAll"
+        | "containsAll"
+        | "removeFirstOccurrence"
+        | "removeLastOccurrence" => &[ELEMENT],
+        "containsKey" | "get" | "getOrDefault" => &[KEY],
+        "containsValue" => &[VALUE],
+        _ => &[],
+    }
+}
+
+/// Whether nothing can be both an `a` and a `b`, going by which extends
+/// which.
+fn are_unrelated(types: &Types, a: &Type, b: &Type) -> bool {
+    types.is_subtype(a, b) == Some(false) && types.is_subtype(b, a) == Some(false)
+}
+
+/// The type of the elements of a collection, or of the keys or values of a
+/// map.
+fn type_argument(types: &Types, ty: &Type, class: &str, index: usize) -> Option<Type> {
+    let found = types.as_super(ty, class)?.args().get(index)?.clone();
+    Some(found.upper()).filter(Type::is_known)
+}
+
+impl Rule for CollectionTypeMismatch {
+    fn meta(&self) -> &'static RuleMeta {
+        &MISMATCH_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some((name, args)) = ast::call(node) else {
+            return;
+        };
+        let expected = looked_for(name.text());
+        let args = ast::arguments(&args);
+        let (Some(argument), Some(receiver)) = (args.first(), ast::receiver(node)) else {
+            return;
+        };
+        if expected.is_empty() {
+            return;
+        }
+        let types = ctx.types();
+        let collection = types.of(&receiver);
+        let Some(found) = types.resolve(node, false) else {
+            return;
+        };
+        let wanted = expected
+            .iter()
+            .find_map(|(class, index)| type_argument(types, &collection, class, *index));
+        let (Some(mut wanted), Some(param)) = (wanted, found.method.params.first()) else {
+            return;
+        };
+        // Not `List.remove(int)`, which takes an index.
+        let mut given = match param {
+            param if param.is_class("java.lang.Object") => types.of(argument).boxed(),
+            param if param.is_class("java.util.Collection") => {
+                let ty = types.of(argument);
+                match type_argument(types, &ty, "java.util.Collection", 0) {
+                    Some(element) => element,
+                    None => return,
+                }
+            }
+            _ => return,
+        };
+        // `map.remove(key, value)`.
+        if let ("remove", [_, value]) = (name.text(), &args[..])
+            && !are_unrelated(types, &given, &wanted)
+        {
+            let Some(of_map) = type_argument(types, &collection, "java.util.Map", 1) else {
+                return;
+            };
+            (given, wanted) = (types.of(value).boxed(), of_map);
+        }
+        if given.is_known() && are_unrelated(types, &given, &wanted) {
+            out.push(Diagnostic::new(
+                &MISMATCH_META,
+                node.text_range(),
+                format!("this looks for a `{given}` where there can only be a `{wanted}`"),
+            ));
+        }
+    }
+}

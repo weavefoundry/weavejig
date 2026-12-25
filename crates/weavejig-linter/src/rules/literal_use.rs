@@ -444,3 +444,43 @@ impl Rule for InsecureCryptoIv {
         );
     }
 }
+
+// --- DoNotHardCodeSDCard ----------------------------------------------------
+
+/// Where an Android device keeps its external storage differs between
+/// devices: `Environment.getExternalStorageDirectory()` knows.
+pub(crate) struct DoNotHardCodeSdCard;
+
+static SD_CARD_META: RuleMeta = RuleMeta::new(
+    "do-not-hard-code-sd-card",
+    "the path of an Android device's external storage should not be written into the code",
+)
+.pmd("errorprone", "DoNotHardCodeSDCard")
+.opt_in();
+
+impl Rule for DoNotHardCodeSdCard {
+    fn meta(&self) -> &'static RuleMeta {
+        &SD_CARD_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // Few files have one.
+        if !ctx.text.contains("/sdcard") {
+            return;
+        }
+        let paths = ctx
+            .root
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| {
+                token.kind() == STRING_LITERAL && token.text().starts_with("\"/sdcard")
+            });
+        out.extend(paths.map(|path| {
+            Diagnostic::new(
+                &SD_CARD_META,
+                path.text_range(),
+                "ask the environment for the path of the external storage".to_string(),
+            )
+        }));
+    }
+}

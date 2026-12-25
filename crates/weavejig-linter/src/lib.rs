@@ -97,22 +97,10 @@ pub const CHECKSTYLE_OTHER_FILE_CHECKS: [&str; 3] =
 /// they report is a syntax error. Sorted.
 pub const PMD_KEYWORD_RULES: [&str; 2] = ["AvoidAssertAsIdentifier", "AvoidEnumAsIdentifier"];
 
-/// PMD's rules that cannot be decided from one file's syntax: they need the
-/// types of expressions, the members of classes in other files, or how
-/// values flow through a method. Type-aware analysis is not something
-/// WeaveJig does, so the linter has no rules for them. Sorted.
-pub const PMD_TYPE_RULES: [&str; 10] = [
-    "AvoidUncheckedExceptionsInSignatures",
-    "CloseResource",
-    "CompareObjectsWithEquals",
-    "DoNotUseThreads",
-    "ExceptionAsFlowControl",
-    "LambdaCanBeMethodReference",
-    "MissingOverride",
-    "PrematureDeclaration",
-    "UnitTestAssertionsShouldIncludeMessage",
-    "UnnecessaryInterfaceDeclaration",
-];
+/// PMD's rules that cannot be decided well from one file: what
+/// `LawOfDemeter` reports hangs on the classes of other files and on how
+/// PMD follows values through a method. Sorted.
+pub const PMD_TYPE_RULES: [&str; 1] = ["LawOfDemeter"];
 
 /// The rule id used for lexical and syntax errors.
 pub const SYNTAX_ERROR: &str = "syntax-error";
