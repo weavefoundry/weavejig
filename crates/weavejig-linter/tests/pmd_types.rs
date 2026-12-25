@@ -462,6 +462,10 @@ fn lines_with(rule: &str, options: &[(&str, RawValue)], text: &str) -> Vec<u32> 
         .collect()
 }
 
+fn list(items: &[&str]) -> RawValue {
+    RawValue::List(items.iter().map(ToString::to_string).collect())
+}
+
 #[test]
 fn threads_in_applications() {
     let text = "\
@@ -496,6 +500,76 @@ class ShopBean implements SessionBean { }
     for (rule, expected) in rules {
         assert_eq!(lines(rule, text), expected, "{rule}");
     }
+}
+
+#[test]
+fn messages_of_assertions() {
+    let text = "\
+import static org.junit.Assert.*;
+import org.junit.jupiter.api.Assertions;
+class CTest {
+  void a(int x) {
+    assertEquals(1, x);
+    assertEquals(\"x\", 1, x);
+    assertTrue(x > 1);
+    Assertions.assertEquals(1, x);
+    Assertions.assertEquals(1, x, \"x\");
+    assertUnknown(x);
+  }
+  void b(int x) {
+    assertEquals(x, 1);
+    assertEquals(x, x);
+    assertEquals(\"x\", x, 1);
+    Assertions.assertEquals(x, 1);
+    Assertions.assertEquals(1, x);
+  }
+}
+";
+    let rule = "unit-test-assertions-should-include-message";
+    assert_eq!(lines(rule, text), [5, 7, 8, 13, 14, 16, 17]);
+    assert_eq!(lines("assert-equals-argument-order", text), [13, 15, 16]);
+}
+
+#[test]
+fn signatures_and_supertypes() {
+    let text = "\
+import java.util.*;
+class C extends ArrayList<String> implements List<String>, Runnable {
+  public void run() { }
+  void a() throws IllegalStateException, java.io.IOException { }
+  void b() throws Unknown, Mine { }
+  static class Mine extends RuntimeException { }
+  @Override public int size() { return 0; }
+  public boolean equals(Object other) { return true; }
+  public boolean equals(C other) { return true; }
+}
+class D extends Unknown { public void run() { } }
+";
+    let rule = "avoid-unchecked-exceptions-in-signatures";
+    assert_eq!(lines(rule, text), [4, 5]);
+    assert_eq!(lines("unnecessary-interface-declaration", text), [2]);
+    let rule = "missing-override-pmd";
+    assert_eq!(lines(rule, text), [3, 8]);
+    let fixed = fixed(rule, text);
+    assert!(
+        fixed.contains("  @Override\n  public void run() { }"),
+        "{fixed}"
+    );
+}
+
+#[test]
+fn exceptions_caught_where_they_are_thrown() {
+    let text = "\
+import java.io.*;
+class C {
+  void a() { try { throw new FileNotFoundException(); } catch (IOException e) { log(e); } }
+  void b() throws Exception { try { throw new IOException(); } catch (IOException e) { throw e; } }
+  void c() throws Exception { try { throw new Exception(); } catch (IOException e) { log(e); } }
+  void d() { try { run(() -> { throw new IllegalStateException(); }); } catch (RuntimeException e) { log(e); } }
+  void e() throws Exception { try { run(null); } catch (RuntimeException e) { throw new Exception(e); } catch (Exception e) { log(e); } }
+}
+";
+    assert_eq!(lines("exception-as-flow-control", text), [3]);
 }
 
 #[test]

@@ -2,8 +2,9 @@ use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_t
 
 use crate::ast;
 use crate::javadoc;
+use crate::layout::{indentation, line_break};
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta};
+use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
 
 /// A method documented with `{@inheritDoc}` overrides something, so it
 /// should say so with `@Override`, and let the compiler check it.
@@ -57,5 +58,55 @@ impl Rule for MissingOverride {
             "method documented with `{@inheritDoc}` should be annotated `@Override`"
         };
         out.push(Diagnostic::new(&META, first.text_range(), message));
+    }
+}
+
+/// With `@Override`, the compiler tells when a method no longer overrides
+/// what it was meant to, and a reader that it does.
+pub(crate) struct MissingOverridePmd;
+
+static PMD_META: RuleMeta = RuleMeta::new(
+    "missing-override-pmd",
+    "methods that override another should be annotated `@Override`",
+)
+.pmd("bestpractices", "MissingOverride")
+.fixable()
+.opt_in();
+
+impl Rule for MissingOverridePmd {
+    fn meta(&self) -> &'static RuleMeta {
+        &PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if ast::has_annotation(node, "Override") || !ctx.types().overrides(node) {
+            return;
+        }
+        let (Some(name), Some(first)) = (ast::name(node), first_token(node)) else {
+            return;
+        };
+        let start = first.text_range().start();
+        let indentation = indentation(ctx.text, start);
+        let is_first_on_line = ctx.column(start) as usize == indentation.chars().count() + 1;
+        let annotation = if is_first_on_line {
+            format!("@Override{}", line_break(ctx.text, start))
+        } else {
+            "@Override ".to_string()
+        };
+        out.push(
+            Diagnostic::new(
+                &PMD_META,
+                name.text_range(),
+                format!(
+                    "`{}` overrides a method and should be annotated `@Override`",
+                    name.text()
+                ),
+            )
+            .with_fix("add `@Override`", vec![Edit::insert(start, annotation)]),
+        );
     }
 }

@@ -4,6 +4,7 @@
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::Type;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Where a diagnostic about a declaration goes: its name.
@@ -2127,6 +2128,73 @@ impl Rule for TypeNameMismatch {
                 name_range(node),
                 format!("top-level type `{name}` should be in a file called `{name}.java`"),
             ));
+        }
+    }
+}
+
+/// A class has the interfaces of its superclass and of its other
+/// interfaces anyway.
+pub(crate) struct UnnecessaryInterfaceDeclaration;
+
+static INTERFACE_META: RuleMeta = RuleMeta::new(
+    "unnecessary-interface-declaration",
+    "a class should not name an interface that another of its supertypes has",
+)
+.pmd("codestyle", "UnnecessaryInterfaceDeclaration")
+.opt_in();
+
+impl Rule for UnnecessaryInterfaceDeclaration {
+    fn meta(&self) -> &'static RuleMeta {
+        &INTERFACE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        let supertypes: Vec<(SyntaxNode, Type)> = node
+            .children()
+            .filter(|clause| matches!(clause.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
+            .flat_map(|clause| clause.children().collect::<Vec<_>>())
+            .filter(|ty| ast::is_type(ty.kind()))
+            .map(|node| {
+                let ty = types.written(&node);
+                (node, ty)
+            })
+            .collect();
+        for (index, (written, interface)) in supertypes.iter().enumerate() {
+            let is_superclass = node.kind() == CLASS_DECL
+                && written
+                    .parent()
+                    .is_some_and(|clause| clause.kind() == EXTENDS_CLAUSE);
+            let Some(name) = interface.class_name() else {
+                continue;
+            };
+            // Being serializable is worth saying again.
+            if is_superclass || name == "java.io.Serializable" {
+                continue;
+            }
+            let provider = supertypes.iter().enumerate().find(|(other, (_, ty))| {
+                *other != index
+                    && ty.class_name() != Some(name)
+                    && types.as_super(ty, name).is_some_and(|provided| {
+                        // The raw interface is less than what is there.
+                        interface.args().is_empty() || provided == *interface
+                    })
+            });
+            if let Some((_, (provider, _))) = provider {
+                out.push(Diagnostic::new(
+                    &INTERFACE_META,
+                    written.text_range(),
+                    format!(
+                        "`{}` is already provided by `{}`",
+                        scope::type_text(written),
+                        scope::type_text(provider)
+                    ),
+                ));
+            }
         }
     }
 }

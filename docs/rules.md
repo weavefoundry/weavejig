@@ -24,6 +24,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`array-is-stored-directly`](#array-is-stored-directly) | PMD ArrayIsStoredDirectly |  |  |
 | [`array-trailing-comma`](#array-trailing-comma) | Checkstyle ArrayTrailingComma |  |  |
 | [`array-type-style`](#array-type-style) | Checkstyle ArrayTypeStyle, PMD CStyleArrayDeclaration | yes | yes |
+| [`assert-equals-argument-order`](#assert-equals-argument-order) | PMD AssertEqualsArgumentOrder |  |  |
 | [`assert-statement-in-test`](#assert-statement-in-test) | PMD AssertStatementInTest |  |  |
 | [`assignment-in-operand`](#assignment-in-operand) | PMD AssignmentInOperand |  |  |
 | [`assignment-to-non-final-static`](#assignment-to-non-final-static) | PMD AssignmentToNonFinalStatic |  |  |
@@ -66,6 +67,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`avoid-throwing-new-instance-of-same-exception`](#avoid-throwing-new-instance-of-same-exception) | PMD AvoidThrowingNewInstanceOfSameException |  |  |
 | [`avoid-throwing-null-pointer-exception`](#avoid-throwing-null-pointer-exception) | PMD AvoidThrowingNullPointerException |  |  |
 | [`avoid-throwing-raw-exception-types`](#avoid-throwing-raw-exception-types) | PMD AvoidThrowingRawExceptionTypes |  |  |
+| [`avoid-unchecked-exceptions-in-signatures`](#avoid-unchecked-exceptions-in-signatures) | PMD AvoidUncheckedExceptionsInSignatures |  |  |
 | [`avoid-using-hard-coded-ip`](#avoid-using-hard-coded-ip) | PMD AvoidUsingHardCodedIP |  |  |
 | [`avoid-using-native-code`](#avoid-using-native-code) | PMD AvoidUsingNativeCode |  |  |
 | [`avoid-using-octal-values`](#avoid-using-octal-values) | PMD AvoidUsingOctalValues |  |  |
@@ -140,6 +142,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`equals-avoid-null`](#equals-avoid-null) | Checkstyle EqualsAvoidNull |  | yes |
 | [`equals-hash-code`](#equals-hash-code) | Checkstyle EqualsHashCode | yes |  |
 | [`equals-null`](#equals-null) | PMD EqualsNull |  |  |
+| [`exception-as-flow-control`](#exception-as-flow-control) | PMD ExceptionAsFlowControl |  |  |
 | [`excessive-imports`](#excessive-imports) | PMD ExcessiveImports |  |  |
 | [`excessive-parameter-list`](#excessive-parameter-list) | PMD ExcessiveParameterList |  |  |
 | [`excessive-public-count`](#excessive-public-count) | PMD ExcessivePublicCount |  |  |
@@ -279,6 +282,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`missing-null-case-in-switch`](#missing-null-case-in-switch) | Checkstyle MissingNullCaseInSwitch |  |  |
 | [`missing-override`](#missing-override) | Checkstyle MissingOverride | yes |  |
 | [`missing-override-on-record-accessor`](#missing-override-on-record-accessor) | Checkstyle MissingOverrideOnRecordAccessor |  | yes |
+| [`missing-override-pmd`](#missing-override-pmd) | PMD MissingOverride |  | yes |
 | [`missing-serial-version-uid`](#missing-serial-version-uid) | PMD MissingSerialVersionUID |  |  |
 | [`missing-static-method-in-non-instantiatable-class`](#missing-static-method-in-non-instantiatable-class) | PMD MissingStaticMethodInNonInstantiatableClass |  |  |
 | [`missing-switch-default`](#missing-switch-default) | Checkstyle MissingSwitchDefault | yes |  |
@@ -426,6 +430,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`uncommented-empty-method-body`](#uncommented-empty-method-body) | PMD UncommentedEmptyMethodBody |  |  |
 | [`uncommented-main`](#uncommented-main) | Checkstyle UncommentedMain |  |  |
 | [`unconditional-if-statement`](#unconditional-if-statement) | PMD UnconditionalIfStatement |  |  |
+| [`unit-test-assertions-should-include-message`](#unit-test-assertions-should-include-message) | PMD UnitTestAssertionsShouldIncludeMessage |  |  |
 | [`unit-test-contains-too-many-asserts`](#unit-test-contains-too-many-asserts) | PMD UnitTestContainsTooManyAsserts |  |  |
 | [`unit-test-should-include-assert`](#unit-test-should-include-assert) | PMD UnitTestShouldIncludeAssert |  |  |
 | [`unit-test-should-use-after-annotation`](#unit-test-should-use-after-annotation) | PMD UnitTestShouldUseAfterAnnotation |  |  |
@@ -442,6 +447,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
 | [`unnecessary-fully-qualified-type`](#unnecessary-fully-qualified-type) | Checkstyle UnnecessaryFullyQualifiedType |  |  |
 | [`unnecessary-import`](#unnecessary-import) | PMD UnnecessaryImport |  | yes |
+| [`unnecessary-interface-declaration`](#unnecessary-interface-declaration) | PMD UnnecessaryInterfaceDeclaration |  |  |
 | [`unnecessary-modifier`](#unnecessary-modifier) | PMD UnnecessaryModifier |  |  |
 | [`unnecessary-null-check-with-instance-of`](#unnecessary-null-check-with-instance-of) | Checkstyle UnnecessaryNullCheckWithInstanceOf |  | yes |
 | [`unnecessary-parentheses`](#unnecessary-parentheses) | Checkstyle UnnecessaryParentheses |  | yes |
@@ -613,6 +619,10 @@ Array brackets should be on the type, not the variable name.
 | Option | Default | |
 |---|---|---|
 | `java-style` | `true` | whether the brackets belong on the type (`int[] a`); when false, on the name (`int a[]`) |
+
+### assert-equals-argument-order
+
+`assertEquals` should get the expected value as such, not as the actual one.
 
 ### assert-statement-in-test
 
@@ -854,6 +864,10 @@ A `catch` should not only wrap the exception in a new one of the same class.
 ### avoid-throwing-raw-exception-types
 
 `RuntimeException`, `Exception`, `Throwable` and `Error` should not be thrown as they are.
+
+### avoid-unchecked-exceptions-in-signatures
+
+Methods and constructors should not declare unchecked exceptions.
 
 ### avoid-using-hard-coded-ip
 
@@ -1339,6 +1353,10 @@ Classes that override `equals` or `hashCode` should override both.
 ### equals-null
 
 `null` should be tested for with `==`, not `equals`.
+
+### exception-as-flow-control
+
+Exceptions should not be thrown just to be caught in the same method.
 
 ### excessive-imports
 
@@ -2329,6 +2347,10 @@ Methods documented with `{@inheritDoc}` should be annotated `@Override`.
 
 Accessors a record declares itself should be annotated `@Override`.
 
+### missing-override-pmd
+
+Methods that override another should be annotated `@Override`.
+
 ### missing-serial-version-uid
 
 A serializable class should declare its `serialVersionUID`.
@@ -3274,6 +3296,10 @@ Classes should not have a `main` method unless they are meant to be run.
 
 `if` conditions should not be `true` or `false`.
 
+### unit-test-assertions-should-include-message
+
+Test assertions should have a message that says what they check.
+
 ### unit-test-contains-too-many-asserts
 
 A test should not make too many assertions.
@@ -3359,6 +3385,10 @@ Types should be imported, not written with their package.
 ### unnecessary-import
 
 Imports that are unused, repeated or of what is in scope anyway should be removed.
+
+### unnecessary-interface-declaration
+
+A class should not name an interface that another of its supertypes has.
 
 ### unnecessary-modifier
 
