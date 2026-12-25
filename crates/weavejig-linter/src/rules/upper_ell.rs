@@ -11,6 +11,7 @@ static META: RuleMeta = RuleMeta::new(
     "long literals should use an upper-case `L` suffix",
 )
 .checkstyle("UpperEll")
+.pmd("errorprone", "LongLiteralEndingWithLowercaseL")
 .fixable();
 
 impl Rule for UpperEll {

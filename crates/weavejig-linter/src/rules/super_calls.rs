@@ -1,4 +1,4 @@
-//! Rules about `finalize` and `clone`, which share their shape.
+//! Rules about calls of the method that a method overrides.
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
@@ -144,5 +144,135 @@ impl Rule for NoClone {
                 "avoid `clone`: prefer a copy constructor or a factory method",
             ));
         }
+    }
+}
+
+// --- Android ----------------------------------------------------------------------
+
+/// The classes of Android whose methods tell a subclass what happens to it.
+const ANDROID_CLASSES: [&str; 3] = [
+    "android.app.Activity",
+    "android.app.Application",
+    "android.app.Service",
+];
+
+/// Reports a method of an Android class, one of `names`, whose first or
+/// `last` statement is not a call of the method it overrides.
+fn check_super_at(
+    meta: &'static RuleMeta,
+    names: &[&str],
+    last: bool,
+    method: &SyntaxNode,
+    ctx: &Context<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let (Some(name), Some(body)) = (ast::name(method), ast::body(method)) else {
+        return;
+    };
+    if !names.contains(&name.text()) || ast::has_modifier(method, STATIC_KW) {
+        return;
+    }
+    let Some(class) = ast::owner(method).filter(|class| class.kind() == CLASS_DECL) else {
+        return;
+    };
+    let types = ctx.types();
+    let class = types.declared_by(&class);
+    if !ANDROID_CLASSES
+        .iter()
+        .any(|android| types.is_a(&class, android))
+    {
+        return;
+    }
+    let statements = ast::statements(&body);
+    let statement = if last {
+        statements.last()
+    } else {
+        statements.first()
+    };
+    let calls_super = statement
+        .filter(|statement| matches!(statement.kind(), EXPR_STMT | RETURN_STMT))
+        .and_then(|statement| statement.children().next())
+        .is_some_and(|expr| {
+            ast::call(&expr).is_some_and(|(called, _)| called.text() == name.text())
+                && ast::receiver(&expr).is_some_and(|receiver| receiver.kind() == SUPER_EXPR)
+        });
+    if !calls_super {
+        let place = if last { "last" } else { "first" };
+        out.push(Diagnostic::new(
+            meta,
+            name.text_range(),
+            format!(
+                "`{name}` should call `super.{name}` {place}",
+                name = name.text()
+            ),
+        ));
+    }
+}
+
+/// `onCreate` of an Android activity and the like: the class above has to
+/// be ready before its subclass uses it.
+pub(crate) struct CallSuperFirst;
+
+static SUPER_FIRST: RuleMeta = RuleMeta::new(
+    "call-super-first",
+    "a method that starts an Android component should call `super` first",
+)
+.pmd("errorprone", "CallSuperFirst")
+.opt_in();
+
+impl Rule for CallSuperFirst {
+    fn meta(&self) -> &'static RuleMeta {
+        &SUPER_FIRST
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let names = [
+            "onConfigurationChanged",
+            "onCreate",
+            "onPostCreate",
+            "onPostResume",
+            "onRestart",
+            "onRestoreInstanceState",
+            "onResume",
+            "onStart",
+        ];
+        check_super_at(&SUPER_FIRST, &names, false, node, ctx, out);
+    }
+}
+
+/// `onDestroy` of an Android activity and the like: the class above should
+/// still be there while its subclass cleans up.
+pub(crate) struct CallSuperLast;
+
+static SUPER_LAST: RuleMeta = RuleMeta::new(
+    "call-super-last",
+    "a method that ends an Android component should call `super` last",
+)
+.pmd("errorprone", "CallSuperLast")
+.opt_in();
+
+impl Rule for CallSuperLast {
+    fn meta(&self) -> &'static RuleMeta {
+        &SUPER_LAST
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let names = [
+            "finish",
+            "onDestroy",
+            "onPause",
+            "onSaveInstanceState",
+            "onStop",
+            "onTerminate",
+        ];
+        check_super_at(&SUPER_LAST, &names, true, node, ctx, out);
     }
 }

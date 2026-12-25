@@ -46,6 +46,7 @@ pub(crate) struct Facts<'a> {
     parsed_javadocs: RefCell<HashMap<TextSize, Rc<Javadoc<'a>>>>,
     types: OnceCell<HashMap<String, SyntaxNode>>,
     indent: OnceCell<String>,
+    types_of: OnceCell<crate::types::Types>,
     flow: OnceCell<crate::flow::Flow>,
 }
 
@@ -153,6 +154,13 @@ impl<'a> Context<'a> {
                 types
             })
             .get(simple)
+    }
+
+    /// The types of the file's expressions.
+    pub(crate) fn types(&self) -> &'a crate::types::Types {
+        self.facts
+            .types_of
+            .get_or_init(|| crate::types::Types::new(self.root))
     }
 
     /// What becomes of the values given to the file's variables.
