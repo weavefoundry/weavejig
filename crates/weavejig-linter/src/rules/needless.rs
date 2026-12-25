@@ -425,3 +425,54 @@ impl Rule for UselessOverridingMethod {
         }
     }
 }
+
+/// If both branches do the same, either the condition is of no use or one
+/// of the branches was meant to be different.
+pub(crate) struct IdenticalConditionalBranches;
+
+static IDENTICAL_META: RuleMeta = RuleMeta::new(
+    "identical-conditional-branches",
+    "the branches of an `if` or `?:` should not be the same",
+)
+.pmd("errorprone", "IdenticalConditionalBranches")
+.opt_in();
+
+/// The words of a branch, without the braces of any blocks around it and
+/// without empty statements.
+fn words(branch: &SyntaxNode) -> Box<dyn Iterator<Item = String>> {
+    match branch.kind() {
+        BLOCK => Box::new(branch.children().flat_map(|statement| words(&statement))),
+        EMPTY_STMT => Box::new(std::iter::empty()),
+        _ => Box::new(
+            branch
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|token| !token.kind().is_trivia())
+                .map(|token| token.text().to_string()),
+        ),
+    }
+}
+
+impl Rule for IdenticalConditionalBranches {
+    fn meta(&self) -> &'static RuleMeta {
+        &IDENTICAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT, CONDITIONAL_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let mut branches = node.children().skip(1);
+        let (Some(then), Some(otherwise)) = (branches.next(), branches.next()) else {
+            return;
+        };
+        if words(&then).eq(words(&otherwise)) {
+            out.push(Diagnostic::new(
+                &IDENTICAL_META,
+                node.text_range(),
+                "both branches do the same, whatever the condition",
+            ));
+        }
+    }
+}

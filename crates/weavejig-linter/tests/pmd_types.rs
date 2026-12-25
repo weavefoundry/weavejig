@@ -1,0 +1,454 @@
+//! Behaviour of the rules that mirror PMD's and go by the types of
+//! expressions, where it depends on an option or is easy to get wrong.
+
+use weavejig_linter::{RawValue, RuleSet, apply_fixes, lint};
+use weavejig_syntax::LineIndex;
+
+fn rules(rule: &str, options: &[(&str, RawValue)]) -> RuleSet {
+    let mut rules = RuleSet::from_selection(Some(&[rule.to_string()]), &[]).unwrap();
+    for (option, value) in options {
+        rules.set_option(rule, option, value.clone()).unwrap();
+    }
+    rules
+}
+
+/// Lints `text` with one rule and returns the 1-based lines it reports.
+fn lines(rule: &str, text: &str) -> Vec<u32> {
+    let index = LineIndex::new(text);
+    lint(text, &rules(rule, &[]))
+        .iter()
+        .map(|d| {
+            assert_eq!(d.rule, rule);
+            index.line_col(text, d.range.start()).line
+        })
+        .collect()
+}
+
+/// What `text` is once all that one rule reports is fixed.
+fn fixed(rule: &str, text: &str) -> String {
+    apply_fixes(text, &lint(text, &rules(rule, &[]))).0
+}
+
+#[test]
+fn sizes_of_collections() {
+    let text = "\
+import java.util.*;
+class C {
+  boolean a(List<String> l) { return l.size() == 0; }
+  boolean b(Map<String, String> m) { return 0 < m.size(); }
+  boolean c(Set<String> s) { return s.size() > 1; }
+  boolean d(BitSet s) { return s.size() == 0; }
+  boolean isEmpty(List<String> l) { return l.size() < 1; }
+}
+";
+    let rule = "use-collection-is-empty";
+    assert_eq!(lines(rule, text), [3, 4, 7]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("return l.isEmpty(); }"), "{fixed}");
+    assert!(fixed.contains("return !m.isEmpty(); }"), "{fixed}");
+    // It may be what `isEmpty()` calls.
+    assert!(fixed.contains("return l.size() < 1; }"), "{fixed}");
+}
+
+#[test]
+fn diamonds() {
+    let text = "\
+import java.util.*;
+class C<T> {
+  List<String> a = new ArrayList<String>();
+  List<T> b = new ArrayList();
+  Object c = new ArrayList<String>();
+  Iterable<? extends Number> d = new ArrayList<Integer>();
+  int e = new ArrayList<String>().size();
+  void f() { var f = new ArrayList<String>(); }
+  Comparator<T> g = new Comparator<T>() {
+    public int compare(T a, T b) { return 0; }
+  };
+  List<String> h() { return new LinkedList<String>(a); }
+  List<Object> i = new ArrayList(a);
+}
+";
+    let rule = "use-diamond-operator";
+    assert_eq!(lines(rule, text), [3, 4, 5, 6, 9, 12, 13]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("a = new ArrayList<>();"), "{fixed}");
+    assert!(fixed.contains("b = new ArrayList<>();"), "{fixed}");
+    assert!(fixed.contains("return new LinkedList<>(a);"), "{fixed}");
+    // Another type, or one that only newer versions of Java infer.
+    assert!(fixed.contains("c = new ArrayList<String>();"), "{fixed}");
+    assert!(fixed.contains("d = new ArrayList<Integer>();"), "{fixed}");
+    assert!(fixed.contains("g = new Comparator<T>() {"), "{fixed}");
+    assert!(fixed.contains("i = new ArrayList(a);"), "{fixed}");
+}
+
+#[test]
+fn default_character_sets() {
+    let text = "\
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+class C {
+  byte[] a(String s) { return s.getBytes(); }
+  byte[] b(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+  Reader c(InputStream in) { return new InputStreamReader(in); }
+  Reader d(InputStream in) { return new InputStreamReader(in, \"UTF-8\"); }
+  Writer e(Writer out) { return new PrintWriter(out); }
+  Writer f(OutputStream out) { return new PrintWriter(out); }
+  String g(byte[] bytes) { return new String(bytes); }
+  String h(char[] chars) { return new String(chars); }
+}
+";
+    assert_eq!(lines("reliance-on-default-charset", text), [4, 6, 9, 10]);
+}
+
+#[test]
+fn enums_and_switches() {
+    let text = "\
+class C {
+  enum E { A, B }
+  sealed interface S permits X, Y {}
+  record X() implements S {}
+  record Y() implements S {}
+  boolean a(E e) { return e.equals(E.A); }
+  boolean b(String e) { return e.equals(\"A\"); }
+  int c(E e) {
+    return switch (e) { case A -> 1; case B -> 2; default -> 3; };
+  }
+  int d(E e) {
+    return switch (e) { case A -> 1; default -> 3; };
+  }
+  int e(S s) {
+    return switch (s) { case X x -> 1; case Y y -> 2; default -> 3; };
+  }
+  int f(S s) {
+    return switch (s) { case X x when a(null) -> 1; case Y y -> 2; default -> 3; };
+  }
+}
+";
+    assert_eq!(lines("enum-comparison", text), [6]);
+    // A guard may say no.
+    assert_eq!(lines("exhaustive-switch-has-default", text), [9, 15]);
+}
+
+#[test]
+fn interfaces_for_lambdas() {
+    let text = "\
+interface A { void a(); default void b() {} }
+interface B { void a(); void b(); }
+interface C extends B { default void a() {} }
+interface D { boolean equals(Object other); int compare(int a, int b); }
+@FunctionalInterface interface E { void a(); }
+interface F { <T> void a(T t); }
+interface G extends F { <U> void a(U u); }
+";
+    let rule = "implicit-functional-interface";
+    assert_eq!(lines(rule, text), [1, 3, 4, 6, 7]);
+}
+
+#[test]
+fn calendars_for_the_time() {
+    let text = "\
+import java.util.*;
+class C {
+  Date a() { return Calendar.getInstance().getTime(); }
+  Date b() { Calendar c = Calendar.getInstance(); return c.getTime(); }
+  Date c() { Calendar c = Calendar.getInstance(); c.add(1, 1); return c.getTime(); }
+}
+";
+    assert_eq!(lines("avoid-calendar-date-creation", text), [3, 4]);
+}
+
+#[test]
+fn branches_that_are_the_same() {
+    let text = "\
+class C {
+  int a(boolean x) { if (x) { return 1; } else return 1; }
+  int b(boolean x) { if (x) { return 1; } else { return 2; } }
+  int c(boolean x) { return x ? 1 : 1; }
+  int d(boolean x) { if (x) { return 1; } return 1; }
+}
+";
+    assert_eq!(lines("identical-conditional-branches", text), [2, 4]);
+}
+
+#[test]
+fn casts() {
+    let text = "\
+import java.util.*;
+class C {
+  int a(int i) { return (int) i; }
+  double b(int i) { return (double) i / 2; }
+  long c(int i) { long l = (long) i; return l; }
+  int d(char c) { return -(int) c; }
+  void e(Object o) {} void e(String s) {}
+  void f(String s) { e((Object) s); }
+  String g(List<String> l) { return (String) l.get(0); }
+}
+";
+    let rule = "unnecessary-cast";
+    assert_eq!(lines(rule, text), [3, 5, 6, 9]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("{ return i; }"), "{fixed}");
+    assert!(fixed.contains("long l = i;"), "{fixed}");
+    assert!(fixed.contains("{ return l.get(0); }"), "{fixed}");
+}
+
+#[test]
+fn boxing() {
+    let text = "\
+import java.util.*;
+class C {
+  Integer a(int i) { return Integer.valueOf(i); }
+  int b(Integer i) { return i.intValue(); }
+  Object c(int i) { return Long.valueOf(i); }
+  void d(List<Integer> l, int i) { l.remove(Integer.valueOf(i)); }
+  boolean e(Integer i, Integer j) { return i.intValue() == j.intValue(); }
+}
+";
+    let rule = "unnecessary-boxing";
+    // One of the two in the comparison has to stay.
+    assert_eq!(lines(rule, text), [3, 4, 7]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("Integer a(int i) { return i; }"), "{fixed}");
+    assert!(fixed.contains("int b(Integer i) { return i; }"), "{fixed}");
+}
+
+#[test]
+fn arrays_for_varargs() {
+    let text = "\
+import java.util.*;
+class C {
+  List<String> a() { return Arrays.asList(new String[] { \"a\", \"b\" }); }
+  void b(Object... o) { b(new Object[] { null }); b(new Object[] { o, 1 }); }
+  void c(String[] s) { c(new String[] { \"a\" }); }
+}
+";
+    let rule = "unnecessary-varargs-array-creation";
+    assert_eq!(lines(rule, text), [3, 4]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("Arrays.asList(\"a\", \"b\")"), "{fixed}");
+}
+
+#[test]
+fn comments_on_overriding_methods_and_accessors() {
+    let text = "\
+/** A class. */
+public class C implements Comparable<C> {
+  /// The size.
+  private int size;
+  public int getSize() { return size; }
+  public int compareTo(C other) { return 0; }
+  public boolean equals(Object other) { return true; }
+  public int compute() { return 1; }
+  /* Not Javadoc. */
+  protected void walk() {}
+  void rest() {}
+  private static final long serialVersionUID = 1L;
+}
+";
+    let rule = "comment-required";
+    assert_eq!(lines(rule, text), [8, 10]);
+}
+
+#[test]
+fn types_that_should_be_written() {
+    let text = "\
+import java.util.*;
+class C {
+  void m(Map<String, List<Integer>> map) {
+    var a = -1;
+    var b = new C();
+    var c = (String) null;
+    for (var d : map.entrySet()) {}
+    var e = map;
+    java.util.function.Function<String, String> f = (var g) -> g;
+  }
+}
+";
+    let rule = "use-explicit-types";
+    assert_eq!(lines(rule, text), [4, 5, 6, 7, 8]);
+    let allowed = |option: &str, value: RawValue| {
+        let index = LineIndex::new(text);
+        lint(text, &rules(rule, &[(option, value)]))
+            .iter()
+            .map(|d| index.line_col(text, d.range.start()).line)
+            .collect::<Vec<u32>>()
+    };
+    let yes = || RawValue::Bool(true);
+    assert_eq!(allowed("allow-literals", yes()), [5, 6, 7, 8]);
+    assert_eq!(allowed("allow-ctors", yes()), [4, 6, 7, 8]);
+    assert_eq!(allowed("allow-casts", yes()), [4, 5, 7, 8]);
+    assert_eq!(allowed("allow-loop-variable", yes()), [4, 5, 6, 8]);
+    // `Map<String, List<Integer>>`, `Map.Entry<String, List<Integer>>`.
+    let long = "allow-long-type-names";
+    assert_eq!(allowed(long, RawValue::Int(26)), [4, 5, 6]);
+    assert_eq!(allowed(long, RawValue::Int(27)), [4, 5, 6, 8]);
+}
+
+#[test]
+fn declarations_at_the_start() {
+    let text = "\
+class C {
+  C() {
+    super();
+    int b;
+    int a;
+  }
+  void m() {
+    int d;
+    String c;
+    foo();
+    int e;
+    var f = 1;
+  }
+  void n() {
+    int g = 1;
+  }
+}
+";
+    let rule = "local-variable-declaration-should-be-at-start-of-block";
+    assert_eq!(lines(rule, text), [4, 5, 11, 15]);
+    let index = LineIndex::new(text);
+    let options = [
+        ("sort-by", RawValue::Str("name".into())),
+        ("require-before-this-super", RawValue::Bool(false)),
+    ];
+    let found: Vec<u32> = lint(text, &rules(rule, &options))
+        .iter()
+        .map(|d| index.line_col(text, d.range.start()).line)
+        .collect();
+    assert_eq!(found, [5, 9, 11, 15]);
+}
+
+#[test]
+fn assertions_that_fit() {
+    let text = "\
+import static org.junit.jupiter.api.Assertions.*;
+class C {
+  void m(Object a, Object b, boolean c, int i, double d) {
+    assertTrue(a.equals(b), \"message\");
+    assertFalse(!c);
+    assertEquals(null, a, () -> \"message\");
+    assertEquals(true, c);
+    assertEquals(1.0, 2.0, 0.1);
+    assertEquals(1, 1L);
+    assertTrue(i > 1);
+    other.assertTrue(a == b);
+    assertEquals(\"a\", \"b\");
+  }
+}
+";
+    let rule = "simplifiable-test-assertion";
+    assert_eq!(lines(rule, text), [4, 5, 6, 7, 12]);
+    // Those of some other framework are unknown.
+    let other = text.replace("org.junit.jupiter.api.Assertions", "org.x.Checks");
+    assert_eq!(lines(rule, &other), []);
+}
+
+#[test]
+fn assert_in_tests() {
+    let text = "\
+import org.junit.*;
+class C {
+  @Test public void a() { assert true; }
+  @Before public void b() { assert true; }
+  void c() { assert true; }
+  @Test public void d() { run(() -> { assert true; }); }
+}
+";
+    assert_eq!(lines("assert-statement-in-test", text), [3, 4]);
+}
+
+#[test]
+fn super_in_android_classes() {
+    let text = "\
+import android.app.Activity;
+class C extends Activity {
+  void onCreate(Bundle b) { foo(); super.onCreate(b); }
+  void onStart() { super.onStart(); foo(); }
+  void onStop() { super.onStop(); foo(); }
+  void onPause() { foo(); super.onPause(); }
+}
+class D { void onCreate(Bundle b) { foo(); } }
+";
+    assert_eq!(lines("call-super-first", text), [3]);
+    assert_eq!(lines("call-super-last", text), [5]);
+}
+
+#[test]
+fn private_members_used_by_other_classes() {
+    let text = "\
+class C {
+  private int used;
+  private int own;
+  private static final int CONSTANT = 1;
+  private void call() { own = 1; }
+  private C() {}
+  private C(int i) { this(); }
+  class Inner {
+    int a() { call(); new C(1); return used + CONSTANT; }
+  }
+}
+";
+    assert_eq!(lines("accessor-method-generation", text), [2, 5]);
+    assert_eq!(lines("accessor-class-generation", text), [7]);
+}
+
+#[test]
+fn classes_that_do_too_much() {
+    let branches = "if (a > 1 && a < 9) {} ".repeat(23);
+    let text = format!(
+        "\
+class God {{
+  int a, b;
+  Other o;
+  void m() {{ {branches} }}
+  void n() {{ o.x = 1; o.x++; o.getX(); o.setX(o.x); }}
+  int o() {{ return o.y; }}
+  void p() {{}}
+}}
+class Other {{ int x; static int y; int getX() {{ return x; }} void setX(int x) {{}} }}
+"
+    );
+    let rule = "god-class";
+    // `y` is no part of an object.
+    assert_eq!(lines(rule, &text), []);
+    let foreign = text.replace("static int y", "int y");
+    assert_eq!(lines(rule, &foreign), [1]);
+    // Now a third of the pairs of methods share a field.
+    let connected = foreign.replace("{ o.x = 1;", "{ a = 1; o.x = 1;");
+    assert_eq!(lines(rule, &connected), []);
+}
+
+#[test]
+fn classes_that_do_nothing() {
+    let text = "\
+class C {
+  public int a, b;
+  private int _c;
+  int getC() { return _c; }
+  void setC(int c) { _c = c; }
+}
+";
+    let rule = "data-class";
+    assert_eq!(lines(rule, text), [1]);
+    let working = text.replace("  private int _c;", "  private int _c; void work() {}");
+    assert_eq!(lines(rule, &working), []);
+}
+
+#[test]
+fn classes_with_many_types() {
+    let text = "\
+class C {
+  A a; B[] b; java.util.List<A> c; String d; int e; C f;
+  A m(A a) { B b; try { } catch (E e) { } }
+  class D { X x; Y y; Z z; V v; }
+}
+";
+    let rule = "coupling-between-objects";
+    let with_threshold = |threshold| {
+        let rules = rules(rule, &[("threshold", RawValue::Int(threshold))]);
+        lint(text, &rules).len()
+    };
+    assert_eq!(with_threshold(3), 2);
+    assert_eq!(with_threshold(4), 0);
+}

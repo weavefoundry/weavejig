@@ -24,6 +24,7 @@ mod rules;
 mod ruleset;
 mod scope;
 mod suppress;
+mod types;
 mod usages;
 
 use weavejig_syntax::{
@@ -84,11 +85,10 @@ pub fn layout_token(checkstyle: &str) -> Option<&'static str> {
 pub const CHECKSTYLE_OTHER_FILE_CHECKS: [&str; 3] =
     ["OrderedProperties", "Translation", "UniqueProperties"];
 
-/// PMD rules without a rule of their own for which another rule does
-/// nearly the same: what `weavejig migrate` selects in their place. The
-/// rules named do not mirror the PMD rule, and are not scored against it;
-/// each differs from it in ways the rule's documentation gives.
-pub const PMD_NEAR_RULES: [(&str, &[&str]); 1] = [("ModifierOrder", &["modifier-order"])];
+/// PMD's rules against words that have since become keywords, for code from
+/// before Java 1.4 and 1.5. WeaveJig reads the Java of today, in which what
+/// they report is a syntax error. Sorted.
+pub const PMD_KEYWORD_RULES: [&str; 2] = ["AvoidAssertAsIdentifier", "AvoidEnumAsIdentifier"];
 
 /// PMD's rules that cannot be decided from one file's syntax: they need the
 /// types of expressions, the members of classes in other files, or how

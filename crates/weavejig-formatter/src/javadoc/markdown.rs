@@ -88,6 +88,8 @@ fn content(comment: &str) -> Vec<String> {
 enum Block {
     /// The next block starts a line, after an empty one if so.
     Break(bool),
+    /// The next block goes on after a space.
+    Space,
     /// Words to wrap, with inline tags and HTML among them.
     Text(String),
     /// The `#`s of a heading, and its text.
@@ -124,12 +126,24 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
             i += 1;
             continue;
         }
-        if !std::mem::take(&mut first) {
-            out.push(Block::Break(blank));
-        }
-        blank = false;
         let body = line.trim_start_matches(' ');
         let indent = line.len() - body.len();
+        if !std::mem::take(&mut first) {
+            // Text goes on in the HTML after it, but not the other way.
+            let after = lines[i - 1].trim_start_matches(' ');
+            let in_text =
+                heading(after).is_none() && !matches!(out.last(), Some(Block::Verbatim(_)));
+            let leaves = matches!(out.last(), Some(Block::ItemEnd | Block::QuoteEnd))
+                && Marker::of(body).is_none()
+                && !interrupts(&lines[i..], top);
+            out.push(if !blank && in_text && is_html(line) {
+                Block::Space
+            } else {
+                Block::Break(blank || leaves)
+            });
+        }
+        blank = false;
+
         // Code that is only indented; and what would be a reference's
         // definition, or a line across the page.
         if indent >= 4 || is_rule(body) || is_definition(body) {
@@ -167,12 +181,26 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
             out.push(Block::Tag(tag.to_string()));
             let mut inner = vec![rest.to_string()];
             inner.extend_from_slice(&lines[i + 1..end]);
-            let has_text = !rest.is_empty();
-            if !has_text {
+            // The text may start on the line after the tag.
+            if rest.is_empty()
+                && i + 1 < end
+                && !lines[i + 1].is_empty()
+                && !interrupts(&lines[i + 1..], top)
+            {
+                inner.remove(0);
+            }
+            if inner[0].is_empty() {
                 inner.remove(0);
                 let starts_apart = inner.first().is_some_and(String::is_empty);
                 if inner.iter().any(|line| !line.is_empty()) {
                     out.push(Block::Break(starts_apart));
+                }
+            } else {
+                // Not code, or a list, whatever it looks like.
+                let length = paragraph(&inner, out, false)?;
+                inner.drain(..length);
+                if inner.iter().any(|line| !line.is_empty()) {
+                    out.push(Block::Break(inner[0].is_empty()));
                 }
             }
             // The empty lines in front of the next tag are not part of it.
@@ -206,15 +234,21 @@ fn paragraph(lines: &[String], out: &mut Vec<Block>, top: bool) -> Option<usize>
     let mut taken = 0;
     // Within `<pre>` and the like, nothing else is looked for.
     let mut closed = true;
+    // HTML goes on to the next empty line, whatever is in it.
+    let mut html = is_lone_html(lines[0].trim());
     for (i, line) in lines.iter().enumerate() {
         let body = line.trim_start_matches(' ');
+        html |= closed && is_html(line);
         if closed && i > 0 {
-            if body.is_empty() || interrupts(&lines[i..], top) {
+            if body.is_empty() || (top && is_tag(body)) {
+                break;
+            }
+            if !html && interrupts(&lines[i..], top) {
                 break;
             }
             // The paragraph so far is a heading, or a line across the page
             // ends it.
-            if indentation(line) < 4 && (is_rule(body) || is_underline(body)) {
+            if !html && indentation(line) < 4 && (is_rule(body) || is_underline(body)) {
                 return None;
             }
             // In a list or a quote, a block tag ends all of that.
@@ -244,6 +278,96 @@ fn paragraph(lines: &[String], out: &mut Vec<Block>, top: bool) -> Option<usize>
     Some(taken)
 }
 
+/// Whether `line` starts HTML that no other block is looked for in: with an
+/// element that is a block of its own.
+fn is_html(line: &str) -> bool {
+    const BLOCKS: &[&str] = &[
+        "address",
+        "article",
+        "aside",
+        "base",
+        "basefont",
+        "blockquote",
+        "body",
+        "caption",
+        "center",
+        "col",
+        "colgroup",
+        "dd",
+        "details",
+        "dialog",
+        "dir",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "frame",
+        "frameset",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "head",
+        "header",
+        "hr",
+        "html",
+        "iframe",
+        "legend",
+        "li",
+        "link",
+        "main",
+        "menu",
+        "menuitem",
+        "nav",
+        "noframes",
+        "ol",
+        "optgroup",
+        "option",
+        "p",
+        "param",
+        "search",
+        "section",
+        "summary",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "title",
+        "tr",
+        "track",
+        "ul",
+    ];
+    let body = line.trim_start_matches(' ');
+    let Some(tag) = body.strip_prefix('<') else {
+        return false;
+    };
+    let tag = tag.strip_prefix('/').unwrap_or(tag);
+    let after = tag.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    let name = &tag[..tag.len() - after.len()];
+    line.len() - body.len() < 4
+        && (after.is_empty() || after.starts_with([' ', '\t', '>']) || after.starts_with("/>"))
+        && BLOCKS.iter().any(|block| block.eq_ignore_ascii_case(name))
+}
+
+/// Whether a line is one tag of HTML and nothing else.
+fn is_lone_html(body: &str) -> bool {
+    body.strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .is_some_and(|tag| {
+            tag.trim_start_matches('/')
+                .starts_with(|c: char| c.is_ascii_alphabetic())
+                && !tag.contains(['<', '>', ':'])
+        })
+}
+
 /// Whether what `lines` start with ends the paragraph before it.
 fn interrupts(lines: &[String], top: bool) -> bool {
     let line = lines[0].as_str();
@@ -265,7 +389,7 @@ fn quoted(lines: &[String], top: bool) -> (Vec<String>, usize) {
         let body = line.trim_start_matches(' ');
         match body.strip_prefix('>') {
             Some(rest) => inner.push(rest.strip_prefix(' ').unwrap_or(rest).to_string()),
-            None if continues(inner.last(), &lines[i..], top) => inner.push(body.to_string()),
+            None if continues(&inner, &lines[i..], top) => inner.push(body.to_string()),
             None => return (inner, i),
         }
     }
@@ -289,7 +413,7 @@ fn item(
     for (i, line) in lines.iter().enumerate().skip(1) {
         if line.is_empty() || indentation(line) >= column {
             inner.push(line.get(column..).unwrap_or_default().to_string());
-        } else if continues(inner.last(), &lines[i..], top) && Marker::of(line.trim()).is_none() {
+        } else if continues(&inner, &lines[i..], top) && Marker::of(line.trim()).is_none() {
             inner.push(line.trim_start_matches(' ').to_string());
         } else {
             break;
@@ -304,8 +428,19 @@ fn item(
 
 /// Whether the text of a quote or an item goes on in `lines`, though they are
 /// not marked as part of it.
-fn continues(previous: Option<&String>, lines: &[String], top: bool) -> bool {
-    !lines[0].is_empty()
+fn continues(before: &[String], lines: &[String], top: bool) -> bool {
+    let paragraph = before
+        .rsplit(|line| line.is_empty())
+        .next()
+        .unwrap_or_default();
+    let html = paragraph.iter().any(|line| is_html(line))
+        || paragraph
+            .first()
+            .is_some_and(|line| is_lone_html(line.trim()));
+    let previous = before.last();
+    !html
+        && !lines[0].is_empty()
+        && !is_html(&lines[0])
         && previous.is_some_and(|line| {
             let body = line.trim_start_matches(' ');
             !body.is_empty() && heading(body).is_none() && Fence::opening(body).is_none()
@@ -467,6 +602,7 @@ impl Writer {
         // Code goes on the line of the `-` in front of it.
         let opened = std::mem::take(&mut self.opened);
         match block {
+            Block::Space => self.request(Gap::Space),
             Block::Break(blank) => self.request(if *blank { Gap::BlankLine } else { Gap::Newline }),
             Block::Text(text) => {
                 for token in tokenize(text, true).iter().flatten() {
