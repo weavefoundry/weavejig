@@ -44,21 +44,6 @@ fn declared_in_file(root: &SyntaxNode, written: &str) -> Option<SyntaxNode> {
     ast::names(root).types(simple).first().cloned()
 }
 
-/// The types a declaration extends and implements, as written.
-pub(super) fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
-    declaration
-        .children()
-        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-        .flat_map(|clause| {
-            clause
-                .children()
-                .filter(|ty| ast::is_type(ty.kind()))
-                .map(|ty| scope::type_text(&ty))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
 /// Whether the type written as `written` is one of `known`, or is declared
 /// in this file with one of them among its supertypes.
 pub(super) fn is_a(ctx: &Context<'_>, written: &str, known: &[&[&str]]) -> bool {
@@ -74,7 +59,7 @@ pub(super) fn is_a(ctx: &Context<'_>, written: &str, known: &[&[&str]]) -> bool 
         }
         depth > 0
             && declared_here(ctx, written).is_some_and(|declaration| {
-                supertypes(declaration)
+                classes::supertypes(declaration)
                     .iter()
                     .any(|supertype| within(ctx, supertype, known, depth - 1))
             })
@@ -349,7 +334,7 @@ fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
     // A class of this file that is a collection.
     declared_here(ctx, written).is_some_and(|declaration| {
         declaration.kind() == CLASS_DECL
-            && supertypes(declaration).iter().any(|supertype| {
+            && classes::supertypes(declaration).iter().any(|supertype| {
                 is_a(
                     ctx,
                     supertype,
@@ -2440,7 +2425,7 @@ fn is_closeable(expr: &SyntaxNode, ctx: &Context<'_>) -> bool {
     let expr = ast::unparenthesized(expr);
     if matches!(expr.kind(), THIS_EXPR | SUPER_EXPR) {
         return ast::enclosing_type(&expr).is_some_and(|class| {
-            supertypes(&class)
+            classes::supertypes(&class)
                 .iter()
                 .any(|supertype| is_a(ctx, supertype, &[&CLOSEABLE_CLASSES]))
         });
@@ -2725,7 +2710,7 @@ impl Rule for MissingSerialVersionUid {
         if scope::field(node, "serialVersionUID").is_some() {
             return;
         }
-        let is_serializable = supertypes(node).iter().any(|supertype| {
+        let is_serializable = classes::supertypes(node).iter().any(|supertype| {
             is_a(ctx, supertype, &[&SERIALIZABLE_CLASSES])
                 || exceptions::is_throwable(ctx.root, supertype)
         });

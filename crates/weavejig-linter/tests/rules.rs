@@ -1366,3 +1366,32 @@ class C {
 "
     );
 }
+
+/// The compiler of protocol buffers makes files of hundreds of classes
+/// called `Builder`, each of which extends a `Builder` from elsewhere. A
+/// rule that takes every `Builder` of the file for that one, and goes on
+/// from each, does not come to an end.
+#[test]
+fn many_classes_of_one_name() {
+    let message = |index: usize| {
+        format!(
+            "static final class M{index} extends Message implements Cloneable {{
+               @Test public void test() {{ }}
+               static final class Builder extends Message.Builder<Builder> implements Or, P {{
+                 private int a;
+                 @Test public void test() {{ a = 1; }}
+                 public Builder clone() {{ return this; }}
+                 public boolean equals(Object o) {{ return o == this; }}
+                 public P isP(P p) {{ return p; }}
+               }}
+             }}"
+        )
+    };
+    let messages: String = (0..40).map(message).collect();
+    let text = format!("import org.junit.jupiter.api.Test; class Messages {{ {messages} }}");
+    let all = RuleSet::new(&Selection {
+        select: Some(vec!["all".to_string()]),
+        ..Selection::default()
+    });
+    assert!(!lint(&*text, &all.unwrap()).is_empty());
+}

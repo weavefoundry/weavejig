@@ -115,29 +115,25 @@ impl Rule for EqualsHashCode {
 }
 
 /// Whether a class implements `Comparable`, itself or through superclasses
-/// declared in the same file. `seen` guards against a cycle of `extends`.
-fn is_comparable(class: &SyntaxNode, root: &SyntaxNode, seen: usize) -> bool {
-    if seen > 16 {
-        return false;
-    }
-    let implements = child_node(class, IMPLEMENTS_CLAUSE).is_some_and(|clause| {
-        clause
-            .children()
-            .any(|ty| classes::is_type(&ty, "java.lang.Comparable"))
-    });
-    if implements {
-        return true;
-    }
-    let Some(superclass) = classes::superclass(class) else {
-        return false;
+/// declared in the same file.
+fn is_comparable(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+    let superclass = |class: &SyntaxNode| -> Vec<String> {
+        let is_class = class.kind() == CLASS_DECL;
+        classes::superclass(class)
+            .into_iter()
+            .filter(|_| is_class)
+            .collect()
     };
-    let superclass = superclass.split('<').next().unwrap_or_default();
-    let superclass = classes::simple_name(superclass);
-    ast::names(root)
-        .types(superclass)
+    classes::lineage(class, root, superclass)
         .iter()
-        .filter(|declared| declared.kind() == CLASS_DECL)
-        .any(|declared| is_comparable(declared, root, seen + 1))
+        .any(|class| {
+            class.kind() == CLASS_DECL
+                && child_node(class, IMPLEMENTS_CLAUSE).is_some_and(|clause| {
+                    clause
+                        .children()
+                        .any(|ty| classes::is_type(&ty, "java.lang.Comparable"))
+                })
+        })
 }
 
 impl Rule for OverrideBothEqualsAndHashcode {
@@ -152,7 +148,7 @@ impl Rule for OverrideBothEqualsAndHashcode {
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node
             .parent()
-            .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root, 0))
+            .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root))
         {
             return;
         }

@@ -3,7 +3,7 @@
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
-use super::jdk_usage::{declared_here, supertypes};
+use super::jdk_usage::declared_here;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Every class extends `Object`; saying so adds nothing.
@@ -327,7 +327,7 @@ fn overridden(ctx: &Context<'_>, owner: &SyntaxNode, method: &SyntaxNode) -> Ove
             return Overridden::Here(visibility(&found));
         }
         above = match class.kind() {
-            CLASS_DECL => supertypes(class)
+            CLASS_DECL => classes::supertypes(class)
                 .into_iter()
                 .next()
                 .filter(|_| child_node(class, EXTENDS_CLAUSE).is_some()),

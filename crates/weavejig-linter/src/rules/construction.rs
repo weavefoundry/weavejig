@@ -338,7 +338,7 @@ impl Calls<'_, '_> {
             }
         }
         if depth > 0 {
-            for supertype in jdk_usage::supertypes(class) {
+            for supertype in classes::supertypes(class) {
                 if let Some(declared) = jdk_usage::declared_here(self.ctx, &supertype) {
                     self.methods(declared, name, count, false, depth - 1, found);
                 }

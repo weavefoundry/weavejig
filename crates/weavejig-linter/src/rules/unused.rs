@@ -2,6 +2,9 @@
 //! as one file shows. Private members and local variables cannot be used
 //! from anywhere else, so one file is enough to tell.
 
+use std::cell::LazyCell;
+use std::collections::HashMap;
+
 use weavejig_syntax::{
     SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
 };
@@ -239,27 +242,31 @@ fn member_name(node: &SyntaxNode) -> Option<SyntaxToken> {
         .last()
 }
 
-/// The uses of a field anywhere in the file: its simple name where that
-/// means the field, and `x.name` where `x` may be an object of its class.
-fn field_uses(root: &SyntaxNode, declarator: &SyntaxNode, owner: &SyntaxNode) -> Vec<SyntaxNode> {
-    let Some(name) = ast::name(declarator) else {
-        return Vec::new();
-    };
-    let name = name.text();
-    root.descendants()
-        .filter(|node| match node.kind() {
-            NAME_EXPR => {
-                ast::name(node).is_some_and(|token| token.text() == name)
-                    && scope::resolve(node, name).is_some_and(|found| found.node == *declarator)
-            }
-            FIELD_ACCESS => {
-                member_name(node).is_some_and(|token| token.text() == name)
-                    && ast::receiver(node)
-                        .is_some_and(|receiver| whose(&receiver, owner) != Whose::Theirs)
-            }
-            _ => false,
-        })
-        .collect()
+/// The names in expressions of the file, with and without an object in
+/// front, by what they are.
+fn mentions(root: &SyntaxNode) -> HashMap<String, Vec<SyntaxNode>> {
+    let mut found: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+    for node in root.descendants() {
+        if matches!(node.kind(), NAME_EXPR | FIELD_ACCESS)
+            && let Some(name) = member_name(&node)
+        {
+            found.entry(name.text().to_string()).or_default().push(node);
+        }
+    }
+    found
+}
+
+/// Whether something that has the name of a field may be that field: its
+/// simple name where that means the field, and `x.name` where `x` may be an
+/// object of its class.
+fn may_be_field(mention: &SyntaxNode, declarator: &SyntaxNode, owner: &SyntaxNode) -> bool {
+    if mention.kind() == NAME_EXPR {
+        owner.text_range().contains_range(mention.text_range())
+            && scope::resolve(mention, &ast::name_text(declarator))
+                .is_some_and(|found| found.node == *declarator)
+    } else {
+        ast::receiver(mention).is_some_and(|receiver| whose(&receiver, owner) != Whose::Theirs)
+    }
 }
 
 // --- Unused local variables ---------------------------------------------------
@@ -390,47 +397,52 @@ impl Rule for UnusedPrivateField {
         &FIELD_META
     }
 
-    fn kinds(&self) -> &'static [SyntaxKind] {
-        &[FIELD_DECL]
-    }
-
-    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !ast::has_modifier(node, PRIVATE_KW) {
-            return;
-        }
-        let Some(owner) = ast::owner(node) else {
-            return;
-        };
-        if is_marked_unused(node) {
-            return;
-        }
-        // Any annotation, on the field or its class, may mean a framework
-        // uses the field.
-        let annotated = !ast::annotations(node).is_empty() || !ast::annotations(&owner).is_empty();
-        if annotated {
-            let reported = ctx.options.list("report-for-annotations");
-            if !has_listed_annotation(node, reported) && !has_listed_annotation(&owner, reported) {
-                return;
-            }
-        }
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let ignored = ctx.options.list("ignored-field-names");
-        for declarator in node
-            .children()
-            .filter(|child| child.kind() == VARIABLE_DECLARATOR)
-        {
-            let Some(name) = ast::name(&declarator) else {
+        let reported = ctx.options.list("report-for-annotations");
+        let mentions = LazyCell::new(|| mentions(ctx.root));
+        let fields = ctx.root.descendants().filter(|node| {
+            node.kind() == FIELD_DECL
+                && ast::has_modifier(node, PRIVATE_KW)
+                && !is_marked_unused(node)
+        });
+        for field in fields {
+            let Some(owner) = ast::owner(&field) else {
                 continue;
             };
-            if ignored.iter().any(|ignored| ignored == name.text())
-                || field_uses(ctx.root, &declarator, &owner).iter().any(reads)
+            // Any annotation, on the field or its class, may mean a framework
+            // uses the field.
+            let annotated =
+                !ast::annotations(&field).is_empty() || !ast::annotations(&owner).is_empty();
+            if annotated
+                && !has_listed_annotation(&field, reported)
+                && !has_listed_annotation(&owner, reported)
             {
                 continue;
             }
-            out.push(Diagnostic::new(
-                &FIELD_META,
-                name.text_range(),
-                format!("private field `{}` is never read", name.text()),
-            ));
+            let declarators = field
+                .children()
+                .filter(|child| child.kind() == VARIABLE_DECLARATOR);
+            for declarator in declarators {
+                let Some(name) = ast::name(&declarator) else {
+                    continue;
+                };
+                let is_read = || {
+                    mentions.get(name.text()).is_some_and(|mentions| {
+                        mentions.iter().any(|mention| {
+                            reads(mention) && may_be_field(mention, &declarator, &owner)
+                        })
+                    })
+                };
+                if ignored.iter().any(|ignored| ignored == name.text()) || is_read() {
+                    continue;
+                }
+                out.push(Diagnostic::new(
+                    &FIELD_META,
+                    name.text_range(),
+                    format!("private field `{}` is never read", name.text()),
+                ));
+            }
         }
     }
 }

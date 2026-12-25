@@ -595,40 +595,28 @@ fn is_jupiter_class(class: &SyntaxNode, root: &SyntaxNode) -> bool {
         && (classes::annotation_names(class)
             .iter()
             .any(|name| name == "ParameterizedClass")
-            || has_jupiter_tests(class, root, 0))
+            || has_jupiter_tests(class, root))
 }
 
-/// The simple names of the types a class extends and implements.
-fn supertypes(class: &SyntaxNode) -> Vec<String> {
-    class
-        .children()
-        .filter(|clause| matches!(clause.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-        .flat_map(|clause| clause.children().filter(|ty| ty.kind() == NAMED_TYPE))
-        .map(|ty| classes::simple_name(&classes::type_name(&ty)).to_string())
-        .collect()
+/// A class, and its superclasses and interfaces that the file declares.
+fn lineage(class: &SyntaxNode, root: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+    classes::lineage(class, root, classes::supertypes)
+        .into_iter()
+        .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
 }
 
 /// Whether a class has Jupiter tests, its own or those of a supertype in
 /// this file, or has `@Nested` classes.
-fn has_jupiter_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let members = ast::members(class);
-    members.iter().any(|member| is_jupiter_test(member, root))
-        || members.iter().any(|member| {
-            member.kind() == CLASS_DECL
-                && classes::annotation_names(member)
-                    .iter()
-                    .any(|name| name == "Nested")
+fn has_jupiter_tests(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+    lineage(class, root).any(|class| {
+        ast::members(&class).iter().any(|member| {
+            is_jupiter_test(member, root)
+                || member.kind() == CLASS_DECL
+                    && classes::annotation_names(member)
+                        .iter()
+                        .any(|name| name == "Nested")
         })
-        || supertypes(class).iter().any(|simple| {
-            ast::names(root)
-                .types(simple)
-                .iter()
-                .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
-                .any(|supertype| has_jupiter_tests(supertype, root, depth + 1))
-        })
+    })
 }
 
 /// JUnit Jupiter runs tests and test classes that are package-private, so
@@ -759,10 +747,7 @@ impl Rule for TestClassWithoutTestCases {
                 .parent()
                 .is_some_and(|parent| parent.kind() != COMPILATION_UNIT);
         let junit3 = extends_test_case(node, ctx.root);
-        if local && !nested
-            || !(named_like_test || junit3 || nested)
-            || has_tests(node, ctx.root, 0)
-        {
+        if local && !nested || !(named_like_test || junit3 || nested) || has_tests(node, ctx.root) {
             return;
         }
         out.push(Diagnostic::new(
@@ -788,25 +773,18 @@ pub(super) fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode) -> bool {
 
 /// Whether a class has tests: its own, as `TestClassWithoutTestCases` sees
 /// them, `@Nested` classes, or those of a supertype in this file.
-fn has_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let junit3 = extends_test_case(class, root);
-    ast::members(class).iter().any(|member| {
-        member.kind() == METHOD_DECL
-            && (has_known_test_annotation(member, root)
-                || junit3
-                    && ast::has_modifier(member, PUBLIC_KW)
-                    && ast::name_text(member).starts_with("test"))
-            || member.kind() == CLASS_DECL
-                && has_annotation_of(member, root, &["org.junit.jupiter.api.Nested"])
-    }) || supertypes(class).iter().any(|simple| {
-        ast::names(root)
-            .types(simple)
-            .iter()
-            .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
-            .any(|supertype| has_tests(supertype, root, depth + 1))
+fn has_tests(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+    lineage(class, root).any(|class| {
+        let junit3 = extends_test_case(&class, root);
+        ast::members(&class).iter().any(|member| {
+            member.kind() == METHOD_DECL
+                && (has_known_test_annotation(member, root)
+                    || junit3
+                        && ast::has_modifier(member, PUBLIC_KW)
+                        && ast::name_text(member).starts_with("test"))
+                || member.kind() == CLASS_DECL
+                    && has_annotation_of(member, root, &["org.junit.jupiter.api.Nested"])
+        })
     })
 }
 

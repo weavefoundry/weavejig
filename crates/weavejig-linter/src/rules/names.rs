@@ -8,7 +8,7 @@ use weavejig_syntax::{
 };
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Where a diagnostic about a declaration goes: its name.
 fn name_range(node: &SyntaxNode) -> TextRange {
@@ -755,36 +755,25 @@ const PREDICATES: [&str; 2] = [
 /// file's imports, or a type of this file that extends or implements one.
 /// A value that answers a question may be named as one.
 fn is_predicate(ty: &SyntaxNode, written: &str) -> bool {
-    fn known(root: &SyntaxNode, written: &str, depth: usize) -> bool {
-        // A name that nothing imports is of the file's own package.
-        let own = |predicate: &str| {
-            predicate.rsplit_once('.').is_some_and(|(package, simple)| {
-                written == simple
-                    && ast::package_name(root) == package
-                    && !ast::imports(root).iter().any(|(_, import)| {
-                        !import.is_static && import.simple_name() == Some(simple)
-                    })
-            })
-        };
-        if PREDICATES
-            .iter()
-            .any(|predicate| crate::classes::refers_to(root, written, predicate) || own(predicate))
-        {
-            return true;
-        }
-        let simple = crate::classes::simple_name(written);
-        depth < 4
-            && ast::names(root).types(simple).iter().any(|class| {
-                class
-                    .children()
-                    .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-                    .flat_map(|clause| clause.children().collect::<Vec<_>>())
-                    .filter(|supertype| ast::is_type(supertype.kind()))
-                    .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
-            })
-    }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
-    known(&root, written, 0)
+    let names = ast::names(&root);
+    let is_one = |written: &str| {
+        PREDICATES.iter().any(|predicate| {
+            // A name that nothing imports is of the file's own package.
+            let is_own = predicate.rsplit_once('.').is_some_and(|(package, simple)| {
+                written == simple && names.package == package && names.imported(simple).is_none()
+            });
+            is_own || classes::refers_to(&root, written, predicate)
+        })
+    };
+    let above = |node: &SyntaxNode| match node == ty {
+        true => vec![written.to_string()],
+        false => classes::supertypes(node),
+    };
+    classes::lineage(ty, &root, above)
+        .iter()
+        .flat_map(above)
+        .any(|name| is_one(&name))
 }
 
 /// Whether `ty`, the type a method returns, is the type the method is
@@ -873,7 +862,7 @@ impl Rule for LinguisticNaming {
                     let written = ast::annotation_name(annotation);
                     ignored
                         .iter()
-                        .any(|listed| crate::classes::refers_to(ctx.root, &written, listed))
+                        .any(|listed| classes::refers_to(ctx.root, &written, listed))
                 }) {
                     return;
                 }
