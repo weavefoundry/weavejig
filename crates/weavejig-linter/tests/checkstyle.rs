@@ -793,6 +793,7 @@ fn javadoc_utilizing_trailing_space() {
     assert_eq!(report(" * <p>a\n * b"), []);
     assert_eq!(report(" * @param a\n *     b"), []);
     assert_eq!(report(" * @param a b\n *     c"), [2]);
+    assert_eq!(report(" * {@code <!--}.\n * a\n * b"), [3]);
     // Lines that are too long, unless they cannot be broken.
     assert_eq!(report(" * a line with one character more"), [2]);
     assert_eq!(report(" * http://example.com/and/much/more"), []);
@@ -806,4 +807,281 @@ fn javadoc_utilizing_trailing_space() {
     let words = ("validate-only-joinable-lines", RawValue::Bool(false));
     let text = "/**\n * a line that stops\n * too sooner\n */\nclass A { }\n";
     assert_eq!(lines_with(id, &[limit, words], text), [2]);
+}
+
+#[test]
+fn exception_throw_should_use_context() {
+    let id = "exception-throw-should-use-context";
+    let catch = |members: &str, block: &str| {
+        lines(
+            id,
+            &format!("class A {{\n{members}\ntry {{ }} catch (E e) {{ {block} }}\n}}\n}}\n"),
+        )
+    };
+    // What is at hand has to be given, by name.
+    assert_eq!(catch("void m(int a) {", "throw new E(\"a\", e);"), [3]);
+    assert_eq!(catch("void m(int a) {", "throw new E(x(a), e);"), []);
+    assert_eq!(catch("int a; void m() {", "throw new E(e);"), [3]);
+    assert_eq!(catch("void m() { int a;", "throw new E(e);"), [3]);
+    // Nothing is.
+    assert_eq!(catch("void m() {", "throw new E(e);"), []);
+    assert_eq!(catch("int a; static void m() {", "throw new E(e);"), []);
+    assert_eq!(catch("void n(int a) { } void m() {", "throw new E(e);"), []);
+    // The caught exception hides what else has its name.
+    assert_eq!(catch("int e; void m() {", "throw new E(e);"), [3]);
+    // The block's own variables are as good as what they are made from.
+    let own = "int b = 1; throw new E(b);";
+    assert_eq!(catch("void m(int a) {", own), [3]);
+    let made = "int b = a + 1; int c = b; throw new E(c);";
+    assert_eq!(catch("void m(int a) {", made), []);
+    // Only `throw new` in the block itself.
+    assert_eq!(catch("void m(int a) {", "throw e;"), []);
+    let lambda = "run(() -> { throw new E(); });";
+    assert_eq!(catch("void m(int a) {", lambda), []);
+}
+
+#[test]
+fn class_header_wrap_openjdk() {
+    let id = "class-header-wrap-openjdk";
+    let long = "x".repeat(70);
+    let report = |header: &str| lines(id, &format!("{} {{ }}\n", header.replace("LONG", &long)));
+    // It fits on one line.
+    assert_eq!(report("class A\n    extends B"), [1]);
+    assert_eq!(report("record A(int a,\n    int b)"), [1]);
+    assert_eq!(report("class A extends B\n"), []);
+    // It does not.
+    assert_eq!(report("class A\n    extends LONG\n    implements C"), []);
+    assert_eq!(report("class A extends LONG\n    implements C"), []);
+    assert_eq!(report("class A\n    extends LONG implements C"), [2]);
+    assert_eq!(report("class A implements LONG,\n    C"), [1]);
+    assert_eq!(report("class A extends B<LONG,\n    C>"), []);
+}
+
+#[test]
+fn class_header_width() {
+    let report = |name: usize| {
+        let text = format!("class {}\n    extends B {{ }}\n", "x".repeat(name));
+        lines("class-header-wrap-openjdk", &text)
+    };
+    // `class …`, ` extends B` and ` {` are 80 columns with a name of 62.
+    assert_eq!(report(62), [1]);
+    assert_eq!(report(63), []);
+}
+
+#[test]
+fn openjdk_method_parameter_alignment() {
+    let report = |method: &str| {
+        let text = format!("class A {{\n    {method} {{ }}\n}}\n");
+        lines("openjdk-method-parameter-alignment", &text)
+    };
+    assert_eq!(report("void m(int a, int b)"), []);
+    assert_eq!(report("void m(int a,\n           int b)"), []);
+    assert_eq!(
+        report("void m(int a, int b,\n            int c, int d)"),
+        []
+    );
+    // Aligned, but not one to a line.
+    assert_eq!(report("void m(int a, int b,\n           int c)"), [2]);
+    // Neither.
+    assert_eq!(report("void m(int a,\n        int b)"), [2]);
+}
+
+#[test]
+fn openjdk_method_throws_alignment() {
+    let report = |rest: &str| {
+        let text = format!("class A {{\n    void m(int a,\n           int b){rest} {{ }}\n}}\n");
+        lines("openjdk-method-throws-alignment", &text)
+    };
+    assert_eq!(report(" throws E"), [3]);
+    let at = |indent: usize| report(&format!("\n{}throws E", " ".repeat(indent)));
+    // Eight more than the method, or than the line before.
+    assert_eq!(at(12), []);
+    assert_eq!(at(19), []);
+    assert_eq!(at(11), [4]);
+    let one_line = "class A {\n    void m(int a) throws E { }\n}\n";
+    assert_eq!(lines("openjdk-method-throws-alignment", one_line), []);
+}
+
+#[test]
+fn openjdk_annotation_location() {
+    let id = "openjdk-annotation-location";
+    let report = |member: &str| lines(id, &format!("class A {{\n{member}\n}}\n"));
+    assert_eq!(report("@A int a;"), []);
+    assert_eq!(report("@A @B\nint a;"), []);
+    assert_eq!(report("@A\n@B\nint a;"), []);
+    assert_eq!(report("@A void m() {\n}"), [2]);
+    assert_eq!(report("@A\n@B int a;"), [3]);
+    assert_eq!(report("@A @B\n@C\nint a;"), [4]);
+}
+
+#[test]
+fn annotated_declaration_visibility() {
+    let id = "annotated-declaration-visibility";
+    let text = "import com.google.common.annotations.*;
+class A {
+  @VisibleForTesting public int a;
+  @VisibleForTesting int b;
+  @VisibleForTesting private void m() { }
+  @Other public int c;
+  interface I {
+    @VisibleForTesting void m();
+  }
+}
+";
+    assert_eq!(lines(id, text), [3, 5, 8]);
+    let visibility = (
+        "visibility",
+        RawValue::List(vec!["public".into(), "private".into()]),
+    );
+    assert_eq!(lines_with(id, &[visibility], text), [4]);
+    assert_eq!(lines(id, &text.replace("import com", "import org")), []);
+}
+
+#[test]
+fn redundant_modifier_compact_source() {
+    let id = "redundant-modifier-compact-source";
+    let text = "private static final int A = 1;
+public static final void main() { }
+class B {
+  private static final int A = 1;
+}
+";
+    let expected = "final int A = 1;
+void main() { }
+class B {
+  private static final int A = 1;
+}
+";
+    assert_eq!(lines(id, text), [1, 1, 2, 2, 2]);
+    assert_eq!(fixed(id, text), expected);
+}
+
+#[test]
+fn block_comment_end_position() {
+    let id = "block-comment-end-position";
+    let text = "/** One line. */
+class A {
+  /** Text.
+   * more */
+  int a;
+  /**
+   * Text **/
+  int b;
+  /**
+   * **bold***/
+  int c;
+}
+";
+    let expected = "/** One line. */
+class A {
+  /** Text.
+   * more
+   */
+  int a;
+  /**
+   * Text
+   */
+  int b;
+  /**
+   * **bold**
+   */
+  int c;
+}
+";
+    assert_eq!(lines(id, text), [4, 7, 10]);
+    assert_eq!(fixed(id, text), expected);
+    let alone = ("strategy", RawValue::Str("alone".into()));
+    assert_eq!(lines_with(id, &[alone], text), [1, 4, 7, 10]);
+}
+
+#[test]
+fn empty_line_wrapping_in_block() {
+    let id = "empty-line-wrapping-in-block";
+    let text = "class A {
+  int a;
+
+
+}
+class B {
+}
+class C { }
+";
+    let expected = "class A {
+
+  int a;
+
+}
+class B {
+
+}
+class C { }
+";
+    assert_eq!(lines(id, text), [1, 5, 6, 7, 8, 8]);
+    assert_eq!(fixed(id, text), expected);
+    let none = |option| (option, RawValue::Str("no_empty_line".into()));
+    let both = [none("top-separator"), none("bottom-separator")];
+    assert_eq!(lines_with(id, &both, expected), [1, 5, 6, 8]);
+}
+
+#[test]
+fn module_directive_order() {
+    let id = "module-directive-order";
+    let text = "module m {
+  requires a;
+
+  requires b;
+  exports c;
+
+  requires d;
+
+  uses e;
+
+  opens f;
+}
+";
+    assert_eq!(lines(id, text), [4, 5, 7, 11]);
+    let expected = "module m {
+  requires a;
+  requires b;
+
+  exports c;
+
+  requires d;
+
+  uses e;
+
+  opens f;
+}
+";
+    assert_eq!(fixed(id, text), expected);
+    let order = (
+        "order",
+        RawValue::List(vec!["uses".into(), "opens".into(), "exports".into()]),
+    );
+    assert_eq!(lines_with(id, &[order], text), [9]);
+}
+
+#[test]
+fn module_imports() {
+    let text = "import module b;
+import module a;
+import java.util.List;
+import module c;
+class A { }
+";
+    assert_eq!(lines("avoid-module-import", text), [1, 2, 4]);
+    let options = [
+        ("max-allowed-module-imports", RawValue::Int(1)),
+        ("excludes", RawValue::List(vec!["c".into()])),
+    ];
+    assert_eq!(lines_with("avoid-module-import", &options, text), [2]);
+
+    let id = "module-import-order";
+    assert_eq!(lines(id, text), [2, 4]);
+    let last = ("option", RawValue::Str("bottom".into()));
+    assert_eq!(lines_with(id, &[last], text), [1, 2, 2]);
+    // The blank line is asked for once all are on the right side.
+    let separated = ("separated", RawValue::Bool(true));
+    let text = "import module a;\nimport java.util.List;\nclass A { }\n";
+    assert_eq!(lines_with(id, &[separated], text), [2]);
 }

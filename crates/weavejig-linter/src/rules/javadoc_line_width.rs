@@ -91,15 +91,8 @@ fn code(doc: &Javadoc<'_>) -> Vec<(usize, usize)> {
         let close = tag.partner.filter(|_| is_code)?;
         Some((tag.at, doc.html[close].end))
     });
-    let mut code: Vec<(usize, usize)> = elements.collect();
-    let mut at = 0;
-    while let Some(open) = doc.text[at..].find("<!--") {
-        let open = at + open;
-        at = doc.text[open..]
-            .find("-->")
-            .map_or(doc.text.len(), |close| open + close + 3);
-        code.push((open, at));
-    }
+    let mut code = doc.html_comments();
+    code.extend(elements);
     code
 }
 
@@ -125,7 +118,11 @@ fn text_lines(doc: &Javadoc<'_>, code: &[(usize, usize)]) -> Vec<Option<Text>> {
     let mut lines = Vec::new();
     for (index, line) in doc.lines.iter().enumerate() {
         let tag = tags.next_if(|tag| tag.line == index);
-        let mut at = tag.map_or(line.content, |tag| {
+        // `/***` starts a comment as `/**` does.
+        let first = &doc.text[line.content..line.end];
+        let stars = first.len() - first.trim_start_matches('*').len();
+        let content = line.content + if index == 0 { stars } else { 0 };
+        let mut at = tag.map_or(content, |tag| {
             let name_end = tag.at + 1 + tag.name.len();
             let is_about_something = match tag.name {
                 "param" => true,

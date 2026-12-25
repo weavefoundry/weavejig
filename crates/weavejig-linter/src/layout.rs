@@ -62,6 +62,7 @@ cs_kinds! {
     BsrAssign = "bsr-assign",
     Bxor = "bxor",
     BxorAssign = "bxor-assign",
+    CaseGroup = "case-group",
     ClassDef = "class-def",
     Colon = "colon",
     Comma = "comma",

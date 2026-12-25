@@ -34,6 +34,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "MissingDeprecated",
             "MissingOverride",
             "MissingOverrideOnRecordAccessor",
+            "OpenjdkAnnotationLocation",
             "PackageAnnotation",
             "SuppressWarnings",
         ],
@@ -64,6 +65,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "EmptyStatement",
             "EqualsAvoidNull",
             "EqualsHashCode",
+            "ExceptionThrowShouldUseContext",
             "ExplicitInitialization",
             "ExpressionOverBlockLambda",
             "FallThrough",
@@ -145,21 +147,32 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
     (
         "imports",
         &[
+            "AvoidModuleImport",
             "AvoidStarImport",
             "AvoidStaticImport",
             "CustomImportOrder",
             "IllegalImport",
             "ImportControl",
             "ImportOrder",
+            "ModuleImportOrder",
             "RedundantImport",
             "UnusedImports",
         ],
     ),
-    ("indentation", &["CommentsIndentation", "Indentation"]),
+    (
+        "indentation",
+        &[
+            "ClassHeaderWrapOpenjdk",
+            "CommentsIndentation",
+            "Indentation",
+            "OpenjdkMethodThrowsAlignment",
+        ],
+    ),
     (
         "javadoc",
         &[
             "AtclauseOrder",
+            "BlockCommentEndPosition",
             "IllegalBlockTag",
             "InappropriateJavadocBlockTagsOnField",
             "InappropriateJavadocBlockTagsOnPackage",
@@ -211,12 +224,15 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
     (
         "modifier",
         &[
+            "AnnotatedDeclarationVisibility",
             "ClassMemberImpliedModifier",
             "InterfaceMemberImpliedModifier",
             "ModifierOrder",
             "RedundantModifier",
+            "RedundantModifierCompactSource",
         ],
     ),
+    ("modules", &["ModuleDirectiveOrder"]),
     (
         "naming",
         &[
@@ -276,6 +292,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "EmptyForInitializerPad",
             "EmptyForIteratorPad",
             "EmptyLineSeparator",
+            "EmptyLineWrappingInBlock",
             "FileTabCharacter",
             "GenericWhitespace",
             "MethodParamPad",
@@ -283,6 +300,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "NoWhitespaceAfter",
             "NoWhitespaceBefore",
             "NoWhitespaceBeforeCaseDefaultColon",
+            "OpenjdkMethodParameterAlignment",
             "OperatorWrap",
             "ParenPad",
             "SeparatorWrap",
