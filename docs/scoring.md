@@ -27,6 +27,9 @@ Under the totals, the formatter's score is broken down twice: by codebase, and b
 
 Each disagreement that `--show` lists names its kind and the first line that differs.
 
+The formatter differs from google-java-format on purpose in two places. A Markdown comment that google-java-format does not reflow, such as one with indented code in it, keeps its text, but its lines all get the indentation of the code they are above; google-java-format indents only the first one. And a file that google-java-format fails on is formatted if it is valid Java; such files are not scored.
+
+
 Reference tool versions and corpus commits are pinned in [`scoring.toml`](../scoring.toml); downloads go to `.weavejig/` and are checked against the pinned SHA-256. The harness looks for a JDK in `WEAVEJIG_JAVA_HOME`, `JAVA_HOME`, then `PATH`.
 
 The `held-out` set is for measuring only. `cargo xtask score --set held-out` prints totals and never lists individual disagreements: do not inspect its files to fix a score.

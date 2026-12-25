@@ -33,7 +33,7 @@ And a third, takeover, for the codebases of the corpus that are checked with Che
 
 ## Non-goals
 
-- Type-aware analysis (Error Prone, NullAway)
+- Analysis that needs the types of the whole program (Error Prone, NullAway). Some rules look up what a file declares and the JDK's own classes, which WeaveJig knows; where that does not tell, they report nothing. There is never a classpath to set up.
 - Kotlin and other JVM languages
 - Building or dependency management
 
@@ -44,8 +44,8 @@ Early development, with no release yet. Scores are from `cargo xtask score --set
 | Part | Where it stands |
 |---|---|
 | Parser | Java 25. Agrees with `javac` on every file, and on all but 9 of 29,418 files after one token of each is dropped, doubled or replaced. |
-| Formatter | 99.8% of files come out identical to google-java-format 2.0.0. |
-| Linter | See [the rules](docs/rules.md). Most mirror a Checkstyle check or a PMD rule and take the same options. Rules that need the types of the whole program are out of scope. |
+| Formatter | All but 11 of 29,361 files come out identical to google-java-format 2.0.0, and all but 23 after their whitespace is scrambled. Documentation comments in Markdown (`///`) are formatted too. |
+| Linter | Over 480 [rules](docs/rules.md), which mirror 223 of Checkstyle's 241 checks and 268 of PMD's 300 rules and take the same options. |
 | Command line | `check`, `format`, `rules`, `migrate`, and a language server; text, JSON, SARIF, GitHub and Checkstyle XML output. |
 
 ## Usage
