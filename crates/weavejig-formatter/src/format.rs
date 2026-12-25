@@ -9,8 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextSize,
-    child_node, first_token, last_token, significant_children,
+    NodeOrToken, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange,
+    TextSize, child_node, first_token, last_token, significant_children,
 };
 
 use crate::FormatOptions;
@@ -39,6 +39,8 @@ pub(crate) struct Formatter<'a> {
     /// Where argument lists are, by start offset, if a lambda that is the only
     /// argument is not laid out there the way it usually is.
     lambda_places: RefCell<HashMap<TextSize, LambdaPlace>>,
+    /// The chains that conditions start with, see [`LambdaPlace::InCondition`].
+    condition_chains: RefCell<HashSet<TextRange>>,
     /// The offset at which each line of the source starts.
     line_starts: Vec<TextSize>,
     source: String,
@@ -234,6 +236,7 @@ impl<'a> Formatter<'a> {
             next_tag: Cell::new(0),
             skip_after_brace: Cell::new(false),
             lambda_places: RefCell::new(HashMap::new()),
+            condition_chains: RefCell::new(HashSet::new()),
         }
     }
 
@@ -2140,12 +2143,35 @@ impl<'a> Formatter<'a> {
     /// starts with, for [`LambdaPlace::InCondition`].
     fn note_condition(&self, header: &[SyntaxElement]) {
         let condition = header.iter().find_map(|el| el.as_node().cloned());
-        let first_call = std::iter::successors(condition, |node| {
+        let first = std::iter::successors(condition, |node| {
             node.first_child().filter(|_| node.kind() != LAMBDA_EXPR)
         })
-        .take_while(|node| node.kind() != ARG_LIST)
-        .filter_map(|node| child_node(&node, ARG_LIST))
-        .last();
+        .take_while(|node| node.kind() != ARG_LIST);
+        let first: Vec<SyntaxNode> = first.collect();
+        let links_calls = |node: &SyntaxNode| {
+            significant_children(node)
+                .nth(1)
+                .is_some_and(|dot| dot.kind() == DOT)
+        };
+        let chain = first.iter().find(|node| {
+            matches!(
+                node.kind(),
+                METHOD_CALL | FIELD_ACCESS | ARRAY_ACCESS | CLASS_LITERAL
+            )
+        });
+
+        if let Some(chain) = chain {
+            self.condition_chains
+                .borrow_mut()
+                .insert(chain.text_range());
+        }
+        // The chain knows which of its calls start on this line.
+        let first_call = first
+            .iter()
+            .filter(|node| !links_calls(node))
+            .filter_map(|node| child_node(node, ARG_LIST))
+            .next_back();
+
         if let Some(arguments) = first_call {
             self.lambda_places
                 .borrow_mut()
@@ -2679,6 +2705,26 @@ impl<'a> Formatter<'a> {
         } else {
             usize::MAX
         };
+        // Behind such a value the head has a line of its own if the chain
+        // wraps at all.
+        let below = !simple && after_body == 0;
+        let in_condition = self.condition_chains.borrow().contains(&node.text_range());
+        if in_condition && !below {
+            let mut places = self.lambda_places.borrow_mut();
+            let on_line = head.iter().enumerate().filter(|(i, link)| {
+                *i < after_body
+                    || Some(*i) == lone_call
+                    || (*i == 0 && link.is_stream())
+                    || *i < names && !link.is_indexed_call()
+            });
+            for (_, link) in on_line {
+                for part in &link.parts {
+                    if part.kind() == ARG_LIST {
+                        places.insert(part.text_range().start(), LambdaPlace::InCondition);
+                    }
+                }
+            }
+        }
         if !rest.is_empty() || !streams.is_empty() {
             let mut places = self.lambda_places.borrow_mut();
             // Up to a `.stream()`, each call after the name has a line of
@@ -2689,12 +2735,13 @@ impl<'a> Formatter<'a> {
                 .filter(|(i, link)| {
                     i + 1 != last && (streams.is_empty() || *i < names || link.is_stream())
                 })
-                .map(|(_, link)| link);
+                .flat_map(|(_, link)| link.parts.iter().cloned())
+                .filter(|part| !below || !has_lone_block_lambda(part));
             for element in base_parts
                 .iter()
                 .cloned()
                 .chain(base.node.children_with_tokens())
-                .chain(calls.flat_map(|link| link.parts.iter().cloned()))
+                .chain(calls)
             {
                 if element.kind() == ARG_LIST {
                     places
@@ -2706,23 +2753,29 @@ impl<'a> Formatter<'a> {
 
         let whole = self.tag();
         // `when(x.f(..)).thenReturn(..)`, where the argument stays with the
-        // `when`.
-        let when = when_argument(&base_parts)
+        // short name.
+        let held = held_argument(&base_parts)
             .filter(|_| base_is_call && !rest.is_empty())
-            .map(|argument| self.when_layout(&argument));
-        let base_doc = match (&when, base_parts.as_slice()) {
-            (Some(When { attached: true, .. }), [name, NodeOrToken::Node(arguments)]) => {
+            .map(|argument| self.held_layout(&argument));
+        let base_doc = match (&held, base_parts.as_slice()) {
+            (Some(Held { attached: true, .. }), [name, NodeOrToken::Node(arguments)]) => {
                 concat(vec![self.element(name), self.generic(arguments)])
             }
             _ => self.spaced(&base_parts),
         };
-        let base_doc = match when {
-            Some(When {
+        let base_doc = match held {
+            Some(Held {
                 indented: false, ..
             }) => base_doc,
             // The outer `indent` keeps comments in it out of `continued`.
             _ if !rest.is_empty() => indent(0, indent_if(whole, continuation, base_doc)),
             _ => indent_if(whole, continuation, base_doc),
+        };
+        // `f(..)[i]`
+        let base_wrapped = (base_is_call && !base_indexes.is_empty()).then(|| self.tag());
+        let base_doc = match base_wrapped {
+            Some(tag) => tagged_group(tag, base_doc),
+            None => base_doc,
         };
         let base_doc = concat(vec![
             base_doc,
@@ -2737,14 +2790,26 @@ impl<'a> Formatter<'a> {
             indent(continuation, concat(docs))
         };
 
-        // Behind such a value the head has a line of its own if the chain
-        // wraps at all, and what follows is indented from there:
-        // `new Foo()`, `.stream()` under it, `.map(..)` under that.
-        if !simple && after_body == 0 && !head.is_empty() {
+        // What follows such a head is indented from there: `new Foo()`,
+        // `.stream()` under it, `.map(..)` under that.
+        if below && !head.is_empty() {
             let after_head = self.tag();
             let around = (!rest.is_empty()).then_some(after_head);
             let head = if streams.is_empty() {
-                self.filled_head(self.link(&head[0]), &head[1..], 0, false, false, around)
+                // Behind `.a(..)[i]` there is another line break to take.
+                let (start, links) = if head[0].is_indexed_call() {
+                    (concat(Vec::new()), head)
+                } else {
+                    (self.link(&head[0]), &head[1..])
+                };
+                self.filled_head(
+                    start,
+                    links,
+                    &HeadLayout {
+                        around,
+                        ..HeadLayout::default()
+                    },
+                )
             } else {
                 self.stream_head(concat(Vec::new()), head, around)
             };
@@ -2778,19 +2843,59 @@ impl<'a> Formatter<'a> {
             };
         // The arguments in `a.b(..)[i]` and `f().b(..)`.
         let pushed_in = glued && (base_is_call || (base_kind == NAME_EXPR && head[0].has(L_BRACK)));
+        // So do those in `Foo.b(..)[i].c()`.
+        let holds = base_kind == NAME_EXPR
+            && links.len() > 1
+            && (names > 1 || is_class_name(base.node.to_string().trim()));
         let around = (!rest.is_empty()).then_some(whole);
+        let layout = HeadLayout {
+            named: names,
+            glued,
+            pushed_in: false,
+            in_condition,
+            holds,
+            before: base_wrapped,
+            around,
+        };
         let head_doc = if after_body > 0 {
+            let (attached, others) = head.split_at(after_body);
             let mut docs = vec![base_doc];
-            docs.extend(head.iter().map(|link| self.link(link)));
+            docs.extend(attached.iter().map(|link| {
+                let (name, arguments, indexes) = self.link_parts(link);
+                let arguments = indent_if(whole, continuation, arguments);
+                concat(vec![name, arguments, indexes])
+            }));
             if after_comment {
                 return indent(0, concat(docs));
             }
-            concat(docs)
+            let start = concat(docs);
+            if others.is_empty() {
+                start
+            } else if others.iter().any(Link::is_stream) {
+                self.stream_head(start, others, around)
+            } else {
+                self.filled_head(
+                    start,
+                    others,
+                    &HeadLayout {
+                        named: 0,
+                        glued: false,
+                        ..layout
+                    },
+                )
+            }
         } else if streams.is_empty() {
-            self.filled_head(base_doc, head, names, glued, pushed_in, around)
+            self.filled_head(
+                base_doc,
+                head,
+                &HeadLayout {
+                    pushed_in,
+                    ..layout
+                },
+            )
         } else {
             let (named, others) = head.split_at(names.min(streams[0]));
-            let named = self.filled_head(base_doc, named, names, glued, false, around);
+            let named = self.filled_head(base_doc, named, &layout);
             self.stream_head(named, others, around)
         };
         if rest.is_empty() {
@@ -2887,25 +2992,49 @@ impl<'a> Formatter<'a> {
     }
 
     /// Links that stay behind `start` for as long as they fit on the line.
-    /// Those past the first `named` ones start a line if the ones before
-    /// have wrapped. `around` is the tag of the group of the links that
-    /// follow, if any. If they are `glued`, not even the first can
-    /// start a line. The arguments of the last are always indented once more
-    /// if they are `pushed_in`.
-    fn filled_head(
-        &self,
-        start: Doc,
-        links: &[Link],
-        named: usize,
-        glued: bool,
-        pushed_in: bool,
-        around: Option<Tag>,
-    ) -> Doc {
+    fn filled_head(&self, start: Doc, links: &[Link], layout: &HeadLayout) -> Doc {
+        let HeadLayout {
+            named,
+            glued,
+            pushed_in,
+            in_condition,
+            holds,
+            mut before,
+            around,
+        } = *layout;
         let continuation = self.continuation_indent();
         let mut docs = vec![start];
         let of_names = self.tag();
+
         for (i, link) in links.iter().enumerate() {
             let tag = self.tag();
+            let after = before.take();
+            if link.is_indexed_call() && (i + 1 < links.len() || holds) {
+                let (name, arguments, indexes) = self.link_parts(link);
+                let wrapped = self.tag();
+                before = Some(wrapped);
+                let arguments = tagged_group(wrapped, arguments);
+                if i < named && holds {
+                    docs.push(name);
+                    docs.push(match around {
+                        Some(around) => indent_if(around, continuation, arguments),
+                        None => arguments,
+                    });
+                    docs.push(indent(continuation, indexes));
+                } else {
+                    let line = Doc::SoftLine;
+                    let link = indent(continuation, concat(vec![line, name, arguments, indexes]));
+                    docs.push(match after {
+                        Some(after) => tagged_group_if(after, tag, link),
+                        None => tagged_group(tag, link),
+                    });
+                }
+                if i + 1 == named {
+                    docs = vec![tagged_group(of_names, concat(docs))];
+                }
+                continue;
+            }
+
             // Only the last of them may wrap after its name.
             if i + 1 < links.len() && !self.dot_is_commented(link) {
                 let line = if i == 0 && glued {
@@ -2914,7 +3043,11 @@ impl<'a> Formatter<'a> {
                     Doc::SoftLine
                 };
                 let link = concat(vec![line, self.link(link)]);
-                docs.push(tagged_group(tag, indent(continuation, link)));
+                let link = indent(continuation, link);
+                docs.push(match after {
+                    Some(after) => tagged_group_if(after, tag, link),
+                    None => tagged_group(tag, link),
+                });
                 if i + 1 == named {
                     docs = vec![tagged_group(of_names, concat(docs))];
                 }
@@ -2930,20 +3063,22 @@ impl<'a> Formatter<'a> {
                 });
             } else {
                 let name = indent(continuation, concat(vec![Doc::SoftLine, name]));
-                docs.push(if i == named && named > 0 {
-                    tagged_group_if(of_names, tag, name)
-                } else {
-                    tagged_group(tag, name)
+                let after = after.or((i == named && named > 0).then_some(of_names));
+                docs.push(match after {
+                    Some(after) => tagged_group_if(after, tag, name),
+                    None => tagged_group(tag, name),
                 });
             }
             if i + 1 == named {
                 docs = vec![tagged_group(of_names, concat(docs))];
             }
-            docs.push(if pushed_in && !link.parts.iter().any(has_lone_lambda) {
-                indent(continuation, arguments)
-            } else {
-                indent_if(around.unwrap_or(tag), continuation, arguments)
-            });
+            docs.push(
+                if pushed_in && (in_condition || !link.parts.iter().any(has_lone_lambda)) {
+                    indent(continuation, arguments)
+                } else {
+                    indent_if(around.unwrap_or(tag), continuation, arguments)
+                },
+            );
             docs.push(indent(continuation, indexes));
         }
         concat(docs)
@@ -2979,7 +3114,8 @@ impl<'a> Formatter<'a> {
             let (name, arguments, indexes) = self.link_parts(&links[stream]);
             loose.push(Doc::SoftLine);
             loose.push(name);
-            let around = tags.get(i + 1).copied().or(around).unwrap_or(tags[i]);
+            let around = around.unwrap_or(tags[i]);
+
             doc = concat(vec![
                 tagged_group(
                     tags[i],
@@ -3054,8 +3190,9 @@ impl<'a> Formatter<'a> {
         )
     }
 
-    /// How the argument of Mockito's `when(..)` is laid out.
-    fn when_layout(&self, argument: &SyntaxNode) -> When {
+    /// How the only argument of a call with a short name, as in Mockito's
+    /// `when(..)`, is laid out.
+    fn held_layout(&self, argument: &SyntaxNode) -> Held {
         // A comment in front of it, and it goes on the next line, though
         // not as far to the right as an argument would.
         let commented = self.has_leading_comments(argument)
@@ -3063,13 +3200,13 @@ impl<'a> Formatter<'a> {
                 .and_then(|first| weavejig_syntax::prev_significant_token(&first))
                 .and_then(|open| self.trivia(&open).map(|t| !t.trailing.is_empty()))
                 .unwrap_or(false);
-        // `when(x.f(() -> {`: the body is indented from the `when`.
+        // `when(x.f(() -> {`: the body is indented from the name.
         let only_lambda = child_node(argument, ARG_LIST).is_some_and(|arguments| {
             let mut children = significant_children(&arguments);
             let only = children.nth(1);
             only.is_some_and(|only| only.kind() == LAMBDA_EXPR) && children.count() == 1
         });
-        When {
+        Held {
             attached: !commented && !is_block_lambda(argument),
             indented: !commented && !only_lambda,
         }
@@ -4016,6 +4153,15 @@ fn has_lone_lambda(arguments: &SyntaxElement) -> bool {
         })
 }
 
+/// The same, for a lambda with a block.
+fn has_lone_block_lambda(arguments: &SyntaxElement) -> bool {
+    has_lone_lambda(arguments)
+        && arguments
+            .as_node()
+            .and_then(SyntaxNode::first_child)
+            .is_some_and(|lambda| is_block_lambda(&lambda))
+}
+
 /// Whether a value is an array of two values or more, or one that has only
 /// such an array in it. An array with an empty array among its values does
 /// not count.
@@ -4079,6 +4225,11 @@ impl Link {
         self.has(ARG_LIST) && !self.has(L_BRACK)
     }
 
+    /// `.name(args)[i]`
+    fn is_indexed_call(&self) -> bool {
+        self.has(ARG_LIST) && self.has(L_BRACK)
+    }
+
     fn is_plain_name(&self) -> bool {
         !self.has(ARG_LIST) && !self.has(L_BRACK)
     }
@@ -4102,24 +4253,46 @@ impl Link {
     }
 }
 
-/// See [`Formatter::when_layout`].
-struct When {
-    /// Whether the argument starts on the line of the `when(`, however long
+/// How [`Formatter::filled_head`] lays out the links of a head.
+#[derive(Clone, Copy, Default)]
+struct HeadLayout {
+    /// How many of them belong to the name in front. Those past them start a
+    /// line if the ones before have wrapped.
+    named: usize,
+    /// Not even the first can start a line.
+    glued: bool,
+    /// The arguments of the last are always indented once more.
+    pushed_in: bool,
+    /// A condition starts with the chain, so that no lambda is left hanging.
+    in_condition: bool,
+    /// The name is that of a class, and holds on to a call `.a(..)[i]`.
+    holds: bool,
+    /// The arguments of `a(..)[i]` in front, after which a line starts if
+    /// they have wrapped.
+    before: Option<Tag>,
+    /// The group of the links that follow, if any.
+    around: Option<Tag>,
+}
+
+/// See [`Formatter::held_layout`].
+struct Held {
+    /// Whether the argument starts on the line of the name, however long
     /// it is.
     attached: bool,
     /// Whether it is indented like the head of any chain that wraps.
     indented: bool,
 }
 
-/// The argument of a call `when(argument)`, if `call` is the elements of one.
-fn when_argument(call: &[SyntaxElement]) -> Option<SyntaxNode> {
+/// The argument of a call like `when(argument)`, if `call` is the elements of
+/// one: the name is too short for a line break after the `(` to gain much.
+fn held_argument(call: &[SyntaxElement]) -> Option<SyntaxNode> {
     let [name, NodeOrToken::Node(arguments)] = call else {
         return None;
     };
-    let is_when = name
+    let is_short = name
         .as_token()
-        .is_some_and(|name| name.kind() == IDENT && name.text() == "when");
-    if !is_when || arguments.kind() != ARG_LIST {
+        .is_some_and(|name| name.kind() == IDENT && width(name.text()) <= 4);
+    if !is_short || arguments.kind() != ARG_LIST {
         return None;
     }
     match significant_children(arguments)
