@@ -160,6 +160,8 @@ impl Types {
                 methods.push(Method {
                     name: name.into(),
                     owner: "java.lang.Object".into(),
+                    since: 0,
+                    is_public: true,
                     is_static: false,
                     node: None,
                     is_abstract: false,
@@ -256,6 +258,8 @@ impl Types {
         let implicit = |name: &str, params: Vec<Type>, returns: Type, is_static: bool| Method {
             name: name.into(),
             owner: owner.clone(),
+            since: 0,
+            is_public: true,
             is_static,
             node: None,
             is_abstract: false,
@@ -291,6 +295,9 @@ impl Types {
             };
             methods.push(Method {
                 owner: owner.clone(),
+                since: 0,
+                is_public: ast::has_modifier(&member, PUBLIC_KW)
+                    || is_interface && !ast::has_modifier(&member, PRIVATE_KW),
                 is_static: ast::has_modifier(&member, STATIC_KW),
                 node: Some(member.clone()),
                 is_abstract: ast::has_modifier(&member, ABSTRACT_KW)
@@ -356,11 +363,17 @@ impl Types {
     /// Whether a method declared in the file overrides one of a supertype,
     /// or implements it, as far as the supertypes are known.
     pub(crate) fn overrides(&self, method: &SyntaxNode) -> bool {
+        !self.overridden(method).is_empty()
+    }
+
+    /// The methods of supertypes that a method declared in the file
+    /// overrides or implements, as far as the supertypes are known.
+    pub(crate) fn overridden(&self, method: &SyntaxNode) -> Vec<Method> {
         let Some(class) = ast::owner(method) else {
-            return false;
+            return Vec::new();
         };
         if ast::has_modifier(method, STATIC_KW) || ast::has_modifier(method, PRIVATE_KW) {
-            return false;
+            return Vec::new();
         }
         let name = ast::name_text(method);
         // Type parameters of the methods' own may have any name.
@@ -386,20 +399,52 @@ impl Types {
         let object = Type::object();
         // An interface has only the public methods of `Object`.
         let is_out_of_reach = |other: &Method| {
-            ast::is_interface(&class)
-                && &*other.owner == "java.lang.Object"
-                && matches!(&*name, "clone" | "finalize")
+            ast::is_interface(&class) && &*other.owner == "java.lang.Object" && !other.is_public
+        };
+        // With another primitive type to return, or `void`, the two could not
+        // be in one class: the one here is from before the JDK had the other.
+        let returns = self.return_type(method);
+        let may_return = |other: &Method| {
+            returns == other.returns || !returns.is_primitive() && !other.returns.is_primitive()
         };
         let inherited = hierarchy.iter().skip(1).chain([&object]);
         inherited
             .flat_map(|ty| self.own_methods(ty, Some(&name)))
-            .any(|other| {
+            .filter(|other| {
                 !other.is_static
-                    && !is_out_of_reach(&other)
+                    && !is_out_of_reach(other)
                     && !(other.node.as_ref())
                         .is_some_and(|node| ast::has_modifier(node, PRIVATE_KW))
                     && erased(&other.params, &other.vars) == params
+                    && may_return(other)
             })
+            .map(|method| Method {
+                since: self.since(&method, &hierarchy),
+                ..method
+            })
+            .collect()
+    }
+
+    /// The version of Java since when a class with this `hierarchy` has
+    /// `method`: the elements of a `List` are a `SequencedCollection` in
+    /// Java 21 only, whose methods it did not have before.
+    fn since(&self, method: &Method, hierarchy: &[Type]) -> u8 {
+        let since = |name: &str| jdk::class(name).map_or(0, jdk::Class::since);
+        let owner = since(&method.owner);
+        // The classes of the JDK that classes of the file extend.
+        let is_named = || {
+            hierarchy
+                .iter()
+                .filter(|ty| self.declaration(ty).is_some())
+                .flat_map(|ty| self.supertypes(ty))
+                .filter(|ty| ty.class_name().is_some_and(|name| since(name) >= owner))
+                .any(|ty| self.is_a(&ty, &method.owner))
+        };
+        if owner == 0 || is_named() {
+            method.since
+        } else {
+            method.since.max(owner)
+        }
     }
 
     /// The abstract method of a functional interface.

@@ -194,7 +194,7 @@ class C {
 }
 
 #[test]
-fn non_exhaustive_switch_knows_the_enums_of_its_file() {
+fn non_exhaustive_switch_knows_what_it_can_cover() {
     let text = "\
 class C {
   enum E { A, B }
@@ -205,9 +205,17 @@ class C {
     switch (o) { case X: break; }
     switch (i) { case 1: break; default: break; }
   }
+  static final String X = String.valueOf(1);
+  void n(String s, Integer i, Thread.State state) {
+    switch (s) { case X: break; }
+    switch (i) { case Y: break; }
+    switch (state) { case NEW: break; }
+  }
 }
 ";
-    assert_eq!(lines("non-exhaustive-switch", text), [4, 6]);
+    // The enums of the JDK are known as well, and a string or a number has
+    // more values than a `switch` can name.
+    assert_eq!(lines("non-exhaustive-switch", text), [4, 6, 12, 13, 14]);
 }
 
 #[test]

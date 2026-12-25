@@ -7,14 +7,17 @@
 //! ```text
 //! interface java.util.Set<E> java.util.Collection<E>
 //!  abstract contains(Object)boolean
-//!  static <E>copyOf(java.util.Collection<+E>)java.util.Set<E>
-//! class java.awt.Point
-//!  new(int,int)
-//!  x int
+//!  10 static <E>copyOf(java.util.Collection<+E>)java.util.Set<E>
+//! class java.io.CharArrayWriter java.io.Writer
+//!  new(int)
+//!  protected count int
 //! ```
 //!
 //! Classes of `java.lang` go without their package, `+T` is `? extends T`
-//! and `-T` is `? super T`, and `<T:Number>` bounds a type parameter.
+//! and `-T` is `? super T`, and `<T:Number>` bounds a type parameter. A
+//! number before a class is the version of Java that it is new in, if that is
+//! after Java 8; one before a method, the version that gave it to its class,
+//! if the class is older.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -25,6 +28,7 @@ use super::{Method, Type};
 /// A class of the JDK: its lines of `jdk.txt`.
 #[derive(Clone, Copy)]
 pub(super) struct Class {
+    since: u8,
     header: &'static str,
     members: &'static str,
 }
@@ -44,7 +48,17 @@ static CLASSES: LazyLock<HashMap<&'static str, Class>> = LazyLock::new(|| {
             0
         };
         let members = &after[..end];
-        let class = Class { header, members };
+        let (since, header) = match header.split_once(' ') {
+            Some((since, header)) if since.starts_with(|c: char| c.is_ascii_digit()) => {
+                (since.parse().unwrap_or(0), header)
+            }
+            _ => (0, header),
+        };
+        let class = Class {
+            since,
+            header,
+            members,
+        };
         classes.insert(class.name(), class);
         rest = &after[end..];
     }
@@ -56,8 +70,10 @@ pub(super) fn class(name: &str) -> Option<Class> {
     CLASSES.get(name).copied()
 }
 
-/// A member of a class: its line without `static` and `abstract`.
+/// A member of a class: its line without the modifiers.
 struct Member {
+    since: u8,
+    is_protected: bool,
     is_static: bool,
     is_abstract: bool,
     /// The member's own type parameters, `<` and `>` included.
@@ -105,6 +121,9 @@ impl Class {
     fn members(self) -> impl Iterator<Item = Member> {
         self.members.lines().map(|line| {
             let mut parser = Parser { rest: &line[1..] };
+            let since = parser.take_while(|c| c.is_ascii_digit());
+            parser.eat(' ');
+            let is_protected = parser.eat_word("protected ");
             let is_static = parser.eat_word("static ");
             let is_abstract = parser.eat_word("abstract ");
             let before = parser.rest;
@@ -119,6 +138,8 @@ impl Class {
             let vars = &before[..before.len() - parser.rest.len()];
             let name = parser.take_while(|c| !matches!(c, ' ' | '('));
             Member {
+                since: since.parse().unwrap_or(0),
+                is_protected,
                 is_static,
                 is_abstract,
                 vars,
@@ -138,6 +159,12 @@ impl Class {
                 };
                 (parser.ty(&names(&self.vars())), member.is_static)
             })
+    }
+
+    /// The version of Java that the class is new in; 0 for one that is older
+    /// than Java 9.
+    pub(super) fn since(self) -> u8 {
+        self.since
     }
 
     /// The names of the constants, if this is an enum.
@@ -184,6 +211,8 @@ impl Class {
                 Method {
                     name: member.name.into(),
                     owner: owner.clone(),
+                    since: member.since,
+                    is_public: !member.is_protected,
                     is_static: member.is_static,
                     node: None,
                     is_abstract: member.is_abstract,

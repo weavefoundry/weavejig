@@ -17,7 +17,7 @@ static METHOD_META: RuleMeta = RuleMeta::new(
     "a member that another class of the file uses should not be private (Java 10 and older)",
 )
 .pmd("bestpractices", "AccessorMethodGeneration")
-.opt_in();
+.old_java();
 
 /// A private constructor that another class of the file calls: up to Java
 /// 10, the compiler had to write another for it, and a class to tell the
@@ -29,7 +29,7 @@ static CLASS_META: RuleMeta = RuleMeta::new(
     "a constructor that another class of the file calls should not be private (Java 10 and older)",
 )
 .pmd("bestpractices", "AccessorClassGeneration")
-.opt_in();
+.old_java();
 
 /// The body of the class that something is part of.
 fn class_body(node: &SyntaxNode) -> Option<SyntaxNode> {

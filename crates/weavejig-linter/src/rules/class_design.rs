@@ -1587,173 +1587,21 @@ static PUBLIC_MEMBER_META: RuleMeta = RuleMeta::new(
 .pmd("design", "PublicMemberInNonPublicType")
 .opt_in();
 
-/// The methods every class inherits as public from `Object`, by name and
-/// number of parameters.
-const OBJECT_METHODS: [(&str, usize); 3] = [("toString", 0), ("hashCode", 0), ("equals", 1)];
-
-/// Methods of the JDK's most implemented types, which are public: the
-/// type's name, then each method's name and number of parameters.
-const JDK_METHODS: [(&str, &[(&str, usize)]); 14] = [
-    ("java.lang.Runnable", &[("run", 0)]),
-    ("java.lang.Thread", &[("run", 0)]),
-    ("java.util.concurrent.Callable", &[("call", 0)]),
-    ("java.util.Comparator", &[("compare", 2)]),
-    ("java.lang.Comparable", &[("compareTo", 1)]),
-    ("java.lang.Iterable", &[("iterator", 0)]),
-    (
-        "java.util.Iterator",
-        &[("hasNext", 0), ("next", 0), ("remove", 0)],
-    ),
-    ("java.io.Closeable", &[("close", 0)]),
-    ("java.lang.AutoCloseable", &[("close", 0)]),
-    (
-        "java.io.InputStream",
-        &[
-            ("read", 0),
-            ("read", 1),
-            ("read", 3),
-            ("close", 0),
-            ("available", 0),
-        ],
-    ),
-    (
-        "java.io.OutputStream",
-        &[("write", 1), ("write", 3), ("flush", 0), ("close", 0)],
-    ),
-    (
-        "java.io.Reader",
-        &[("read", 0), ("read", 1), ("read", 3), ("close", 0)],
-    ),
-    (
-        "java.io.Writer",
-        &[("write", 1), ("write", 3), ("flush", 0), ("close", 0)],
-    ),
-    ("java.util.function.Supplier", &[("get", 0)]),
-];
-
-/// Methods that are protected where a class PMD knows declares them, so
-/// that a public one of that shape in a subclass was made public there.
-const PROTECTED_METHODS: [(&str, &[(&str, usize)]); 5] = [
-    (
-        "java.lang.ClassLoader",
-        &[
-            ("findClass", 1),
-            ("loadClass", 2),
-            ("findResource", 1),
-            ("findResources", 1),
-        ],
-    ),
-    // It makes `findResource` and `findResources` public itself.
-    (
-        "java.net.URLClassLoader",
-        &[("findClass", 1), ("loadClass", 2)],
-    ),
-    ("java.lang.ThreadLocal", &[("initialValue", 0)]),
-    ("java.util.LinkedHashMap", &[("removeEldestEntry", 1)]),
-    (
-        "com.google.common.util.concurrent.AbstractFuture",
-        &[("set", 1), ("setException", 1), ("setFuture", 1)],
-    ),
-];
-
-/// Whether a table of methods has `name` with `arity` parameters for the
-/// class written as `written`, going by the file's imports.
-fn listed(
-    table: &[(&str, &[(&str, usize)])],
-    root: &SyntaxNode,
-    written: &str,
-    name: &str,
-    arity: usize,
-) -> bool {
-    table.iter().any(|(class, methods)| {
-        methods.contains(&(name, arity))
-            && (classes::refers_to(root, written, class)
-                // A name that nothing imports is of the file's own package.
-                || class.rsplit_once('.').is_some_and(|(package, simple)| {
-                    written == simple && ast::package_name(root) == package
-                }))
-    })
-}
-
-/// Whether the method `name` with `arity` parameters that a type body's
-/// owner inherits is public: `None` where neither the file nor the JDK's
-/// best-known types say.
-fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize) -> Option<bool> {
-    let root = owner.ancestors().last().unwrap_or_else(|| owner.clone());
-    let mut found = None;
-    for (index, ty) in classes::lineage(owner, &root, classes::supertypes)
-        .iter()
-        .enumerate()
-    {
-        for parent in classes::supertypes(ty) {
-            if listed(&JDK_METHODS, &root, &parent, name, arity) {
-                return Some(true);
-            }
-            if listed(&PROTECTED_METHODS, &root, &parent, name, arity) {
-                found = Some(false);
-            }
-        }
-        // What the owner has itself is not inherited.
-        if index == 0 {
-            continue;
-        }
-        let declared = members_of(ty, METHOD_DECL).into_iter().find(|method| {
-            ast::name_text(method) == name
-                && ast::params(method).len() == arity
-                && !ast::has_modifier(method, STATIC_KW)
-        });
-        let is_component = || {
-            ty.kind() == RECORD_DECL
-                && arity == 0
-                && ast::params(ty)
-                    .iter()
-                    .any(|component| ast::name_text(component) == name)
-        };
-        match declared {
-            Some(method) if ast::is_interface(ty) || ast::has_modifier(&method, PUBLIC_KW) => {
-                return Some(true);
-            }
-            Some(_) => found = Some(false),
-            None if is_component() => return Some(true),
-            None => {}
-        }
-    }
-    found
-}
-
 /// Whether a method is known to override a public one, which leaves it no
-/// choice but to be public: it has the shape of a public method of
-/// `Object` or of a supertype the file shows, or, where the file does not
-/// show what it overrides, it is marked `@Override`.
+/// choice but to be public. Where the file does not show what a method
+/// marked `@Override` overrides, it is taken to be public.
 fn overrides_public(ctx: &Context<'_>, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
-    if ast::has_modifier(method, STATIC_KW) {
-        return false;
-    }
-    let name = ast::name_text(method);
-    let arity = ast::params(method).len();
-    // `equals(Point)` overloads `equals(Object)` rather than overriding it.
-    let overrides_object = name != "equals"
-        || ast::params(method).first().is_some_and(|param| {
-            ast::declared_type(param).is_some_and(|ty| {
-                matches!(ast::compact(&ty).as_str(), "Object" | "java.lang.Object")
-            })
-        });
-    if OBJECT_METHODS.contains(&(name.as_str(), arity)) && overrides_object {
+    let types = ctx.types();
+    let overridden = types.overridden(method);
+    if overridden.iter().any(|method| method.is_public) {
         return true;
     }
-    if let Some(public) = inherited_is_public(owner, &name, arity) {
-        return public;
-    }
-    // `clone` and `finalize` are protected in `Object`: overriding those
-    // is a choice to widen them. No class of the JDK widens `finalize`.
-    let extends_jdk = || {
-        classes::superclass(owner).is_some_and(|parent| super::needless::is_jdk_class(ctx, &parent))
-    };
-    let protected_in_object = arity == 0
-        && matches!(name.as_str(), "clone" | "finalize")
-        && (child_node(owner, EXTENDS_CLAUSE).is_none() || (name == "finalize" && extends_jdk()))
-        && owner.kind() != NEW_EXPR;
-    ast::has_annotation(method, "Override") && !protected_in_object
+    // `clone` and `finalize` of `Object` may have been widened already by a
+    // supertype the file does not show.
+    let is_choice = overridden.first().is_some_and(|method| {
+        &*method.owner != "java.lang.Object" || types.is_known_throughout(&types.declared_by(owner))
+    });
+    ast::has_annotation(method, "Override") && !is_choice
 }
 
 /// Whether the type that owns a member can be seen from outside its

@@ -1796,9 +1796,10 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
+    // PMD does not run the rules for old versions of Java on this code.
     let rule_for = mirrored(|meta| {
         meta.pmd
-            .filter(|_| settings.wants(meta))
+            .filter(|_| settings.wants(meta) && !meta.old_java)
             .map(|rule| rule.name)
     });
     if rule_for.is_empty() {

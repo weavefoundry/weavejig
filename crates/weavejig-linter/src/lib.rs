@@ -249,6 +249,10 @@ pub struct RuleMeta {
     /// Whether the rule runs when the configuration selects nothing. Rules
     /// that are a matter of taste, or noisy on ordinary code, are opt-in.
     pub default: bool,
+    /// Whether the rule is about old versions of Java only, for which PMD
+    /// does not run it on current ones either. Such a rule runs if it is
+    /// named, but is in no group of PMD's rules.
+    pub old_java: bool,
     pub options: &'static [OptionSpec],
 }
 
@@ -264,6 +268,7 @@ impl RuleMeta {
             pmd: None,
             fixable: false,
             default: true,
+            old_java: false,
             options: &[],
         }
     }
@@ -300,6 +305,14 @@ impl RuleMeta {
     /// Leaves the rule out of the default selection.
     pub const fn opt_in(mut self) -> RuleMeta {
         self.default = false;
+        self
+    }
+
+    /// Leaves the rule out of the default selection and of PMD's groups. See
+    /// [`RuleMeta::old_java`].
+    pub const fn old_java(mut self) -> RuleMeta {
+        self.default = false;
+        self.old_java = true;
         self
     }
 

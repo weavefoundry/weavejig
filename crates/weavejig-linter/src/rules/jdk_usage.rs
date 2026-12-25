@@ -109,10 +109,9 @@ fn outermost_type(ty: &SyntaxNode) -> SyntaxNode {
 
 // --- LooseCoupling ----------------------------------------------------------
 
-/// The collection and map classes of `java.base`.
-const JDK_COLLECTIONS: [&str; 41] = [
-    "java.security.AuthProvider",
-    "java.security.Provider",
+/// The collection and map classes of `java.base`. A `java.security.Provider`
+/// is a map as well, but nobody uses it as one.
+const JDK_COLLECTIONS: [&str; 39] = [
     "java.util.AbstractCollection",
     "java.util.AbstractList",
     "java.util.AbstractMap",

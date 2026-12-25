@@ -1540,6 +1540,7 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         for meta in all_rules().iter().map(|rule| rule.meta()) {
             if let Some(pmd) = meta.pmd
                 && pmd.category == category
+                && !meta.old_java
                 && !excluded.contains(&pmd.name)
             {
                 // A rule the ruleset has already referred to keeps the
@@ -1564,7 +1565,14 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         .map_or(name, |(_, new)| *new);
     let properties = pmd_properties(rule);
     if let Some(meta) = rule_for_pmd(name) {
-        pmd_select(meta, name, &properties, plan);
+        if meta.old_java {
+            plan.note(format!(
+                "PMD's `{name}` is for old versions of Java and does nothing on current ones; `{}` was left out",
+                meta.id
+            ));
+        } else {
+            pmd_select(meta, name, &properties, plan);
+        }
         return;
     }
     if PMD_KEYWORD_RULES.contains(&name) {
@@ -2355,6 +2363,24 @@ rules = ['noFormat']
             ["PMD LawOfDemeter", "PMD NoSuchRule"]
         );
         Config::parse(&migration.toml).unwrap();
+    }
+
+    #[test]
+    fn pmd_rules_for_old_java_are_left_out() {
+        let xml = r#"<?xml version="1.0"?>
+<ruleset name="probe" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+  <rule ref="category/java/bestpractices.xml"/>
+  <rule ref="category/java/bestpractices.xml/AccessorClassGeneration"/>
+</ruleset>
+"#;
+        let migration = migrate(&[(PathBuf::from("pmd.xml"), xml.to_string())], &|_| None).unwrap();
+        assert!(migration.toml.contains("'avoid-reassigning-parameters'"));
+        assert!(!migration.toml.contains("'accessor-"), "{}", migration.toml);
+        let notes = migration.notes.join("\n");
+        assert!(
+            notes.contains("`accessor-class-generation` was left out"),
+            "{notes}"
+        );
     }
 
     #[test]

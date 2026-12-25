@@ -54,3 +54,28 @@ fn fixing_again_changes_nothing_where_fixes_go_in_circles() {
     let once = fix_all(text, &rules);
     assert_eq!(fix_all(&once.text, &rules).text, once.text);
 }
+
+#[test]
+fn override_is_added_where_every_version_of_java_allows_it() {
+    let text = "\
+import java.util.*;
+abstract class A<E> implements List<E> {
+  public boolean addFirst(E e) { return true; }
+  public E getFirst() { return null; }
+  public int size() { return 1; }
+}
+abstract class B<E> implements SequencedCollection<E> {
+  public E getFirst() { return null; }
+}
+";
+    let rules = rules(&["missing-override-pmd"]);
+    // A `List` has `getFirst` since Java 21 only, but a class that names
+    // `SequencedCollection` is for that anyway. `addFirst` of a `List`
+    // returns nothing.
+    assert_eq!(lint(text, &rules).len(), 3);
+    let fixed = fix_all(text, &rules).text;
+    let expected = text.replace("  public int size", "  @Override\n  public int size");
+    let (before, after) = expected.split_at(expected.find("abstract class B").unwrap());
+    let after = after.replace("  public E", "  @Override\n  public E");
+    assert_eq!(fixed, format!("{before}{after}"));
+}
