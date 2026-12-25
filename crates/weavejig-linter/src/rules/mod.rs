@@ -64,6 +64,7 @@ mod indentation;
 mod inner_assignment;
 mod interface_is_type;
 mod invalid_javadoc_position;
+mod java_beans;
 mod javadoc_asterisks;
 mod javadoc_inline_tags;
 mod javadoc_line_width;
@@ -123,6 +124,7 @@ mod regexp;
 mod regexp_singleline;
 mod rethrown_exceptions;
 mod risky_calls;
+mod serialization;
 mod simplify_boolean_expression;
 mod simplify_boolean_return;
 mod sizes;
@@ -248,12 +250,15 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &clone_finalize::CloneMethodReturnTypeMustMatchClassName,
     &metrics::CognitiveComplexity,
     &operators::CollapsibleIfStatements,
+    &collections::CollectionTypeMismatch,
     &comments_required::CommentContent,
     &class_design::CommentDefaultAccessModifier,
     &comments_required::CommentRequired,
     &unnecessary::CommentSize,
     &comments_indentation::CommentsIndentation,
+    &comparisons::CompareObjectsWithEquals,
     &comparisons::ComparisonWithNaN,
+    &varargs::ConfusingArgumentToVarargsMethod,
     &operators::ConfusingTernary,
     &strings::ConsecutiveAppendsShouldReuse,
     &strings::ConsecutiveLiteralAppends,
@@ -367,6 +372,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &interface_is_type::InterfaceIsType,
     &declarations_extra::InterfaceMemberImpliedModifier,
     &naming::INTERFACE_TYPE_PARAMETER_NAME,
+    &java_beans::InvalidJavaBean,
     &invalid_javadoc_position::InvalidJavadocPosition,
     &logging::InvalidLogMessageFormat,
     &metrics::JavaNcss,
@@ -469,6 +475,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::NonCaseLabelInSwitch,
     &javadoc_tags::NonEmptyAtclauseDescription,
     &non_exhaustive_switch::NonExhaustiveSwitch,
+    &serialization::NonSerializableClass,
     &class_design::NonStaticInitializer,
     &class_design::NonThreadSafeSingleton,
     &metrics::NPathComplexity,

@@ -558,6 +558,64 @@ class D extends Unknown { public void run() { } }
 }
 
 #[test]
+fn fields_that_are_not_serializable() {
+    let text = "\
+import java.io.*;
+class C implements Serializable {
+  Thread a;
+  transient Thread b;
+  static Thread c;
+  String d;
+  Unknown e;
+  java.util.List<String> f;
+}
+class D { Thread a; }
+";
+    let rule = "non-serializable-class";
+    assert_eq!(lines(rule, text), [3]);
+}
+
+#[test]
+fn references_that_are_compared() {
+    let text = "\
+class C {
+  enum E { A }
+  boolean a(String s, String t) { return s == t; }
+  boolean b(Object s) { return s == null; }
+  public boolean equals(Object s) { return s == this; }
+  boolean c(E e, int i) { return e == E.A && i == 1; }
+  boolean d(Class<?> k) { return k == C.class; }
+  boolean e(Thread t, Thread u) { return t != u; }
+  boolean f(Unknown t, Unknown u) { return t != u; }
+}
+";
+    let rule = "compare-objects-with-equals";
+    assert_eq!(lines(rule, text), [3, 8]);
+    let options = [(
+        "types-that-compare-by-reference",
+        list(&["java.lang.Thread"]),
+    )];
+    assert_eq!(lines_with(rule, &options, text), [3]);
+}
+
+#[test]
+fn arguments_that_do_not_fit() {
+    let text = "\
+import java.util.*;
+class C {
+  void a(Object... o) { }
+  void b(String[] s, int[] i) { a(s); a((Object[]) s); a((Object) s); a(i); a(s, s); }
+  boolean c(List<String> l, Map<Long, String> m) { return l.contains(1) || m.get(1) == null; }
+  boolean d(List<String> l, Map<Long, String> m) { return l.contains(\"\") || m.get(1L) == null; }
+  boolean e(List<Unknown> l, List r) { return l.contains(1) || r.contains(1); }
+}
+";
+    let rule = "confusing-argument-to-varargs-method";
+    assert_eq!(lines(rule, text), [4]);
+    assert_eq!(lines("collection-type-mismatch", text), [5, 5]);
+}
+
+#[test]
 fn exceptions_caught_where_they_are_thrown() {
     let text = "\
 import java.io.*;
@@ -598,4 +656,40 @@ class C {
 ";
     let rule = "unused-return-value";
     assert_eq!(lines(rule, text), [5, 7, 9, 10, 13, 15, 16]);
+}
+
+#[test]
+fn beans() {
+    let text = "\
+package shop;
+class Item {
+  private String name;
+  private boolean sold;
+  private final int id = 1;
+  private transient int cache;
+  static int count;
+  private int a, b;
+  Item(int b) { }
+  public Object getName() { return name; }
+  public void setName(String name) { }
+  public boolean getSold() { return sold; }
+  public void setSold(boolean sold) { }
+  public int getId() { return id; }
+  public int getA() { return a; }
+  public void setA(int a) { }
+}
+@lombok.Data class Order { private String name; }
+interface Sold { int LIMIT = 1; }
+";
+    let rule = "invalid-java-bean";
+    assert_eq!(lines(rule, text), [0; 0]);
+    let options = [("packages", list(&["shop"]))];
+    assert_eq!(lines_with(rule, &options, text), [2, 8, 10, 12]);
+    let options = [
+        ("packages", list(&["shop"])),
+        ("ensure-serialization", RawValue::Bool(true)),
+    ];
+    assert_eq!(lines_with(rule, &options, text), [2, 2, 8, 10, 12, 18]);
+    let options = [("packages", list(&["shop.order"]))];
+    assert_eq!(lines_with(rule, &options, text), [0; 0]);
 }

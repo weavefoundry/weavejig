@@ -94,12 +94,15 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`clone-method-return-type-must-match-class-name`](#clone-method-return-type-must-match-class-name) | PMD CloneMethodReturnTypeMustMatchClassName |  |  |
 | [`cognitive-complexity`](#cognitive-complexity) | PMD CognitiveComplexity |  |  |
 | [`collapsible-if-statements`](#collapsible-if-statements) | PMD CollapsibleIfStatements |  |  |
+| [`collection-type-mismatch`](#collection-type-mismatch) | PMD CollectionTypeMismatch |  |  |
 | [`comment-content`](#comment-content) | PMD CommentContent |  |  |
 | [`comment-default-access-modifier`](#comment-default-access-modifier) | PMD CommentDefaultAccessModifier |  |  |
 | [`comment-required`](#comment-required) | PMD CommentRequired |  |  |
 | [`comment-size`](#comment-size) | PMD CommentSize |  |  |
 | [`comments-indentation`](#comments-indentation) | Checkstyle CommentsIndentation |  | yes |
+| [`compare-objects-with-equals`](#compare-objects-with-equals) | PMD CompareObjectsWithEquals |  |  |
 | [`comparison-with-nan`](#comparison-with-nan) | PMD ComparisonWithNaN |  |  |
+| [`confusing-argument-to-varargs-method`](#confusing-argument-to-varargs-method) | PMD ConfusingArgumentToVarargsMethod |  |  |
 | [`confusing-ternary`](#confusing-ternary) | PMD ConfusingTernary |  |  |
 | [`consecutive-appends-should-reuse`](#consecutive-appends-should-reuse) | PMD ConsecutiveAppendsShouldReuse |  |  |
 | [`consecutive-literal-appends`](#consecutive-literal-appends) | PMD ConsecutiveLiteralAppends |  |  |
@@ -213,6 +216,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`interface-is-type`](#interface-is-type) | Checkstyle InterfaceIsType |  |  |
 | [`interface-member-implied-modifier`](#interface-member-implied-modifier) | Checkstyle InterfaceMemberImpliedModifier |  |  |
 | [`interface-type-parameter-name`](#interface-type-parameter-name) | Checkstyle InterfaceTypeParameterName |  |  |
+| [`invalid-java-bean`](#invalid-java-bean) | PMD InvalidJavaBean |  |  |
 | [`invalid-javadoc-position`](#invalid-javadoc-position) | Checkstyle InvalidJavadocPosition | yes |  |
 | [`invalid-log-message-format`](#invalid-log-message-format) | PMD InvalidLogMessageFormat |  |  |
 | [`java-ncss`](#java-ncss) | Checkstyle JavaNCSS |  |  |
@@ -315,6 +319,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`non-case-label-in-switch`](#non-case-label-in-switch) | PMD NonCaseLabelInSwitch |  |  |
 | [`non-empty-atclause-description`](#non-empty-atclause-description) | Checkstyle NonEmptyAtclauseDescription |  |  |
 | [`non-exhaustive-switch`](#non-exhaustive-switch) | PMD NonExhaustiveSwitch |  |  |
+| [`non-serializable-class`](#non-serializable-class) | PMD NonSerializableClass |  |  |
 | [`non-static-initializer`](#non-static-initializer) | PMD NonStaticInitializer |  |  |
 | [`non-thread-safe-singleton`](#non-thread-safe-singleton) | PMD NonThreadSafeSingleton |  |  |
 | [`npath-complexity`](#npath-complexity) | Checkstyle NPathComplexity |  |  |
@@ -1033,6 +1038,10 @@ Methods should not be too hard to understand.
 
 An `if` that is all another `if` contains should be joined to it with `&&`.
 
+### collection-type-mismatch
+
+A collection should not be asked for something it cannot contain.
+
 ### comment-content
 
 Comments should not have words in them that a project does not want.
@@ -1085,9 +1094,21 @@ A comment on its own line should be indented like the code around it.
 | `tokens` | `["single-line-comment", "block-comment-begin"]` | the comments to check: `single-line-comment` and `block-comment-begin` |
 | `tab-width` | `8` | how many columns a tab reaches to, when indentation is measured |
 
+### compare-objects-with-equals
+
+Objects should be compared with `equals`, not `==`.
+
+| Option | Default | |
+|---|---|---|
+| `types-that-compare-by-reference` | `[]` | classes, by their full names, whose objects may be compared with `==`, and those of their subclasses |
+
 ### comparison-with-nan
 
 Use `Double.isNaN` or `Float.isNaN`: nothing compares equal to `NaN`.
+
+### confusing-argument-to-varargs-method
+
+An array or `null` for a varargs method should be cast to say what is meant.
 
 ### confusing-ternary
 
@@ -1837,6 +1858,15 @@ Type parameters of interfaces should be a single capital letter.
 |---|---|---|
 | `format` | `"^[A-Z]$"` | what the name must match |
 
+### invalid-java-bean
+
+Beans should have a getter and a setter for each property, and a constructor without parameters.
+
+| Option | Default | |
+|---|---|---|
+| `packages` | `[]` | the packages whose classes are beans, each by its full name |
+| `ensure-serialization` | `false` | report beans that do not implement `java.io.Serializable` |
+
 ### invalid-javadoc-position
 
 Javadoc comments should be placed where Javadoc reads them.
@@ -2552,6 +2582,10 @@ Javadoc block tags should have a description.
 ### non-exhaustive-switch
 
 `switch` statements should cover every value or have a `default`.
+
+### non-serializable-class
+
+The fields of a serializable class should be serializable, or `transient`.
 
 ### non-static-initializer
 

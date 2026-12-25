@@ -2,6 +2,8 @@
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
+use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 
 /// `name.equals("x")` throws when `name` is null; `"x".equals(name)` is
@@ -217,5 +219,96 @@ impl Rule for ComparisonWithNaN {
                 format!("comparing with `NaN` is always {answer}; use `{class}.isNaN(...)`"),
             ));
         }
+    }
+}
+
+/// `a == b` asks whether the two are the same object. Whether they are
+/// equal, `equals` tells.
+pub(crate) struct CompareObjectsWithEquals;
+
+static OBJECTS_META: RuleMeta = RuleMeta::new(
+    "compare-objects-with-equals",
+    "objects should be compared with `equals`, not `==`",
+)
+.pmd("errorprone", "CompareObjectsWithEquals")
+.opt_in()
+.options(&[OptionSpec {
+    name: "types-that-compare-by-reference",
+    default: OptionDefault::List(&[]),
+    help: "classes, by their full names, whose objects may be compared with `==`, and those of their subclasses",
+}]);
+
+/// Whether an expression names a constant, going by its capitals. Those
+/// that stand for something special are meant to be compared like this.
+fn is_named_as_constant(expr: &SyntaxNode) -> bool {
+    let expr = ast::unparenthesized(expr);
+    let name = match expr.kind() {
+        NAME_EXPR | FIELD_ACCESS => ast::tokens(&expr)
+            .filter(|token| token.kind() == IDENT)
+            .last(),
+        _ => None,
+    };
+    name.is_some_and(|name| {
+        name.text().starts_with(char::is_uppercase)
+            && name
+                .text()
+                .chars()
+                .all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '_')
+    })
+}
+
+/// Whether `==` is for certain not the way to compare the objects of a
+/// type: enum constants, and the classes themselves, exist only once.
+fn is_compared_by_value(types: &Types, ty: &Type) -> bool {
+    match ty {
+        Type::Class(..) => {
+            types.is_declared(ty) && !types.is_enum(ty) && !ty.is_class("java.lang.Class")
+        }
+        Type::Array(_) | Type::Var(_) => ty.is_known(),
+        _ => false,
+    }
+}
+
+/// Whether an expression is in a method called `equals`, where `==` is a
+/// fair first question.
+fn is_in_equals(expr: &SyntaxNode) -> bool {
+    expr.ancestors()
+        .find(|node| matches!(node.kind(), METHOD_DECL | CLASS_BODY))
+        .is_some_and(|node| node.kind() == METHOD_DECL && ast::name_text(&node) == "equals")
+}
+
+impl Rule for CompareObjectsWithEquals {
+    fn meta(&self) -> &'static RuleMeta {
+        &OBJECTS_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let operator = ast::operator(node);
+        if !matches!(&*operator, "==" | "!=") {
+            return;
+        }
+        let types = ctx.types();
+        let allowed = ctx.options.list("types-that-compare-by-reference");
+        let is_fine = |operand: &SyntaxNode| {
+            ast::is_literal(&ast::unparenthesized(operand), NULL_KW)
+                || is_named_as_constant(operand)
+                || {
+                    let ty = types.of(operand);
+                    !is_compared_by_value(types, &ty)
+                        || allowed.iter().any(|name| types.is_a(&ty, name))
+                }
+        };
+        if node.children().any(|operand| is_fine(&operand)) || is_in_equals(node) {
+            return;
+        }
+        out.push(Diagnostic::new(
+            &OBJECTS_META,
+            node.text_range(),
+            format!("`{operator}` compares references; `equals` compares objects"),
+        ));
     }
 }
