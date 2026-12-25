@@ -4,8 +4,8 @@
 //! nothing.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_node,
-    first_token,
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize,
+    child_node, first_token,
 };
 
 use crate::options::{OptionDefault, OptionSpec};
@@ -30,10 +30,11 @@ impl Rule for UnnecessaryAnnotationValueElement {
         &VALUE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ANNOTATION]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ANNOTATION {
-            return;
-        }
         let Some(args) = child_node(node, ANNOTATION_ARGS) else {
             return;
         };
@@ -90,10 +91,11 @@ impl Rule for UselessQualifiedThis {
         &THIS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THIS_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THIS_EXPR {
-            return;
-        }
         let Some(qualifier) = node.children().next() else {
             return;
         };

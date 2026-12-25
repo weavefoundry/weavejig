@@ -26,6 +26,7 @@
 use std::collections::HashSet;
 
 use weavejig_syntax::{
+    NodeOrToken, SyntaxElement,
     SyntaxKind::{self, *},
     SyntaxNode, SyntaxToken, TextRange, TextSize, child_node, first_token, last_token,
     prev_significant_token, significant_children,
@@ -89,29 +90,36 @@ pub(crate) fn import_name(import: &SyntaxNode) -> (ImportKind, String) {
     let mut name = String::new();
     if import.kind() == MODULE_IMPORT_DECL {
         kind = ImportKind::Module;
-        name.extend(child_node(import, NAME).map(|name| name.to_string()));
+        name.extend(child_node(import, NAME).map(|name| code(&name.into())));
     } else {
         for element in significant_children(import) {
             match element.kind() {
                 IMPORT_KW | SEMI => {}
                 STATIC_KW => kind = ImportKind::Static,
-                _ => name.push_str(&element.to_string()),
+                _ => name.push_str(&code(&element)),
             }
         }
     }
-    (kind, name.split_whitespace().collect())
+    (kind, name)
+}
+
+/// The text of a name, less the whitespace and comments in it.
+fn code(element: &SyntaxElement) -> String {
+    match element {
+        NodeOrToken::Token(token) => token.text().to_string(),
+        NodeOrToken::Node(node) => node
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| !token.kind().is_trivia())
+            .map(|token| token.text().to_string())
+            .collect(),
+    }
 }
 
 /// The package the file declares.
 pub(crate) fn package_name(root: &SyntaxNode) -> Option<String> {
     let name = child_node(&child_node(root, PACKAGE_DECL)?, NAME)?;
-    Some(
-        name.descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .filter(|token| !token.kind().is_trivia())
-            .map(|token| token.text().to_string())
-            .collect(),
-    )
+    Some(code(&name.into()))
 }
 
 /// Whether an import does nothing: it imports a class, or every class, from
@@ -242,6 +250,8 @@ struct Entry {
     /// Comments, and whether each is on the import's own line.
     comments: Vec<(bool, String)>,
     keep: bool,
+    /// Whether there is a comment inside it.
+    commented: bool,
 }
 
 fn line_breaks(whitespace: &str) -> usize {
@@ -302,13 +312,18 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
             return Vec::new();
         };
         let (kind, name) = import_name(import);
-        let keep = !is_redundant(kind, &name, package.as_deref())
-            && (kind == ImportKind::Module
-                || name.ends_with('*')
-                || name
-                    .rsplit('.')
-                    .next()
-                    .is_some_and(|simple| used.contains(simple)));
+        // Removing it would lose the comment.
+        let commented = import
+            .descendants_with_tokens()
+            .any(|element| element.kind().is_comment());
+        let keep = commented
+            || !is_redundant(kind, &name, package.as_deref())
+                && (kind == ImportKind::Module
+                    || name.ends_with('*')
+                    || name
+                        .rsplit('.')
+                        .next()
+                        .is_some_and(|simple| used.contains(simple)));
         let (comments, end, next) = trailing(&semi);
         if let Some(following) = imports.get(i + 1) {
             let next_start = next.map(|token| token.text_range().start());
@@ -321,6 +336,7 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
             range: TextRange::new(first.text_range().start(), semi.text_range().end()),
             comments,
             keep,
+            commented,
         });
     }
 
@@ -354,7 +370,9 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
     let mut unique: Vec<Entry> = Vec::new();
     for entry in kept {
         match unique.last_mut() {
-            Some(last) if last.kind == entry.kind && last.name == entry.name => {
+            Some(last)
+                if !entry.commented && last.kind == entry.kind && last.name == entry.name =>
+            {
                 last.comments.extend(
                     entry
                         .comments

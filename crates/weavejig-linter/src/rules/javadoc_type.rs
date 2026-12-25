@@ -1,7 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use crate::ast::{self, Exclude, Scope};
-use crate::javadoc::Javadoc;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
@@ -104,6 +103,10 @@ impl Rule for JavadocType {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl() || !ast::in_tokens(ctx.options.list("tokens"), node) {
             return;
@@ -121,7 +124,7 @@ impl Rule for JavadocType {
         let Some(first) = first_token(node) else {
             return;
         };
-        let doc = Javadoc::of(&comment);
+        let doc = ctx.javadoc(&comment);
         if doc.malformed {
             return;
         }

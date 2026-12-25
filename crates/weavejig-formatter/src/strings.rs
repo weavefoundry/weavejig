@@ -27,8 +27,8 @@
 //!   line (`);`, say). When the rest of the text would fit on a line but not
 //!   with that, the line is filled only up to where it does.
 //! - The first piece stays where the run started. The `+` of each further
-//!   piece goes under the `+` before the run, or four columns to the right
-//!   of the run if it starts its expression.
+//!   piece goes where the piece then lines up with the first, or four
+//!   columns to the right of the run if it starts its expression.
 //! - A literal whose meaning would change is left alone: the receiver of a
 //!   method call or field access, a cast's operand, and the like.
 
@@ -50,8 +50,8 @@ pub(crate) struct Run {
     /// with the same value without changing what the code means. It cannot
     /// when it is the operand of something that binds tighter than `+`.
     pub(crate) splittable: bool,
-    /// The `+` before the run, if the run is not the first operand.
-    pub(crate) plus_before: Option<SyntaxToken>,
+    /// Whether a `+` comes before the run: it is not the first operand.
+    pub(crate) after_plus: bool,
 }
 
 /// The token of a string literal expression.
@@ -107,7 +107,7 @@ pub(crate) fn runs(root: &SyntaxNode) -> Vec<Run> {
             runs.push(Run {
                 literals: vec![literal],
                 splittable: parent.is_none_or(|parent| splittable_in(&parent)),
-                plus_before: None,
+                after_plus: false,
             });
         } else if additive_operator(&node).is_some() {
             let continues_chain = node.parent().is_some_and(|parent| {
@@ -169,7 +169,7 @@ fn chain_runs(top: &SyntaxNode, runs: &mut Vec<Run>) {
         runs.push(Run {
             literals,
             splittable: operators.get(j - 1).is_none_or(|op| op.kind() == PLUS),
-            plus_before: (i > 0).then(|| operators[i - 1].clone()),
+            after_plus: i > 0,
         });
         i = j;
     }
@@ -465,6 +465,9 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
                 .any(|literal| on_long_line(usize::from(literal.text_range().start())));
             if long && let Some(edit) = reflow_run(formatted, &run, line_width) {
                 edits.push(edit);
+                if let Some(first) = run.literals.first() {
+                    edits.extend(comments_above(formatted, first));
+                }
             }
         }
     }
@@ -472,6 +475,9 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
         return None;
     }
     edits.sort_by_key(|&(start, _, _)| start);
+    // Two runs in one statement ask for the same comments.
+    edits.dedup();
+
     let mut out = String::with_capacity(formatted.len() + edits.len() * 16);
     let mut done = 0;
     for (i, (start, end, replacement)) in edits.into_iter().enumerate() {
@@ -489,6 +495,37 @@ pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<String> {
     Some(out)
 }
 
+/// The edits that line up the `//` comments on the lines above the statement
+/// of a rewritten literal with that statement. One that wrapped at the end of
+/// the statement before goes on there, under its first line; once the string
+/// is split, google-java-format takes that part for a comment of its own.
+fn comments_above(text: &str, literal: &SyntaxToken) -> Vec<(usize, usize, String)> {
+    let statement = literal.parent_ancestors().find(|node| {
+        node.parent()
+            .is_some_and(|parent| matches!(parent.kind(), BLOCK | CLASS_BODY | SWITCH_GROUP))
+    });
+    let Some(first) = statement.and_then(|statement| statement.first_token()) else {
+        return Vec::new();
+    };
+    let indent = column(text, usize::from(first.text_range().start()));
+    let mut edits = Vec::new();
+    let mut token = first.prev_token();
+    while let Some(comment) = token.filter(|t| matches!(t.kind(), WHITESPACE | LINE_COMMENT)) {
+        if comment.kind() == LINE_COMMENT {
+            let start = usize::from(comment.text_range().start());
+            let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+            if !text[line..start].trim().is_empty() {
+                break;
+            }
+            if start - line != indent {
+                edits.push((line, start, " ".repeat(indent)));
+            }
+        }
+        token = comment.prev_token();
+    }
+    edits
+}
+
 /// `run` cut wherever a comment lies between two of its literals: the
 /// comment stays, and the literals on either side are split apart.
 fn without_comments(run: Run) -> Vec<Run> {
@@ -496,18 +533,15 @@ fn without_comments(run: Run) -> Vec<Run> {
     let mut current = Run {
         literals: Vec::new(),
         splittable: run.splittable,
-        plus_before: run.plus_before,
+        after_plus: run.after_plus,
     };
     for literal in run.literals {
         if let Some(previous) = current.literals.last() {
-            let mut plus = None;
             let mut commented = false;
             let mut token = previous.next_token();
             while let Some(t) = token.filter(|t| *t != literal) {
                 commented |= t.kind().is_comment();
-                if t.kind() == PLUS {
-                    plus = Some(t.clone());
-                }
+
                 token = t.next_token();
             }
             if commented {
@@ -516,7 +550,7 @@ fn without_comments(run: Run) -> Vec<Run> {
                     Run {
                         literals: Vec::new(),
                         splittable: run.splittable,
-                        plus_before: plus,
+                        after_plus: true,
                     },
                 );
                 runs.push(done);
@@ -552,9 +586,10 @@ fn reflow_run(text: &str, run: &Run, line_width: usize) -> Option<(usize, usize,
     let start = usize::from(first.text_range().start());
     let end = usize::from(last.text_range().end());
     let first_column = column(text, start);
-    let plus_column = match &run.plus_before {
-        Some(plus) => column(text, usize::from(plus.text_range().start())),
-        None => first_column + 4,
+    let plus_column = if run.after_plus {
+        first_column.saturating_sub("+ ".len())
+    } else {
+        first_column + 4
     };
     let line_end = text[end..].find('\n').map_or(text.len(), |i| end + i);
     let trailing = width(text[end..line_end].trim_end_matches('\r'));

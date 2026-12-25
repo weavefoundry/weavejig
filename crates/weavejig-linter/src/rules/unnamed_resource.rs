@@ -1,5 +1,6 @@
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token, prev_significant_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token,
+    prev_significant_token,
 };
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -49,10 +50,11 @@ impl Rule for UnusedTryResourceShouldBeUnnamed {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let (Some(list), Some(body)) = (child_node(node, RESOURCE_LIST), child_node(node, BLOCK))
         else {
             return;

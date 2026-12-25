@@ -108,7 +108,8 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
     if !parse.is_ok() {
         return Err(FormatError::Syntax(parse.errors().to_vec()));
     }
-    let fixed = fix(text, &parse.syntax());
+    let original = parse.syntax();
+    let fixed = fix(text, &original);
     let parse = match &fixed {
         Some(fixed) => weavejig_syntax::parse(fixed),
         None => parse,
@@ -126,7 +127,7 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
     if text.starts_with(BYTE_ORDER_MARK) {
         formatted.insert(0, BYTE_ORDER_MARK);
     }
-    verify::check(text, &formatted).map_err(FormatError::Internal)?;
+    verify::check(text, &original, &formatted).map_err(FormatError::Internal)?;
     Ok(formatted)
 }
 

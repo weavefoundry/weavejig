@@ -1,4 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, first_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token, first_token,
+};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
@@ -101,6 +103,10 @@ impl Rule for EqualsHashCode {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == CLASS_BODY {
             check_body(&META, node, false, out);
@@ -127,9 +133,11 @@ fn is_comparable(class: &SyntaxNode, root: &SyntaxNode, seen: usize) -> bool {
     };
     let superclass = superclass.split('<').next().unwrap_or_default();
     let superclass = classes::simple_name(superclass);
-    root.descendants()
-        .filter(|node| node.kind() == CLASS_DECL && ast::name_text(node) == superclass)
-        .any(|declared| is_comparable(&declared, root, seen + 1))
+    ast::names(root)
+        .types(superclass)
+        .iter()
+        .filter(|declared| declared.kind() == CLASS_DECL)
+        .any(|declared| is_comparable(declared, root, seen + 1))
 }
 
 impl Rule for OverrideBothEqualsAndHashcode {
@@ -137,10 +145,11 @@ impl Rule for OverrideBothEqualsAndHashcode {
         &PMD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         if node
             .parent()
             .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root, 0))

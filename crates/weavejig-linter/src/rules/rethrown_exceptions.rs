@@ -1,7 +1,7 @@
 //! Rules about the exception a `catch` throws in place of the one it
 //! caught.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use super::exceptions::{caught_name, caught_types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
@@ -39,10 +39,11 @@ impl Rule for NoCauseGetMessageInExceptionConstructor {
         &GET_MESSAGE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROW_STMT {
-            return;
-        }
         let Some(new) = thrown_new(node) else {
             return;
         };

@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
@@ -22,6 +22,10 @@ static META: RuleMeta = RuleMeta::new(
 impl Rule for UnnecessarySemicolon {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EMPTY_DECL, EMPTY_STMT]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

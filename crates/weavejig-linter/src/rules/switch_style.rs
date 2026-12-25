@@ -1,7 +1,7 @@
 //! Rules about `switch` as Java has it since version 14: rules with `->`,
 //! patterns, guards, and a `case` for `null`.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token};
 
 use super::fall_through::ends_group;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -39,10 +39,11 @@ impl Rule for UseEnhancedSwitch {
         &ENHANCED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let groups: Vec<SyntaxNode> = child_node(node, SWITCH_BLOCK)
             .into_iter()
             .flat_map(|block| block.children())
@@ -85,10 +86,11 @@ impl Rule for WhenShouldBeUsed {
         &WHEN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_RULE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != SWITCH_RULE {
-            return;
-        }
         let Some(label) = child_node(node, CASE_LABEL) else {
             return;
         };
@@ -132,10 +134,11 @@ impl Rule for MissingNullCaseInSwitch {
         &NULL_CASE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let mut takes_references = false;
         for label in labels(node) {
             for child in label.children().filter(|child| child.kind() != GUARD) {

@@ -1,4 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_token, significant_children};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_token, significant_children,
+};
 
 use crate::ast;
 
@@ -76,10 +78,11 @@ impl Rule for ModifierOrder {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[MODIFIERS]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != MODIFIERS {
-            return;
-        }
         let order = ctx.options.list("modifiers-order");
         let rank = |keyword: &str| {
             order

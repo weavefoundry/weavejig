@@ -7,7 +7,7 @@
 //! not theirs, and nor is a block that stands on its own.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, child_token, first_token, last_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_token, first_token, last_token,
     next_significant_token, prev_significant_token, significant_children,
 };
 
@@ -309,6 +309,10 @@ impl Rule for LeftCurly {
         &LEFT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK, CLASS_BODY, SWITCH_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(body) = body(node) else {
             return;
@@ -567,6 +571,10 @@ impl Rule for RightCurly {
         &RIGHT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK, CLASS_BODY, SWITCH_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(body) = body(node) else {
             return;
@@ -702,6 +710,10 @@ impl GoogleRightCurly {
 impl Rule for GoogleRightCurly {
     fn meta(&self) -> &'static RuleMeta {
         &GOOGLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK, CLASS_BODY, SWITCH_BLOCK]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

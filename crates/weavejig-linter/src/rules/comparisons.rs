@@ -1,6 +1,6 @@
 //! Rules about how values are compared.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 
@@ -63,9 +63,10 @@ fn is_constant_string(expr: &SyntaxNode, depth: u8) -> bool {
                 return false;
             }
             let root = expr.ancestors().last().unwrap_or_else(|| expr.clone());
-            root.descendants()
-                .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == type_name)
-                .filter_map(|ty| scope::field(&ty, field.text()))
+            ast::names(&root)
+                .types(&type_name)
+                .iter()
+                .filter_map(|ty| scope::field(ty, field.text()))
                 .any(|declared| {
                     is_static_field(&declared.node) && is_string_constant(&declared, depth)
                 })
@@ -125,6 +126,10 @@ fn is_string(expr: &SyntaxNode) -> bool {
 impl Rule for LiteralsFirstInComparisons {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

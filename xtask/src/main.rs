@@ -7,6 +7,8 @@ mod java;
 mod lint_score;
 mod manifest;
 mod mutate;
+mod robustness;
+
 mod score;
 mod scramble;
 mod variants;
@@ -71,6 +73,25 @@ enum Task {
         /// output for the same files
         #[arg(long)]
         no_cache: bool,
+    },
+    /// Check that nothing panics, that formatting is stable, and that lint
+    /// fixes settle, on a corpus and on changed copies of its files
+    Robustness {
+        /// Corpus to use: `smoke` (in the repository) or `dev`
+        #[arg(long, default_value = "smoke")]
+        set: String,
+
+        /// Use these directories instead of a named set
+        #[arg(long, value_name = "DIR")]
+        corpus: Vec<PathBuf>,
+
+        /// Use one file in this many
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        every: usize,
+
+        /// How many files to list for each kind of failure
+        #[arg(long, default_value_t = 10, value_name = "N")]
+        show: usize,
     },
     /// Print a file with its whitespace scrambled as the formatter score does,
     /// to reproduce a disagreement on scrambled input
@@ -155,6 +176,27 @@ fn run(cli: Cli) -> Result<()> {
             };
             score(&manifest, &set, corpus, &options)
         }
+        Task::Robustness {
+            set,
+            corpus,
+            every,
+            show,
+        } => {
+            if set == "held-out" {
+                bail!("the held-out set is for measuring only");
+            }
+            let (_, dirs) = corpus_dirs(&manifest, &set, corpus)?;
+            let (mut sources, _) = score::load_sources(&dirs)?;
+            let mut place = 0;
+            sources.retain(|_| {
+                place += 1;
+                (place - 1) % every.max(1) == 0
+            });
+            if !robustness::check(&sources, show) {
+                bail!("not all checks held");
+            }
+            Ok(())
+        }
         Task::Docs => {
             let path = repo_root().join("docs/rules.md");
             let text = std::fs::read_to_string(&path)?;
@@ -184,22 +226,13 @@ struct ScoreOptions {
     use_cache: bool,
 }
 
-fn score(
+/// The name of a corpus, and the directories that hold it.
+fn corpus_dirs(
     manifest: &Manifest,
     set: &str,
     corpus: Vec<PathBuf>,
-    options: &ScoreOptions,
-) -> Result<()> {
-    let (json, show) = (options.json, options.show);
-    let wanted = |part: Part| options.parts.is_empty() || options.parts.contains(&part);
-    if let Some(rule) = &options.rule
-        && !weavejig_linter::all_rules()
-            .iter()
-            .any(|known| known.meta().id == rule)
-    {
-        bail!("unknown lint rule `{rule}`");
-    }
-    let (label, dirs) = if !corpus.is_empty() {
+) -> Result<(String, Vec<PathBuf>)> {
+    Ok(if !corpus.is_empty() {
         ("custom".to_string(), corpus)
     } else if set == "smoke" {
         (
@@ -227,7 +260,25 @@ fn score(
                 .map(|codebase| codebase.checkout_dir())
                 .collect(),
         )
-    };
+    })
+}
+
+fn score(
+    manifest: &Manifest,
+    set: &str,
+    corpus: Vec<PathBuf>,
+    options: &ScoreOptions,
+) -> Result<()> {
+    let (json, show) = (options.json, options.show);
+    let wanted = |part: Part| options.parts.is_empty() || options.parts.contains(&part);
+    if let Some(rule) = &options.rule
+        && !weavejig_linter::all_rules()
+            .iter()
+            .any(|known| known.meta().id == rule)
+    {
+        bail!("unknown lint rule `{rule}`");
+    }
+    let (label, dirs) = corpus_dirs(manifest, set, corpus)?;
     // The held-out set exists to measure, not to debug against.
     let blind = label == "held-out";
     if blind && options.diffs.is_some() {

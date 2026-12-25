@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
 use crate::layout::{blank_before, line_break};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
@@ -21,10 +21,11 @@ impl Rule for MissingOverrideOnRecordAccessor {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RECORD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RECORD_DECL {
-            return;
-        }
         let components: Vec<String> = ast::params(node).iter().map(ast::name_text).collect();
         for method in ast::members(node) {
             if method.kind() != METHOD_DECL

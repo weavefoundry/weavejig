@@ -343,6 +343,10 @@ impl Rule for UnnecessaryParentheses {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         match node.kind() {
             PAREN_EXPR => {

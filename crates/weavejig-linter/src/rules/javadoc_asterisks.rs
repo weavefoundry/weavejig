@@ -3,7 +3,7 @@
 
 use weavejig_syntax::{SyntaxKind::*, SyntaxToken, TextRange, TextSize};
 
-use crate::javadoc::{self, Javadoc};
+use crate::javadoc;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::rules::util::expanded_width;
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
@@ -39,7 +39,7 @@ impl Rule for JavadocMissingLeadingAsterisk {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -103,7 +103,7 @@ impl Rule for JavadocLeadingAsteriskAlign {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed || doc.lines.len() < 2 {
                 continue;
             }
@@ -175,7 +175,7 @@ impl Rule for JavadocMissingWhitespaceAfterAsterisk {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -238,7 +238,7 @@ impl Rule for JavadocContentLocation {
             .str("location")
             .eq_ignore_ascii_case("first-line");
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             // This check reads the comment's text and no more, so a
             // comment Checkstyle cannot parse is checked like any other.
             if doc.lines.len() < 2 {
@@ -379,7 +379,7 @@ impl Rule for JavadocBlockTagLocation {
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let tags = ctx.options.list("tags");
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
