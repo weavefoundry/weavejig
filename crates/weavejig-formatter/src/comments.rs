@@ -174,10 +174,15 @@ impl Comments {
                         newlines = 0;
                     }
                     if !pending.is_empty() || newlines > 0 {
+                        let after_line_comment = previous
+                            .and_then(|(start, _)| comments.tokens.get(&start))
+                            .and_then(|trivia| trivia.trailing.last())
+                            .is_some_and(|comment| comment.is_line);
                         let trivia = comments.tokens.entry(start).or_default();
                         trivia.leading = std::mem::take(&mut pending);
                         trivia.newlines_before = newlines;
-                        note_comments_before_code(trivia);
+                        note_comments_before_code(trivia, after_line_comment);
+
                         if never_starts_line(&current) {
                             trivia.stay_on_line();
                         }
@@ -386,8 +391,9 @@ fn never_starts_line(token: &SyntaxToken) -> bool {
     }
 }
 
-/// Finds the comments in front of a token that share its line.
-fn note_comments_before_code(trivia: &mut TokenTrivia) {
+/// Finds the comments in front of a token that share its line. One that
+/// follows a `//` comment always needs a line break before it.
+fn note_comments_before_code(trivia: &mut TokenTrivia, after_line_comment: bool) {
     for comment in &mut trivia.leading {
         if comment.names_argument() {
             comment.newlines_before = comment.newlines_before.max(1);
@@ -396,8 +402,13 @@ fn note_comments_before_code(trivia: &mut TokenTrivia) {
     if trivia.newlines_before > 0 {
         return;
     }
-    for comment in trivia.leading.iter_mut().rev() {
-        if comment.is_line || comment.is_javadoc() {
+    for i in (0..trivia.leading.len()).rev() {
+        let after_line_comment = match i.checked_sub(1) {
+            Some(previous) => trivia.leading[previous].is_line,
+            None => after_line_comment,
+        };
+        let comment = &mut trivia.leading[i];
+        if comment.is_line || comment.is_javadoc() || after_line_comment {
             break;
         }
         comment.before_code = comment.newlines_before > 0;
