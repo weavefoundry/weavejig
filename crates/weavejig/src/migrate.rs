@@ -2216,7 +2216,7 @@ rules = ['noFormat']
     <exclude name="ImplicitSwitchFallThrough"/>
   </rule>
   <rule ref="category/java/bestpractices.xml/NoSuchRule"/>
-  <rule ref="category/java/errorprone.xml/CloseResource"/>
+  <rule ref="category/java/design.xml/LawOfDemeter"/>
   <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
   <rule ref="category/java/codestyle.xml/ModifierOrder">
     <properties><property name="typeAnnotations" value="onType"/></properties>
@@ -2268,7 +2268,7 @@ rules = ['noFormat']
         let notes = migration.notes.join("\n");
         assert!(notes.contains("no rule yet for: PMD NoSuchRule"));
         assert!(notes.contains("need the types of the whole program"));
-        assert!(notes.contains("PMD CloseResource"));
+        assert!(notes.contains("PMD LawOfDemeter"));
         assert!(notes.contains("PMD's `AvoidEnumAsIdentifier` needs no rule"));
         assert!(notes.contains("`rulesets/java/quickstart.xml` is not to a category"));
         assert!(notes.contains(
@@ -2279,7 +2279,7 @@ rules = ['noFormat']
         );
         assert_eq!(
             migration.without_rule,
-            ["PMD CloseResource", "PMD NoSuchRule"]
+            ["PMD LawOfDemeter", "PMD NoSuchRule"]
         );
         Config::parse(&migration.toml).unwrap();
     }
