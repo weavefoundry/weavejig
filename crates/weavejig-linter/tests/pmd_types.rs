@@ -452,3 +452,36 @@ class C {
     assert_eq!(with_threshold(3), 2);
     assert_eq!(with_threshold(4), 0);
 }
+
+#[test]
+fn casts_of_what_an_unknown_overload_returns() {
+    let text = "\
+class C {
+  int a(Unknown p) { return (int) Math.abs(p.x()); }
+  int b(Unknown p) { return (int) Math.max(1, p.x()); }
+  int c(int k) { return (int) Math.max(1, k); }
+}
+";
+    assert_eq!(lines("unnecessary-cast", text), [4]);
+}
+
+#[test]
+fn diamonds_the_compiler_cannot_fill_in() {
+    let text = "\
+class C {
+  static class And<T> implements P<T> { And(List<P<? super T>> all) {} }
+  static class Entries<K> {}
+  <T> P<T> a(P<? super T>[] all) { return new And<T>(copy(all)); }
+  <T> P<T> b(List<P<? super T>> all) { return new And<T>(all); }
+  <K> Entries<K> c() { return new Entries(); }
+  class D<K> extends Unknown<K> { Entries<K> c() { return new Entries(); } }
+}
+";
+    let rule = "use-diamond-operator";
+    assert_eq!(lines(rule, text), [4, 5, 6, 7]);
+    let fixable: Vec<bool> = lint(text, &rules(rule, &[]))
+        .iter()
+        .map(|diagnostic| diagnostic.fix.is_some())
+        .collect();
+    assert_eq!(fixable, [false, true, true, false]);
+}

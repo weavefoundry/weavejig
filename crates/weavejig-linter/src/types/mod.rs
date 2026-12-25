@@ -287,6 +287,9 @@ pub(crate) struct Call {
     /// Whether the types known settle that it is this method and not
     /// another of its name.
     pub(crate) is_certain: bool,
+    /// Whether they settle what type it returns: `Math.abs(unknown)` may be
+    /// any number.
+    pub(super) has_certain_type: bool,
 }
 
 impl Call {
@@ -804,7 +807,7 @@ impl Types {
             .map_or_else(|| Type::class(name), |name| Type::class(&name))
     }
 
-    fn class_of(&self, node: &SyntaxNode) -> Type {
+    pub(crate) fn class_of(&self, node: &SyntaxNode) -> Type {
         self.class_names
             .get(&key(node))
             .map_or(Type::Unknown, |name| Type::Class(name.clone(), Vec::new()))
