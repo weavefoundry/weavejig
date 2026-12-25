@@ -24,8 +24,10 @@
 //! - It also breaks where one of the merged literals started, if that literal
 //!   has nowhere to break itself.
 //! - The last piece must fit together with whatever follows the run on its
-//!   line (`);`, say). When the rest of the text would fit on a line but not
-//!   with that, the line is filled only up to where it does.
+//!   line (`);`, say). When all that is left of the text would fit on a line,
+//!   the lines from there on are shorter by as much. This happens again at
+//!   each further line, which only shows if what follows is long.
+
 //! - The first piece stays where the run started. The `+` of each further
 //!   piece goes where the piece then lines up with the first, or four
 //!   columns to the right of the run if it starts its expression.
@@ -321,6 +323,10 @@ fn words(content: &str, boundaries: &[usize]) -> Vec<Word> {
             let at = start + offset;
             if at > word.start && (is_space(atom) || (is_word && offset == 0)) {
                 word.end = at;
+                // At the end of a word, an escaped backslash and an `n` pass
+                // for a line break: `\\n`.
+                let text = &content[word.start..at];
+                word.hard_break = text.ends_with("\\n") || text.ends_with("\\r");
                 words.push(std::mem::take(&mut word));
                 word.start = at;
             }
@@ -372,26 +378,26 @@ fn split<'a>(
     let words = words(content, boundaries);
     let mut pieces = Vec::new();
     let mut column = columns.first;
+    let mut limit = width;
     let mut i = 0;
+
     while i < words.len() {
         let segment_end = words[i..]
             .iter()
             .position(|word| word.hard_break)
             .map_or(words.len(), |k| i + k + 1);
+
         // Two columns for the quotes.
-        let remaining = 2 + words[i..segment_end].iter().map(|w| w.width).sum::<usize>();
-        let mut limit = width;
-        if segment_end == words.len()
-            && column + remaining <= width
-            && column + remaining + columns.trailing > width
-        {
-            limit = width.saturating_sub(columns.trailing);
+        let remaining = 2 + words[i..].iter().map(|word| word.width).sum::<usize>();
+        if column + remaining <= limit {
+            limit = limit.saturating_sub(columns.trailing);
         }
         let start = words[i].start;
         let mut end = start;
         let mut len = 0;
         while i < segment_end {
             let word = &words[i];
+
             // A piece too short to break off takes the next word anyway.
             if column + 2 + len + word.width > limit && len >= MIN_PIECE {
                 break;

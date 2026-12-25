@@ -288,7 +288,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
 }
 
 /// Splits a `//` comment that is wider than `available` columns into several,
-/// breaking at spaces. A comment without a usable space is left alone.
+/// breaking at white space. A comment without any it can use is left alone.
 fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut rest = comment.trim_end().to_string();
@@ -297,7 +297,7 @@ fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
         // counting the one right after `//`. A space just past the limit
         // still qualifies: the part before it fits exactly.
         let mut columns = 0;
-        let slashes = rest.len() - rest.trim_start_matches('/').len();
+
         let split = rest
             .char_indices()
             .take_while(|(_, c)| {
@@ -305,19 +305,16 @@ fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
                 columns += c.len_utf16();
                 fits
             })
-            .filter(|(index, c)| {
-                let after_slashes = rest[..*index].trim_start_matches('/');
-                *c == ' ' && *index > 2 && !(slashes > 2 && after_slashes.trim().is_empty())
-            })
+            .filter(|(index, c)| c.is_whitespace() && *index > 2)
             .last();
         let Some((split, _)) = split else {
             break;
         };
-        // Of several spaces, those past the limit stay.
-        let tail = rest[split + 1..].to_string();
+        // The space or tab goes along to the next line.
+        let next = format!("//{}", &rest[split..]);
         rest.truncate(split);
-        lines.push(rest.trim_end().to_string());
-        rest = format!("// {tail}");
+        lines.push(rest.trim_end_matches(|c| c <= ' ').to_string());
+        rest = next;
     }
     lines.push(rest);
     lines

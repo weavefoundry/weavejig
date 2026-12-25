@@ -181,10 +181,15 @@ pub(crate) fn comment_width(comment: &str) -> usize {
     width(&spaced_comment(comment))
 }
 
+/// A no-break space, say, does not set a comment off from its slashes.
+fn is_ascii_space(c: char) -> bool {
+    matches!(c, ' ' | '\t'..='\r')
+}
+
 /// `//comment` with a space after the first two slashes.
 pub(crate) fn spaced_comment(comment: &str) -> String {
     let body = &comment[2..];
-    if body.starts_with(char::is_whitespace) {
+    if body.starts_with(is_ascii_space) {
         comment.to_string()
     } else {
         format!("// {body}")
@@ -199,7 +204,7 @@ pub(crate) fn close_comment(comment: &str) -> String {
         .strip_prefix("$NON-NLS-")
         .is_some_and(|number| number.starts_with(|c: char| c.is_ascii_digit()));
     if body.is_empty()
-        || body.starts_with(char::is_whitespace)
+        || body.starts_with(is_ascii_space)
         || body.starts_with("noinspection")
         || marker
     {
