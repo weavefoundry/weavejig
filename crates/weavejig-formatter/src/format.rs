@@ -395,7 +395,9 @@ impl<'a> Formatter<'a> {
     /// comment is in front of it there, `/* ... */ }`.
     fn before_close(&self, close: &SyntaxToken) -> Doc {
         let after_comment = self.trivia(close).is_some_and(|trivia| {
-            trivia.newlines_before == 0 && trivia.leading.last().is_some_and(|c| !c.is_line)
+            // A line ends with a `//` or Javadoc comment in any case.
+            let stays = |comment: &Comment| !comment.is_line && !comment.is_javadoc();
+            trivia.newlines_before == 0 && trivia.leading.last().is_some_and(stays)
         });
         if after_comment {
             concat(Vec::new())

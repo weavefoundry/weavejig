@@ -331,7 +331,14 @@ impl Formatter<'_> {
             }
         }
         let docs = concat(docs);
-        Some(if self.starts_with_comment(&elements[..4]) {
+        // Without an `else`, a comment that is all there is in the block stays
+        // on the line: `if (a) {/* b */ }`.
+        let is_empty = elements.len() == 5
+            && then.kind() == BLOCK
+            && then
+                .as_node()
+                .is_some_and(|then| significant_children(then).count() == 2);
+        Some(if is_empty || self.starts_with_comment(&elements[..4]) {
             group(docs)
         } else {
             docs
