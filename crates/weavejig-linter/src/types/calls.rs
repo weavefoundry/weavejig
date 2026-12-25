@@ -118,6 +118,12 @@ impl Types {
                 let all_known = hierarchy.iter().all(|ty| self.is_declared(ty));
                 (all_known && self.is_declared(b)).then_some(false)
             }
+            // `T extends E`; the count is for `T extends E, E extends T`.
+            (Type::Var(_), Type::Var(_)) => Some(
+                std::iter::successors(Some(a.clone()), |ty| self.var_bound(ty))
+                    .take(8)
+                    .any(|ty| ty == *b),
+            ),
             // Nothing but its own subtypes is known to be a type parameter.
             (_, Type::Var(_)) => Some(false),
             _ => Some(false),
@@ -675,7 +681,10 @@ impl Types {
         if let Some(class) = self.class_named(&receiver) {
             return Some(self.methods(&class, name));
         }
-        let ty = self.of(&receiver);
+        // What nothing tells is not to be mistaken for a type parameter of
+        // the method, which may have the same name.
+        let settled = |part: &Type| matches!(part, Type::Infer(_)).then_some(Type::Unknown);
+        let ty = self.of(&receiver).map(&settled);
         if name == "getClass" && !matches!(ty, Type::Unknown) {
             let class = Type::Extends(Box::new(self.erasure(&ty)));
             let mut methods = self.methods(&ty, name);

@@ -130,7 +130,7 @@ impl Rule for ConfusingArgumentToVarargsMethod {
         let Some(found) = types.resolve(&call, false) else {
             return;
         };
-        let method = found.method;
+        let method = &found.method;
         let is_whole = method.is_varargs && !found.one_by_one && method.params.len() == args.len();
         let Some(Type::Array(element)) = method.params.last().filter(|_| is_whole) else {
             return;
@@ -139,7 +139,13 @@ impl Rule for ConfusingArgumentToVarargsMethod {
         let is_confusing = if is_null {
             !element.is_primitive()
         } else {
-            ty.erased() != element.clone().array().erased()
+            let is_given = |wanted: &Type| ty.erased() == wanted.erased();
+            // For `new Box<>(array)`, what the box holds follows from the array.
+            let is_inferred = call.kind() == NEW_EXPR
+                && matches!(found.declared_param(args.len() - 1), Some(Type::Array(of)) if matches!(*of, Type::Var(_) | Type::Infer(_)));
+            !is_given(element)
+                && !is_given(&element.clone().array())
+                && !is_inferred
                 && types.is_subtype(&ty, element) == Some(true)
         };
         if is_confusing {
