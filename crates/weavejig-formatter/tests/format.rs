@@ -462,3 +462,19 @@ fn long_line_comments_with_wide_characters_wrap() {
         assert_eq!(fmt(&formatted), formatted);
     }
 }
+
+#[test]
+fn imports_with_comments_in_them_stay() {
+    // google-java-format has no say here: it refuses such files.
+    let formatted = fmt("import /* c */ java.io.File;\n\
+         import java.util.List;\n\
+         import java.util./* d */List;\n\
+         class A { List x; }\n");
+    assert_eq!(
+        formatted,
+        "import /* c */ java.io.File;\n\
+         import java.util.List;\n\
+         import java.util./* d */ List;\n\n\
+         class A {\n  List x;\n}\n"
+    );
+}

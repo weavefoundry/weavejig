@@ -257,6 +257,8 @@ pub(crate) fn cs(token: &SyntaxToken) -> Cs {
         PLUS if within == PREFIX_EXPR => Cs::UnaryPlus,
         PLUS => Cs::Plus,
         MINUS if within == PREFIX_EXPR => Cs::UnaryMinus,
+        // Of `non-sealed`, which is one keyword.
+        MINUS if within == MODIFIERS => Cs::Other,
         MINUS => Cs::Minus,
         PLUS_PLUS if within == POSTFIX_EXPR => Cs::PostInc,
         PLUS_PLUS => Cs::Inc,

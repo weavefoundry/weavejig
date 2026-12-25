@@ -651,7 +651,15 @@ impl<'a> Formatter<'a> {
             })
             .collect();
         entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        entries.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+        // One that comes with a comment stays, or the comment would be lost.
+        let has_comment = |import: &SyntaxNode| {
+            import
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter_map(|token| self.trivia(&token))
+                .any(|trivia| !trivia.leading.is_empty() || !trivia.trailing.is_empty())
+        };
+        entries.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && !has_comment(a.2));
 
         let mut previous_kind = None;
         for (kind, _, import) in entries {
