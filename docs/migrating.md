@@ -1,4 +1,4 @@
-# Coming from Checkstyle or PMD
+# Coming from other tools
 
 ```bash
 weavejig migrate config/checkstyle.xml --output weavejig.toml
