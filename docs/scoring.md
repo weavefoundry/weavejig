@@ -29,6 +29,7 @@ Each disagreement that `--show` lists names its kind and the first line that dif
 
 The formatter differs from google-java-format on purpose in two places. A Markdown comment that google-java-format does not reflow, such as one with indented code in it, keeps its text, but its lines all get the indentation of the code they are above; google-java-format indents only the first one. And a file that google-java-format fails on is formatted if it is valid Java; such files are not scored.
 
+Where google-java-format changes its own output when it runs again, so does WeaveJig, in the same way: mostly after wrapping a long comment at the end of a line, or splitting a string that was concatenated already. That is rare (28 of 4,341 files of Kafka's clients, Tomcat and Commons Lang), and a second run settles it, but `format --check` can fail once right after a codebase is formatted for the first time.
 
 Reference tool versions and corpus commits are pinned in [`scoring.toml`](../scoring.toml); downloads go to `.weavejig/` and are checked against the pinned SHA-256. The harness looks for a JDK in `WEAVEJIG_JAVA_HOME`, `JAVA_HOME`, then `PATH`.
 
