@@ -893,6 +893,42 @@ impl<'a> Formatter<'a> {
         concat(docs)
     }
 
+    /// `public static class Name`: a name that is too long for the line
+    /// takes what is in front of it to the next.
+    fn type_name(&self, node: &SyntaxNode, elements: &[SyntaxElement]) -> Doc {
+        // Any other name fits, however deep in the file it is.
+        const LONG: usize = 50;
+        let doc = self.spaced(elements);
+        if doc.flat_width() < LONG || self.is_commented(elements) {
+            return doc;
+        }
+        match (node.kind(), elements) {
+            (ENUM_DECL | ANNOTATION_TYPE_DECL, [before @ .., name]) => concat(vec![
+                self.spaced(before),
+                group(indent(
+                    if node.kind() == ENUM_DECL {
+                        self.continuation_indent()
+                    } else {
+                        0
+                    },
+                    concat(vec![Doc::Line, self.element(name)]),
+                )),
+            ]),
+            (_, [NodeOrToken::Node(modifiers), rest @ ..])
+                if last_token(modifiers).is_some_and(|last| {
+                    last.parent()
+                        .is_some_and(|parent| parent.kind() == MODIFIERS)
+                }) =>
+            {
+                concat(vec![
+                    self.node(modifiers),
+                    group(concat(vec![Doc::Line, self.spaced(rest)])),
+                ])
+            }
+            _ => doc,
+        }
+    }
+
     /// `class Name<T> extends A implements B, C {`: each clause moves to a
     /// line of its own if it does not fit where it is, and the types it
     /// lists then wrap one per line.
@@ -910,7 +946,7 @@ impl<'a> Formatter<'a> {
             )
         };
         let split = elements.iter().position(|el| is_tail(el.kind()))?;
-        let mut docs = vec![self.spaced(&elements[..split])];
+        let mut docs = vec![self.type_name(node, &elements[..split])];
         let mut clauses = Vec::new();
         let components_wrap = self.tag();
         // Type parameters, which the first clause is grouped with: if they
@@ -1079,18 +1115,33 @@ impl<'a> Formatter<'a> {
                 // `throws` gets its own line if it does not fit after the
                 // `)`, and always when the parameters take a line each.
                 NodeOrToken::Node(throws) if throws.kind() == THROWS_CLAUSE => {
-                    tail.push(group_if(
-                        one_per_line,
-                        indent(
-                            continuation,
-                            concat(vec![Doc::Line, self.type_list_clause(throws)?]),
-                        ),
-                    ));
+                    let clause = indent(
+                        continuation,
+                        concat(vec![Doc::Line, self.type_list_clause(throws)?]),
+                    );
+                    // After a comment, the `)` has a line of its own, and
+                    // `throws` stays there.
+                    let commented = elements[params].as_node().is_some_and(|params| {
+                        significant_children(params)
+                            .collect::<Vec<_>>()
+                            .iter()
+                            .nth_back(1)
+                            .is_some_and(|last| self.ends_in_line_comment(last))
+                    });
+                    tail.push(if commented {
+                        group(clause)
+                    } else {
+                        group_if(one_per_line, clause)
+                    });
                 }
                 NodeOrToken::Token(semi) if semi.kind() == SEMI => body.push(self.token(semi)),
-                NodeOrToken::Node(node) if matches!(node.kind(), BLOCK | DEFAULT_VALUE) => {
+                NodeOrToken::Node(node) if node.kind() == BLOCK => {
                     body.push(space());
                     body.push(self.node(node));
+                }
+                NodeOrToken::Node(node) if node.kind() == DEFAULT_VALUE => {
+                    tail.push(space());
+                    tail.push(self.default_value(node)?);
                 }
                 _ => return None,
             }
@@ -1136,6 +1187,24 @@ impl<'a> Formatter<'a> {
         body.insert(0, header);
         docs.push(comment_indent(continuation, concat(body)));
         Some(concat(docs))
+    }
+
+    /// `default value` of an annotation's method: a value that does not fit
+    /// moves to the next line, unless it is an array.
+    fn default_value(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let [keyword, value] = elements.as_slice() else {
+            return None;
+        };
+        let value = if value.kind() == ARRAY_INIT {
+            concat(vec![space(), self.element(value)])
+        } else {
+            group(indent(
+                self.continuation_indent(),
+                concat(vec![Doc::Line, self.element(value)]),
+            ))
+        };
+        Some(concat(vec![self.element(keyword), value]))
     }
 
     /// A field or local variable declaration. The name moves to the next
@@ -1814,13 +1883,13 @@ impl<'a> Formatter<'a> {
         }
         // `if (ready) // why`: google-java-format starts the statement on
         // the next line, at the `if`'s own indentation. The comment's line
-        // break comes before the body, so the body is not indented.
+        // break comes before the body, so only what follows is indented.
         let after_comment = first_of(statement)
             .and_then(|first| weavejig_syntax::prev_significant_token(&first))
             .and_then(|previous| self.trivia(&previous))
             .is_some_and(|trivia| trivia.trailing.iter().any(|comment| comment.is_line));
         if after_comment {
-            return self.element(statement);
+            return indent(self.block_indent(), self.element(statement));
         }
         group(indent(
             self.block_indent(),
@@ -2180,6 +2249,9 @@ impl<'a> Formatter<'a> {
             // `int[] a = {` keeps the brace on the first line.
             docs.push(space());
             docs.push(self.element(value));
+        } else if node.kind() == VARIABLE_DECLARATOR && self.has_only_comments(value) {
+            docs.push(space());
+            docs.push(indent(self.continuation_indent(), self.element(value)));
         } else {
             let value = indent(
                 self.continuation_indent(),
@@ -2199,6 +2271,21 @@ impl<'a> Formatter<'a> {
             VARIABLE_DECLARATOR => doc,
             _ => self.continued(doc),
         })
+    }
+
+    /// Whether this creates an object of an anonymous class with nothing but
+    /// comments in it.
+    fn has_only_comments(&self, value: &SyntaxElement) -> bool {
+        value
+            .as_node()
+            .filter(|value| value.kind() == NEW_EXPR)
+            .and_then(|value| child_node(value, CLASS_BODY))
+            .is_some_and(|body| {
+                significant_children(&body).count() == 2
+                    && body
+                        .children_with_tokens()
+                        .any(|child| child.kind().is_comment())
+            })
     }
 
     /// A chain of binary operators of one precedence, such as `a + b - c`,
@@ -2336,15 +2423,31 @@ impl<'a> Formatter<'a> {
             None => 0,
         };
         let head = head.max(after_body);
+
         let (head, rest) = links.split_at(head);
 
-        if !rest.is_empty() {
+        // The last call of all has nothing after it.
+        let last = if rest.is_empty() {
+            head.len()
+        } else {
+            usize::MAX
+        };
+        if !rest.is_empty() || !streams.is_empty() {
             let mut places = self.lambda_places.borrow_mut();
+            // Up to a `.stream()`, each call after the name has a line of
+            // its own, so a lambda is left hanging before nothing.
+            let calls = head
+                .iter()
+                .enumerate()
+                .filter(|(i, link)| {
+                    i + 1 != last && (streams.is_empty() || *i < names || link.is_stream())
+                })
+                .map(|(_, link)| link);
             for element in base_parts
                 .iter()
                 .cloned()
                 .chain(base.node.children_with_tokens())
-                .chain(head.iter().flat_map(|link| link.parts.iter().cloned()))
+                .chain(calls.flat_map(|link| link.parts.iter().cloned()))
             {
                 if element.kind() == ARG_LIST {
                     places
@@ -3082,12 +3185,10 @@ impl<'a> Formatter<'a> {
                 inner.extend(comments);
                 let mut row = vec![key];
                 if let Some(value) = pair.get(1) {
-                    row.push(indent(
-                        continuation,
-                        concat(vec![Doc::Line, self.spaced(value)]),
-                    ));
+                    row.push(Doc::Line);
+                    row.push(self.spaced(value));
                 }
-                inner.push(group(concat(row)));
+                inner.push(group(indent(continuation, concat(row))));
             }
             // As in `wrapped`, the `)` is indented like the arguments if a
             // trailing comment puts it on a line of its own.
