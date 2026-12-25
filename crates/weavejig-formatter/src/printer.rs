@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::doc::{Doc, Tag};
+use crate::doc::{Doc, Tag, is_marker};
 use crate::textblock::TextBlock;
 use crate::width::width;
 
@@ -181,6 +181,16 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             // `//` lines of its own, lined up under where it starts.
             Doc::LineComment(comment) | Doc::Suffix(comment) => {
                 let column = out.next_column();
+                // As google-java-format does, the space goes in only where
+                // something before the comment on its line could have wrapped.
+                let spaced = matches!(doc, Doc::Suffix(_))
+                    && is_marker(comment)
+                    && (out.held_blank.at_unused_break || out.held_blank.after_unused_break);
+                let comment = &if spaced {
+                    comment.replacen("//", "// ", 1)
+                } else {
+                    comment.clone()
+                };
                 for (i, line) in wrap_comment(comment, line_width.saturating_sub(column))
                     .iter()
                     .enumerate()
