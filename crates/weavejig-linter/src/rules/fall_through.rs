@@ -1,5 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, last_token};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, last_token};
 
+use super::loops::{for_parts, loop_condition};
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -44,7 +45,7 @@ impl Rule for FallThrough {
         let Some(last) = ast::statements(node).pop() else {
             return;
         };
-        if terminates(&last, true, true) || has_relief_comment(&last, ctx) {
+        if ends_group(&last, node) || has_relief_comment(&last, ctx) {
             return;
         }
         // Reported where control arrives: the next label. The last group
@@ -63,15 +64,50 @@ impl Rule for FallThrough {
     }
 }
 
-/// Whether control cannot run past the end of `statement`. `use_break` and
-/// `use_continue` say whether a `break` or `continue` leaves the `case`,
-/// which it does not inside a nested loop or `switch`.
-fn terminates(statement: &SyntaxNode, use_break: bool, use_continue: bool) -> bool {
-    let recurse = |node: &SyntaxNode| terminates(node, use_break, use_continue);
+/// What a `break` and a `continue` do to the statement that is looked at.
+#[derive(Debug, Clone, Copy)]
+struct Exits {
+    /// A `break` leaves it, which it does not inside a nested loop or
+    /// `switch`.
+    breaks: bool,
+    /// A `continue` leaves it, which it does not inside a nested loop.
+    continues: bool,
+    /// Where the group is. One with a label from outside leaves the group
+    /// wherever it is.
+    group: TextRange,
+}
+
+impl Exits {
+    fn leaves_group(self, jump: &SyntaxNode) -> bool {
+        let Some(label) = child_token(jump, IDENT) else {
+            return false;
+        };
+        jump.ancestors()
+            .take_while(|node| self.group.contains_range(node.text_range()))
+            .filter(|node| node.kind() == LABELED_STMT)
+            .filter_map(|node| child_token(&node, IDENT))
+            .all(|own| own.text() != label.text())
+    }
+}
+
+/// Whether control cannot run past the end of a group of a `switch`, whose
+/// last statement is `last`.
+pub(super) fn ends_group(last: &SyntaxNode, group: &SyntaxNode) -> bool {
+    let exits = Exits {
+        breaks: true,
+        continues: true,
+        group: group.text_range(),
+    };
+    terminates(last, exits)
+}
+
+/// Whether control cannot run past the end of `statement`.
+fn terminates(statement: &SyntaxNode, exits: Exits) -> bool {
+    let recurse = |node: &SyntaxNode| terminates(node, exits);
     match statement.kind() {
         RETURN_STMT | THROW_STMT | YIELD_STMT => true,
-        BREAK_STMT => use_break,
-        CONTINUE_STMT => use_continue,
+        BREAK_STMT => exits.breaks || exits.leaves_group(statement),
+        CONTINUE_STMT => exits.continues || exits.leaves_group(statement),
         BLOCK => statement
             .children()
             .last()
@@ -90,7 +126,15 @@ fn terminates(statement: &SyntaxNode, use_break: bool, use_continue: bool) -> bo
                 DO_STMT => statement.children().next(),
                 _ => statement.children().last(),
             };
-            body.is_some_and(|body| terminates(&body, false, false))
+            let in_loop = Exits {
+                breaks: false,
+                continues: false,
+                ..exits
+            };
+            body.is_some_and(|body| {
+                terminates(&body, in_loop)
+                    || (is_endless(statement) && !ends_in_break(&body, in_loop))
+            })
         }
         TRY_STMT => {
             let finally = child_node(statement, FINALLY_CLAUSE).and_then(|f| child_node(&f, BLOCK));
@@ -114,13 +158,56 @@ fn terminates(statement: &SyntaxNode, use_break: bool, use_continue: bool) -> bo
                 return false;
             }
             entries.all(|entry| {
-                ast::statements(&entry)
-                    .pop()
-                    .is_some_and(|last| terminates(&last, false, use_continue))
+                ast::statements(&entry).pop().is_some_and(|last| {
+                    let exits = Exits {
+                        breaks: false,
+                        ..exits
+                    };
+                    terminates(&last, exits)
+                })
             })
         }
         _ => false,
     }
+}
+
+/// Whether a loop goes on until something in it leaves it: its condition
+/// is the word `true`, or it is a `for` without one.
+fn is_endless(statement: &SyntaxNode) -> bool {
+    let condition = match statement.kind() {
+        FOR_STMT => match for_parts(statement).condition {
+            Some(condition) => condition,
+            None => return true,
+        },
+        WHILE_STMT | DO_STMT => match loop_condition(statement) {
+            Some(condition) => condition,
+            None => return false,
+        },
+        _ => return false,
+    };
+    ast::is_literal(&condition, TRUE_KW)
+}
+
+/// Whether the body of an endless loop ends in a `break` that ends the
+/// loop: as its last statement, or in a branch of an `if` that is. A
+/// `break` further up is not looked for, as Checkstyle does not either.
+fn ends_in_break(body: &SyntaxNode, in_loop: Exits) -> bool {
+    let breaking = Exits {
+        breaks: true,
+        ..in_loop
+    };
+    if body.kind() != BLOCK {
+        return body.kind() != IF_STMT && terminates(body, breaking);
+    }
+    let Some(last) = body.children().last() else {
+        return false;
+    };
+    if last.kind() != IF_STMT {
+        return terminates(&last, breaking);
+    }
+    let branches: Vec<SyntaxNode> = last.children().skip(1).collect();
+    branches.iter().any(|branch| terminates(branch, breaking))
+        && !branches.iter().any(|branch| terminates(branch, in_loop))
 }
 
 /// Whether the last comment between the group's last statement and the next

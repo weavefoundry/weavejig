@@ -739,6 +739,22 @@ pub const CHECKSTYLE: &[Variant] = &[
         )],
     ),
     ("UnusedImports", &[("processJavadoc", "false")]),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("allowedDistance", "1")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("ignoreFinal", "false")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("ignoreVariablePattern", "[a-m].*")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("validateBetweenScopes", "true"), ("allowedDistance", "2")],
+    ),
     ("VisibilityModifier", &[("packageAllowed", "true")]),
     ("VisibilityModifier", &[("protectedAllowed", "true")]),
     (

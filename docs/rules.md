@@ -126,6 +126,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`excessive-public-count`](#excessive-public-count) | PMD ExcessivePublicCount |  |  |
 | [`executable-statement-count`](#executable-statement-count) | Checkstyle ExecutableStatementCount |  |  |
 | [`explicit-initialization`](#explicit-initialization) | Checkstyle ExplicitInitialization | yes | yes |
+| [`expression-over-block-lambda`](#expression-over-block-lambda) | Checkstyle ExpressionOverBlockLambda |  | yes |
 | [`extends-object`](#extends-object) | PMD ExtendsObject |  |  |
 | [`fall-through`](#fall-through) | Checkstyle FallThrough, PMD ImplicitSwitchFallThrough | yes |  |
 | [`field-declarations-should-be-at-start-of-class`](#field-declarations-should-be-at-start-of-class) | PMD FieldDeclarationsShouldBeAtStartOfClass |  |  |
@@ -137,6 +138,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`final-local-variable`](#final-local-variable) | Checkstyle FinalLocalVariable |  |  |
 | [`final-parameter-in-abstract-method`](#final-parameter-in-abstract-method) | PMD FinalParameterInAbstractMethod |  |  |
 | [`final-parameters`](#final-parameters) | Checkstyle FinalParameters |  | yes |
+| [`final-pattern-variable`](#final-pattern-variable) | Checkstyle FinalPatternVariable |  | yes |
 | [`finalize-does-not-call-super-finalize`](#finalize-does-not-call-super-finalize) | PMD FinalizeDoesNotCallSuperFinalize |  |  |
 | [`finalize-only-calls-super-finalize`](#finalize-only-calls-super-finalize) | PMD FinalizeOnlyCallsSuperFinalize |  |  |
 | [`finalize-overloaded`](#finalize-overloaded) | PMD FinalizeOverloaded |  |  |
@@ -227,7 +229,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`missing-javadoc-method`](#missing-javadoc-method) | Checkstyle MissingJavadocMethod |  |  |
 | [`missing-javadoc-package`](#missing-javadoc-package) | Checkstyle MissingJavadocPackage |  |  |
 | [`missing-javadoc-type`](#missing-javadoc-type) | Checkstyle MissingJavadocType |  |  |
+| [`missing-null-case-in-switch`](#missing-null-case-in-switch) | Checkstyle MissingNullCaseInSwitch |  |  |
 | [`missing-override`](#missing-override) | Checkstyle MissingOverride | yes |  |
+| [`missing-override-on-record-accessor`](#missing-override-on-record-accessor) | Checkstyle MissingOverrideOnRecordAccessor |  | yes |
 | [`missing-static-method-in-non-instantiatable-class`](#missing-static-method-in-non-instantiatable-class) | PMD MissingStaticMethodInNonInstantiatableClass |  |  |
 | [`missing-switch-default`](#missing-switch-default) | Checkstyle MissingSwitchDefault | yes |  |
 | [`modified-control-variable`](#modified-control-variable) | Checkstyle ModifiedControlVariable |  |  |
@@ -244,6 +248,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`nested-try-depth`](#nested-try-depth) | Checkstyle NestedTryDepth |  |  |
 | [`newline-at-end-of-file`](#newline-at-end-of-file) | Checkstyle NewlineAtEndOfFile | yes | yes |
 | [`no-array-trailing-comma`](#no-array-trailing-comma) | Checkstyle NoArrayTrailingComma |  |  |
+| [`no-cause-get-message-in-exception-constructor`](#no-cause-get-message-in-exception-constructor) | Checkstyle NoCauseGetMessageInExceptionConstructor |  |  |
 | [`no-clone`](#no-clone) | Checkstyle NoClone |  |  |
 | [`no-code-in-file`](#no-code-in-file) | Checkstyle NoCodeInFile |  |  |
 | [`no-enum-trailing-comma`](#no-enum-trailing-comma) | Checkstyle NoEnumTrailingComma |  |  |
@@ -260,6 +265,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`npath-complexity`](#npath-complexity) | Checkstyle NPathComplexity |  |  |
 | [`npath-complexity-pmd`](#npath-complexity-pmd) | PMD NPathComplexity |  |  |
 | [`null-assignment`](#null-assignment) | PMD NullAssignment |  |  |
+| [`numerical-prefixes-infixes-suffixes-character-case`](#numerical-prefixes-infixes-suffixes-character-case) | Checkstyle NumericalPrefixesInfixesSuffixesCharacterCase |  | yes |
 | [`one-declaration-per-line`](#one-declaration-per-line) | PMD OneDeclarationPerLine |  |  |
 | [`one-statement-per-line`](#one-statement-per-line) | Checkstyle OneStatementPerLine | yes |  |
 | [`one-top-level-class`](#one-top-level-class) | Checkstyle OneTopLevelClass | yes |  |
@@ -362,13 +368,16 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
 | [`unnecessary-import`](#unnecessary-import) | PMD UnnecessaryImport |  | yes |
 | [`unnecessary-modifier`](#unnecessary-modifier) | PMD UnnecessaryModifier |  |  |
+| [`unnecessary-null-check-with-instance-of`](#unnecessary-null-check-with-instance-of) | Checkstyle UnnecessaryNullCheckWithInstanceOf |  | yes |
 | [`unnecessary-parentheses`](#unnecessary-parentheses) | Checkstyle UnnecessaryParentheses |  | yes |
+| [`unnecessary-permits-clause`](#unnecessary-permits-clause) | Checkstyle UnnecessaryPermitsClause |  | yes |
 | [`unnecessary-return`](#unnecessary-return) | PMD UnnecessaryReturn |  |  |
 | [`unnecessary-semicolon`](#unnecessary-semicolon) | PMD UnnecessarySemicolon |  |  |
 | [`unnecessary-semicolon-after-outer-type-declaration`](#unnecessary-semicolon-after-outer-type-declaration) | Checkstyle UnnecessarySemicolonAfterOuterTypeDeclaration |  |  |
 | [`unnecessary-semicolon-after-type-member-declaration`](#unnecessary-semicolon-after-type-member-declaration) | Checkstyle UnnecessarySemicolonAfterTypeMemberDeclaration |  |  |
 | [`unnecessary-semicolon-in-enumeration`](#unnecessary-semicolon-in-enumeration) | Checkstyle UnnecessarySemicolonInEnumeration |  |  |
 | [`unnecessary-semicolon-in-try-with-resources`](#unnecessary-semicolon-in-try-with-resources) | Checkstyle UnnecessarySemicolonInTryWithResources |  |  |
+| [`unnecessary-type-arguments-with-record-pattern`](#unnecessary-type-arguments-with-record-pattern) | Checkstyle UnnecessaryTypeArgumentsWithRecordPattern |  |  |
 | [`unused-catch-parameter-should-be-unnamed`](#unused-catch-parameter-should-be-unnamed) | Checkstyle UnusedCatchParameterShouldBeUnnamed |  |  |
 | [`unused-formal-parameter`](#unused-formal-parameter) | PMD UnusedFormalParameter |  |  |
 | [`unused-imports`](#unused-imports) | Checkstyle UnusedImports | yes | yes |
@@ -377,9 +386,11 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unused-null-check-in-equals`](#unused-null-check-in-equals) | PMD UnusedNullCheckInEquals |  |  |
 | [`unused-private-field`](#unused-private-field) | PMD UnusedPrivateField |  |  |
 | [`unused-private-method`](#unused-private-method) | PMD UnusedPrivateMethod |  |  |
+| [`unused-try-resource-should-be-unnamed`](#unused-try-resource-should-be-unnamed) | Checkstyle UnusedTryResourceShouldBeUnnamed |  |  |
 | [`upper-ell`](#upper-ell) | Checkstyle UpperEll | yes | yes |
 | [`use-arrays-as-list`](#use-arrays-as-list) | PMD UseArraysAsList |  |  |
 | [`use-concurrent-hash-map`](#use-concurrent-hash-map) | PMD UseConcurrentHashMap |  |  |
+| [`use-enhanced-switch`](#use-enhanced-switch) | Checkstyle UseEnhancedSwitch |  |  |
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
 | [`use-index-of-char`](#use-index-of-char) | PMD UseIndexOfChar |  |  |
 | [`use-proper-class-loader`](#use-proper-class-loader) | PMD UseProperClassLoader |  |  |
@@ -394,7 +405,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`useless-qualified-this`](#useless-qualified-this) | PMD UselessQualifiedThis |  |  |
 | [`useless-string-value-of`](#useless-string-value-of) | PMD UselessStringValueOf |  |  |
 | [`variable-can-be-inlined`](#variable-can-be-inlined) | PMD VariableCanBeInlined |  |  |
+| [`variable-declaration-usage-distance`](#variable-declaration-usage-distance) | Checkstyle VariableDeclarationUsageDistance |  |  |
 | [`visibility-modifier`](#visibility-modifier) | Checkstyle VisibilityModifier |  |  |
+| [`when-should-be-used`](#when-should-be-used) | Checkstyle WhenShouldBeUsed |  |  |
 | [`while-loop-with-literal-boolean`](#while-loop-with-literal-boolean) | PMD WhileLoopWithLiteralBoolean |  |  |
 | [`whitespace-after`](#whitespace-after) | Checkstyle WhitespaceAfter |  | yes |
 | [`whitespace-around`](#whitespace-around) | Checkstyle WhitespaceAround |  | yes |
@@ -1177,6 +1190,10 @@ Fields should not be explicitly initialized to their type's default value.
 |---|---|---|
 | `only-object-references` | `false` | report only `null` initializers, not those of primitive types |
 
+### expression-over-block-lambda
+
+A lambda with one statement on one line should be an expression.
+
 ### extends-object
 
 A class need not say that it extends `Object`.
@@ -1261,6 +1278,10 @@ Parameters of methods and constructors should be `final`.
 | `ignore-primitive-types` | `false` | do not require `final` on parameters of primitive types |
 | `ignore-unnamed-parameters` | `true` | do not require `final` on parameters named `_` |
 | `tokens` | `["method", "constructor"]` | what is checked: `method`, `constructor`, `catch`, `for-each`, `pattern-variable` |
+
+### final-pattern-variable
+
+Pattern variables that are not assigned to should be `final`.
 
 ### finalize-does-not-call-super-finalize
 
@@ -1945,6 +1966,10 @@ Types should have a Javadoc comment.
 | `exclude-scope` | `""` | a visibility that needs no comment; empty for none |
 | `skip-annotations` | `["Generated"]` | annotations whose types need no comment |
 
+### missing-null-case-in-switch
+
+A `switch` over strings or patterns should have a `case null`.
+
 ### missing-override
 
 Methods documented with `{@inheritDoc}` should be annotated `@Override`.
@@ -1952,6 +1977,10 @@ Methods documented with `{@inheritDoc}` should be annotated `@Override`.
 | Option | Default | |
 |---|---|---|
 | `java-five-compatibility` | `false` | as for Java 5, where `@Override` could not be put on a method that implements an interface's: leave alone the methods of anonymous classes and of types that extend or implement something |
+
+### missing-override-on-record-accessor
+
+Accessors a record declares itself should be annotated `@Override`.
 
 ### missing-static-method-in-non-instantiatable-class
 
@@ -2068,6 +2097,10 @@ Files should end with a line terminator.
 
 Array initializers should not end with a comma.
 
+### no-cause-get-message-in-exception-constructor
+
+An exception should not repeat the message of a caught one of its type.
+
 ### no-clone
 
 Classes should not define `clone`.
@@ -2162,6 +2195,10 @@ Methods should not have too many paths through them.
 ### null-assignment
 
 Variables should not be assigned `null` after their declaration.
+
+### numerical-prefixes-infixes-suffixes-character-case
+
+The `0x`, `e` and `f` of numbers should be lower case.
 
 ### one-declaration-per-line
 
@@ -2834,6 +2871,10 @@ Imports that are unused, repeated or of what is in scope anyway should be remove
 
 Modifiers that the place of a declaration implies should be left out.
 
+### unnecessary-null-check-with-instance-of
+
+`x != null && x instanceof T` does not need the test for `null`.
+
 ### unnecessary-parentheses
 
 Parentheses that change nothing should be removed.
@@ -2841,6 +2882,10 @@ Parentheses that change nothing should be removed.
 | Option | Default | |
 |---|---|---|
 | `tokens` | `["expr", "ident", "num-double", "num-float", "num-int", "num-long", "string-literal", "literal-null", "literal-false", "literal-true", "assign", "band-assign", "bor-assign", "bsr-assign", "bxor-assign", "div-assign", "minus-assign", "mod-assign", "plus-assign", "sl-assign", "sr-assign", "star-assign", "lambda", "text-block-literal-begin", "land", "lor", "literal-instanceof", "gt", "lt", "ge", "le", "equal", "not-equal", "unary-minus", "unary-plus", "inc", "dec", "lnot", "bnot", "post-inc", "post-dec", "dot", "index-op", "typecast"]` | what parentheses are looked for around, by Checkstyle's names for tokens in lower case: `expr` (a whole expression), `ident`, the literals, the assignment operators (their right-hand sides), `lambda`, and the operators whose expressions need none as operands; `dot`, `index-op` and `typecast` are a member, an element and a cast; `bor`, `band`, `bxor` and `question` are four more |
+
+### unnecessary-permits-clause
+
+`permits` is not needed when every permitted type is in the same file.
 
 ### unnecessary-return
 
@@ -2877,6 +2922,10 @@ The last resource of a `try` needs no semicolon after it.
 | Option | Default | |
 |---|---|---|
 | `allow-when-no-brace-after-semicolon` | `true` | whether the semicolon may stay when the closing parenthesis is on a later line |
+
+### unnecessary-type-arguments-with-record-pattern
+
+A record pattern does not need type arguments.
 
 ### unused-catch-parameter-should-be-unnamed
 
@@ -2935,6 +2984,10 @@ Private methods should be called.
 |---|---|---|
 | `ignored-annotations` | `["java.lang.Deprecated", "jakarta.annotation.PostConstruct", "jakarta.annotation.PreDestroy", "javax.annotation.PostConstruct", "javax.annotation.PreDestroy", "lombok.EqualsAndHashCode.Include"]` | annotations, by qualified name, of methods that are called some other way |
 
+### unused-try-resource-should-be-unnamed
+
+A `try` resource that is not used should be named `_`.
+
 ### upper-ell
 
 Long literals should use an upper-case `L` suffix.
@@ -2946,6 +2999,10 @@ Use `Arrays.asList`, not a loop, to make a list of an array.
 ### use-concurrent-hash-map
 
 A `Map` that threads share should be a `ConcurrentHashMap`.
+
+### use-enhanced-switch
+
+A `switch` that never falls through should be written with `->`.
 
 ### use-equals-to-compare-strings
 
@@ -3012,6 +3069,17 @@ Parentheses that change nothing and clarify nothing should be removed.
 
 A variable should not be declared only to be returned or thrown at once.
 
+### variable-declaration-usage-distance
+
+Local variables should be declared close to where they are first used.
+
+| Option | Default | |
+|---|---|---|
+| `allowed-distance` | `3` | the greatest distance that is not reported, in statements |
+| `ignore-variable-pattern` | `"^$"` | variables with a matching name are not checked |
+| `validate-between-scopes` | `false` | also count the statements of the block a variable is first used in, where that is inside another |
+| `ignore-final` | `true` | do not check `final` variables |
+
 ### visibility-modifier
 
 Fields should be private unless they are `static final`.
@@ -3025,6 +3093,10 @@ Fields should be private unless they are `static final`.
 | `allow-public-immutable-fields` | `false` | allow `final` fields of a final class or an enum whose type is a primitive or one of `immutable-class-canonical-names` |
 | `immutable-class-canonical-names` | `["java.io.File", "java.lang.Boolean", "java.lang.Byte", "java.lang.Character", "java.lang.Double", "java.lang.Float", "java.lang.Integer", "java.lang.Long", "java.lang.Short", "java.lang.StackTraceElement", "java.lang.String", "java.math.BigDecimal", "java.math.BigInteger", "java.net.Inet4Address", "java.net.Inet6Address", "java.net.InetSocketAddress", "java.net.URI", "java.net.URL", "java.util.Locale", "java.util.UUID"]` | fully qualified classes whose objects cannot change, for `allow-public-immutable-fields` |
 | `ignore-annotations` | `["com.google.common.annotations.VisibleForTesting", "org.junit.Rule", "org.junit.ClassRule"]` | fully qualified annotations whose fields may have any visibility |
+
+### when-should-be-used
+
+A `case` that is one `if` should have its condition after `when`.
 
 ### while-loop-with-literal-boolean
 

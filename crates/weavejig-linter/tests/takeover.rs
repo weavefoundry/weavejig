@@ -191,9 +191,8 @@ class C {
   }
 }
 ";
-    // Only an assignment that is a statement of its own, to the variable
-    // of an `instanceof`.
-    assert_eq!(lines("pattern-variable-assignment", text), [4, 5, 9]);
+    // Only the variables of an `instanceof` count.
+    assert_eq!(lines("pattern-variable-assignment", text), [4, 5, 6, 9]);
 }
 
 #[test]
