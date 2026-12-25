@@ -63,7 +63,15 @@ lines = "+1"
 rules = '$1'
 ```
 
-`select = ["all"]` runs every rule. `weavejig rules` lists the rules, marking the opt-in ones; `weavejig rules --output-format json` adds each rule's options with their types and defaults. Options that are patterns are regular expressions as Java writes them, so that a pattern from a Checkstyle or PMD configuration means what it meant there: `\Q...\E`, possessive quantifiers, look-around and backreferences included. A pattern that needs none of the last two is matched in linear time by [Rust's `regex` crate](https://docs.rs/regex/latest/regex/#syntax); one that does, by a backtracking engine.
+Wherever a rule is named, so can a group be: `"all"`, `"checkstyle"`, `"pmd"`, or one of PMD's categories, such as `"pmd:errorprone"` (also `bestpractices`, `codestyle`, `design`, `documentation`, `multithreading`, `performance` and `security`). `ignore` has the last word:
+
+```toml
+[lint]
+extend-select = ["pmd:errorprone", "pmd:performance"]
+ignore = ["avoid-duplicate-literals"]
+```
+
+`weavejig rules` lists the rules, marking the opt-in ones, and `weavejig rules pmd:errorprone` those of a group; `weavejig rules --output-format json` adds each rule's options with their types and defaults. Options that are patterns are regular expressions as Java writes them, so that a pattern from a Checkstyle or PMD configuration means what it meant there: `\Q...\E`, possessive quantifiers, look-around and backreferences included. A pattern that needs none of the last two is matched in linear time by [Rust's `regex` crate](https://docs.rs/regex/latest/regex/#syntax); one that does, by a backtracking engine.
 
 Diagnostics have a severity, `warning` unless the configuration says otherwise, for all rules or for one. It is in both outputs, and `fail-on` makes it decide the exit status: with `fail-on = "error"`, warnings are reported and `check` still exits 0.
 

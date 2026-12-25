@@ -9,8 +9,8 @@ use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 use weavejig_formatter::{FormatOptions, Style};
 use weavejig_linter::{
-    ALL_RULES, CommentFilter, Covers, Marks, Pattern, RawValue, RuleSet, Selection, Severity,
-    all_rules,
+    CommentFilter, Covers, Marks, Pattern, RawValue, RuleSet, Selection, SelectionError, Severity,
+    is_selector,
 };
 
 pub const FILE_NAME: &str = "weavejig.toml";
@@ -42,7 +42,8 @@ pub enum StyleName {
 #[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LintConfig {
-    /// Rules to run; `"all"` for every rule. The default rules when absent.
+    /// Rules to run, or groups of them: `"all"`, `"pmd:errorprone"`. The
+    /// default rules when absent.
     pub select: Option<Vec<String>>,
     /// Rules to run as well as those of `select`.
     pub extend_select: Vec<String>,
@@ -361,12 +362,12 @@ impl Config {
     pub fn per_file_ignores(&self, root: &Path) -> Result<PerFileIgnores> {
         let ids = self.ids();
         let known = |rules: &[String], place: &str| -> Result<()> {
-            if let Some(unknown) = rules.iter().find(|rule| {
-                rule.as_str() != ALL_RULES
-                    && !all_rules().iter().any(|known| known.meta().id == *rule)
-                    && !ids.contains(&rule.as_str())
-            }) {
-                bail!("unknown lint rule `{unknown}` in `{place}`");
+            if let Some(unknown) = rules
+                .iter()
+                .find(|rule| !is_selector(rule) && !ids.contains(&rule.as_str()))
+            {
+                let error = SelectionError::UnknownRule(unknown.clone());
+                bail!("`{place}`: {error}");
             }
             Ok(())
         };
@@ -519,7 +520,7 @@ mod tests {
         let config =
             Config::parse("[lint]\nselect = [\"all\"]\nignore = [\"magic-number\"]").unwrap();
         let all = config.rules(&SelectionOverrides::default()).unwrap();
-        assert_eq!(all.len(), all_rules().len() - 1);
+        assert_eq!(all.len(), weavejig_linter::all_rules().len() - 1);
     }
 
     #[test]
