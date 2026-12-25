@@ -1226,6 +1226,22 @@ impl<'a> Formatter<'a> {
         let Some((declaration, semi, true)) = parts else {
             return false;
         };
+        // `@A // why`, with the declaration on the line under it.
+        let ends_annotation = |comment: &SyntaxToken| {
+            comment.kind() == LINE_COMMENT
+                && comment
+                    .prev_token()
+                    .filter(|space| space.kind() == WHITESPACE)
+                    .is_some_and(|space| !space.text().contains('\n'))
+        };
+        if child_node(field, MODIFIERS)
+            .and_then(|modifiers| last_token(&modifiers))
+            .and_then(|last| last.next_token())
+            .and_then(|space| space.next_token())
+            .is_some_and(|comment| ends_annotation(&comment))
+        {
+            return false;
+        }
         // Fields sit in class bodies, so their indentation is known.
         let depth = field
             .ancestors()
@@ -1296,11 +1312,27 @@ impl<'a> Formatter<'a> {
             ]),
         )];
         if others.is_empty() {
+            // What is in `{...}` is not indented along with the name.
+            let parts: Vec<SyntaxElement> = first
+                .as_node()
+                .into_iter()
+                .flat_map(significant_children)
+                .collect();
+            let (name, array) = match parts.as_slice() {
+                [name @ .., array] if array.kind() == ARRAY_INIT => {
+                    (self.spaced(name), Some(self.element(array)))
+                }
+                _ => (self.element(first), None),
+            };
             declaration.push(indent_if(
                 after_type,
                 continuation,
-                comment_indent_unless(after_type, continuation, self.element(first)),
+                comment_indent_unless(after_type, continuation, name),
             ));
+            if let Some(array) = array {
+                declaration.push(space());
+                declaration.push(array);
+            }
         } else {
             declaration.push(self.element(first));
             declaration.push(indent(continuation, self.comma_separated(others)));
@@ -2417,7 +2449,14 @@ impl<'a> Formatter<'a> {
         // What follows the body of an anonymous class stays on its `}`: all
         // of it after a body with members, the first link after `{}`.
         let body = child_node(&base.node, CLASS_BODY);
+        let after_comment = links
+            .first()
+            .and_then(|link| link.parts.first())
+            .and_then(|part| self.trivia(part.as_token()?))
+            .is_some_and(|trivia| trivia.leading.iter().any(Comment::starts_line));
         let after_body = match &body {
+            // A comment there does not make them wrap either.
+            Some(_) if after_comment => links.len(),
             Some(body) if significant_children(body).count() == 2 => links.len().min(1),
             Some(_) => links.len(),
             None => 0,
@@ -2533,6 +2572,9 @@ impl<'a> Formatter<'a> {
         let head_doc = if after_body > 0 {
             let mut docs = vec![base_doc];
             docs.extend(head.iter().map(|link| self.link(link)));
+            if after_comment {
+                return indent(0, concat(docs));
+            }
             concat(docs)
         } else if streams.is_empty() {
             self.filled_head(base_doc, head, names, glued, around)
