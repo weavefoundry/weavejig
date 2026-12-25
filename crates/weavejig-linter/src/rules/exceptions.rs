@@ -543,6 +543,12 @@ const JDK_EXCEPTIONS: &[(&str, &str)] = &[
         "DateTimeException",
     ),
     ("java.time.zone.ZoneRulesException", "DateTimeException"),
+    ("javax.management.JMException", "Exception"),
+    ("javax.naming.NamingException", "Exception"),
+    (
+        "javax.security.auth.login.LoginException",
+        "GeneralSecurityException",
+    ),
     (
         "javax.xml.parsers.ParserConfigurationException",
         "Exception",
@@ -610,6 +616,17 @@ fn lineage(root: &SyntaxNode, class: Class) -> Vec<Class> {
         found.push(class);
     }
     found
+}
+
+/// Whether the class written as `written` is known to be an exception or
+/// error.
+pub(super) fn is_throwable(root: &SyntaxNode, written: &str) -> bool {
+    class_named(root, written).is_some_and(|class| {
+        matches!(
+            lineage(root, class).last(),
+            Some(Class::Jdk("java.lang.Throwable"))
+        )
+    })
 }
 
 /// Whether an exception of the class written as `thrown` would be caught by

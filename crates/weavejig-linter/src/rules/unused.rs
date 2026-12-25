@@ -46,13 +46,19 @@ pub(crate) fn is_meant_unused(name: &str) -> bool {
 /// Whether `node`, or a declaration around it, is annotated
 /// `@SuppressWarnings("unused")`: the usual way to say that something is
 /// unused on purpose, which the rules about unused things all respect.
-fn is_marked_unused(node: &SyntaxNode) -> bool {
+pub(super) fn is_marked_unused(node: &SyntaxNode) -> bool {
+    is_suppressed(node, "unused")
+}
+
+/// Whether `node`, or a declaration around it, is annotated
+/// `@SuppressWarnings` with `warning`, a name of the compiler's.
+pub(super) fn is_suppressed(node: &SyntaxNode, warning: &str) -> bool {
     node.ancestors().any(|ancestor| {
         ast::annotations(&ancestor).iter().any(|annotation| {
             classes::simple_name(&ast::annotation_name(annotation)) == "SuppressWarnings"
                 && annotation.descendants_with_tokens().any(|element| {
                     element.as_token().is_some_and(|token| {
-                        token.kind() == STRING_LITERAL && token.text() == "\"unused\""
+                        token.kind() == STRING_LITERAL && token.text().trim_matches('"') == warning
                     })
                 })
         })

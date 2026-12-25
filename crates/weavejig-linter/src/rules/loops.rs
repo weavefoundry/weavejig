@@ -7,7 +7,7 @@ use weavejig_syntax::{
 
 use super::jdk_usage::names_class;
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
+use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Shapes -----------------------------------------------------------------
 
@@ -884,6 +884,72 @@ impl Rule for LabeledStatement {
                 ),
             ));
         }
+    }
+}
+
+// --- UnusedLabel ------------------------------------------------------------
+
+/// A label that nothing jumps to is left over from code that has changed,
+/// and makes the reader look for the jump.
+pub(crate) struct UnusedLabel;
+
+static UNUSED_LABEL_META: RuleMeta = RuleMeta::new(
+    "unused-label",
+    "a label should have a `break` or `continue` that jumps to it",
+)
+.pmd("bestpractices", "UnusedLabel")
+.opt_in()
+.fixable();
+
+/// Whether `jump` is a `break` or `continue` to the label `name` of the
+/// statement `labeled`, which it is in.
+fn jumps_to(jump: &SyntaxNode, name: &str, labeled: &SyntaxNode) -> bool {
+    matches!(jump.kind(), BREAK_STMT | CONTINUE_STMT)
+        && ast::tokens(jump).any(|token| token.kind() == IDENT && token.text() == name)
+        && jump
+            .ancestors()
+            .find(|around| {
+                // A jump cannot leave a lambda or a class.
+                matches!(around.kind(), LAMBDA_EXPR | CLASS_BODY)
+                    || (around.kind() == LABELED_STMT && ast::name_text(around) == name)
+            })
+            .as_ref()
+            == Some(labeled)
+}
+
+impl Rule for UnusedLabel {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNUSED_LABEL_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if node.kind() != LABELED_STMT {
+            return;
+        }
+        let (Some(label), Some(statement)) = (ast::name(node), node.children().next()) else {
+            return;
+        };
+        if node
+            .descendants()
+            .any(|inner| jumps_to(&inner, label.text(), node))
+        {
+            return;
+        }
+        let diagnostic = Diagnostic::new(
+            &UNUSED_LABEL_META,
+            label.text_range(),
+            format!("nothing jumps to the label `{}`", label.text()),
+        );
+        let between = TextRange::new(node.text_range().start(), statement.text_range().start());
+        let has_comment = node
+            .children_with_tokens()
+            .take_while(|element| element.as_node().is_none())
+            .any(|element| element.kind().is_comment());
+        out.push(if has_comment {
+            diagnostic
+        } else {
+            diagnostic.with_fix("remove the label", vec![Edit::delete(between)])
+        });
     }
 }
 
