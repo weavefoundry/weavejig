@@ -56,7 +56,7 @@ enum Task {
         #[arg(long, value_enum, value_delimiter = ',', value_name = "PARTS")]
         part: Vec<Part>,
 
-        /// List the linter's disagreements for this rule only
+        /// Score this rule of the linter only, and list its disagreements
         #[arg(long, value_name = "RULE")]
         rule: Option<String>,
 
@@ -333,8 +333,8 @@ fn score(
         }
     }
     // `--part takeover` asks for these alone; with the linter they come
-    // anyway.
-    if wanted(Part::Linter) || options.parts.contains(&Part::Takeover) {
+    // anyway, unless one rule is being worked on: these run all of them.
+    if (wanted(Part::Linter) && options.rule.is_none()) || options.parts.contains(&Part::Takeover) {
         // The codebases that are checked with Checkstyle themselves: how
         // well their own configuration is taken over, on their own code
         // and on the rest of the set.

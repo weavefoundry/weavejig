@@ -1198,14 +1198,16 @@ fn pmd_ruleset(ruleset: Node<'_, '_>, plan: &mut Plan) {
     }
 }
 
-/// PMD rules under the names they had before PMD 7 renamed them, and the
-/// name each has now.
-const PMD_RENAMED: [(&str, &str); 16] = [
+/// PMD rules under the names they had before PMD renamed them, most in
+/// PMD 7, and the name each has now.
+const PMD_RENAMED: [(&str, &str); 18] = [
     ("BadComparison", "ComparisonWithNaN"),
     (
         "DefaultLabelNotLastInSwitchStmt",
         "DefaultLabelNotLastInSwitch",
     ),
+    ("DoNotCallSystemExit", "DoNotTerminateVM"),
+    ("InvalidSlf4jMessageFormat", "InvalidLogMessageFormat"),
     (
         "JUnit4TestShouldUseAfterAnnotation",
         "UnitTestShouldUseAfterAnnotation",

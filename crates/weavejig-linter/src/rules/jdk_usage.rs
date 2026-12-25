@@ -2,8 +2,12 @@
 //! tie code to more than it needs.
 
 use weavejig_syntax::{
-    SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, first_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, WalkEvent, child_node, child_token,
+    first_token,
 };
+
+use super::unused::is_suppressed;
+use super::{exceptions, strings};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
@@ -2149,6 +2153,593 @@ impl Rule for AvoidCalendarDateCreation {
                 &CALENDAR_META,
                 node.text_range(),
                 format!("a `Calendar` is a lot to make for the current time; `{better}` will do"),
+            ));
+        }
+    }
+}
+
+/// The type of an expression, as far as the file shows it.
+pub(super) fn type_of(expr: &SyntaxNode) -> Option<String> {
+    strings::expr_type(expr).or_else(|| var_type(expr))
+}
+
+// --- DoNotTerminateVM --------------------------------------------------------
+
+/// `System.exit` ends every other application in the same JVM, and leaves
+/// callers no way to handle the failure. Throw an exception; only `main`
+/// knows that the program is its own.
+pub(crate) struct DoNotTerminateVm;
+
+static DO_NOT_TERMINATE_VM_META: RuleMeta = RuleMeta::new(
+    "do-not-terminate-vm",
+    "only a `main` method should call `System.exit` or stop the runtime",
+)
+.pmd("errorprone", "DoNotTerminateVM")
+.opt_in();
+
+/// Whether a method is one the launcher starts a program with.
+fn is_launched(method: &SyntaxNode) -> bool {
+    ast::name_text(method) == "main"
+        && ast::declared_type(method).is_none_or(|ty| ast::compact(&ty) == "void")
+        && match ast::params(method).as_slice() {
+            [] => true,
+            [args] => {
+                let mut declared = ast::compact(args);
+                if let Some(modifiers) = ast::modifiers(args) {
+                    declared = declared.split_off(ast::compact(&modifiers).len());
+                }
+                declared.starts_with("String[]")
+                    || declared.starts_with("String...")
+                    || (declared.starts_with("String") && declared.ends_with("[]"))
+            }
+            _ => false,
+        }
+}
+
+/// What a call ends the JVM with: `System.exit` or a method of `Runtime`.
+fn terminator(call: &SyntaxNode, ctx: &Context<'_>) -> Option<&'static str> {
+    let (name, list) = ast::call(call)?;
+    let exits = name.text() == "exit";
+    if !(exits || name.text() == "halt") {
+        return None;
+    }
+    let args = ast::arguments(&list);
+    let [status] = args.as_slice() else {
+        return None;
+    };
+    if type_of(status).as_deref() == Some("String") {
+        return None;
+    }
+    let is_system = |written: &str| names_class(ctx.root, written, "java.lang.System");
+    let Some(receiver) = ast::receiver(call) else {
+        let is_imported = ast::names(ctx.root).imports.iter().any(|import| {
+            import.is_static
+                && import.qualifier() == "java.lang.System"
+                && import.simple_name().is_none_or(|name| name == "exit")
+        });
+        return (exits && is_imported).then_some("System.exit");
+    };
+    let receiver = ast::unparenthesized(&receiver);
+    let is_variable = strings::variable(&receiver).is_some();
+    if exits && !is_variable && is_system(&ast::compact(&receiver)) {
+        return Some("System.exit");
+    }
+    let is_runtime = |written: &str| names_class(ctx.root, written, "java.lang.Runtime");
+    let gets_runtime = |expr: &SyntaxNode| {
+        ast::call(expr).is_some_and(|(name, _)| name.text() == "getRuntime")
+            && ast::receiver(expr).is_some_and(|class| is_runtime(&ast::compact(&class)))
+    };
+    let holds_runtime = gets_runtime(&receiver)
+        || type_of(&receiver).is_some_and(|ty| is_runtime(&ty))
+        || strings::variable(&receiver)
+            .and_then(|declared| strings::initializer(&declared.node))
+            .is_some_and(|value| gets_runtime(&value));
+    holds_runtime.then_some(if exits {
+        "Runtime.exit"
+    } else {
+        "Runtime.halt"
+    })
+}
+
+impl Rule for DoNotTerminateVm {
+    fn meta(&self) -> &'static RuleMeta {
+        &DO_NOT_TERMINATE_VM_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(method) = terminator(node, ctx) else {
+            return;
+        };
+        // As in PMD, code that runs while an object or class is initialized
+        // is left alone, but for initializer blocks.
+        let place = node.ancestors().skip(1).find(|around| {
+            matches!(
+                around.kind(),
+                METHOD_DECL | CONSTRUCTOR_DECL | FIELD_DECL | INITIALIZER_BLOCK | CLASS_BODY
+            )
+        });
+        let is_allowed = place.is_none_or(|place| match place.kind() {
+            METHOD_DECL => is_launched(&place),
+            kind => kind != INITIALIZER_BLOCK,
+        });
+        if is_allowed {
+            return;
+        }
+        out.push(Diagnostic::new(
+            &DO_NOT_TERMINATE_VM_META,
+            node.text_range(),
+            format!("`{method}` stops the whole JVM; throw an exception instead"),
+        ));
+    }
+}
+
+// --- UseTryWithResources -----------------------------------------------------
+
+/// `try (...)` closes what it opens on every way out, and keeps the first
+/// exception where closing throws another. A `finally` that does the same
+/// takes a check for `null` and a `try` of its own.
+pub(crate) struct UseTryWithResources;
+
+static USE_TRY_WITH_RESOURCES_META: RuleMeta = RuleMeta::new(
+    "use-try-with-resources",
+    "resources should be closed by a `try` with resources, not in a `finally`",
+)
+.pmd("bestpractices", "UseTryWithResources")
+.opt_in()
+.options(&[OptionSpec {
+    name: "close-methods",
+    default: OptionDefault::List(&["close", "closeQuietly"]),
+    help: "names of methods that close the object they are called on, or an argument",
+}]);
+
+/// The JDK classes that implement `AutoCloseable`.
+const CLOSEABLE_CLASSES: [&str; 134] = [
+    "java.beans.XMLDecoder",
+    "java.beans.XMLEncoder",
+    "java.io.BufferedInputStream",
+    "java.io.BufferedOutputStream",
+    "java.io.BufferedReader",
+    "java.io.BufferedWriter",
+    "java.io.ByteArrayInputStream",
+    "java.io.ByteArrayOutputStream",
+    "java.io.CharArrayReader",
+    "java.io.CharArrayWriter",
+    "java.io.Closeable",
+    "java.io.DataInputStream",
+    "java.io.DataOutputStream",
+    "java.io.FileInputStream",
+    "java.io.FileOutputStream",
+    "java.io.FileReader",
+    "java.io.FileWriter",
+    "java.io.FilterInputStream",
+    "java.io.FilterOutputStream",
+    "java.io.FilterReader",
+    "java.io.FilterWriter",
+    "java.io.InputStream",
+    "java.io.InputStreamReader",
+    "java.io.LineNumberInputStream",
+    "java.io.LineNumberReader",
+    "java.io.ObjectInput",
+    "java.io.ObjectInputStream",
+    "java.io.ObjectOutput",
+    "java.io.ObjectOutputStream",
+    "java.io.OutputStream",
+    "java.io.OutputStreamWriter",
+    "java.io.PipedInputStream",
+    "java.io.PipedOutputStream",
+    "java.io.PipedReader",
+    "java.io.PipedWriter",
+    "java.io.PrintStream",
+    "java.io.PrintWriter",
+    "java.io.PushbackInputStream",
+    "java.io.PushbackReader",
+    "java.io.RandomAccessFile",
+    "java.io.Reader",
+    "java.io.SequenceInputStream",
+    "java.io.StringBufferInputStream",
+    "java.io.StringReader",
+    "java.io.StringWriter",
+    "java.io.Writer",
+    "java.lang.AutoCloseable",
+    "java.lang.module.ModuleReader",
+    "java.net.DatagramSocket",
+    "java.net.MulticastSocket",
+    "java.net.ServerSocket",
+    "java.net.Socket",
+    "java.net.URLClassLoader",
+    "java.net.http.HttpClient",
+    "java.nio.channels.AsynchronousByteChannel",
+    "java.nio.channels.AsynchronousChannel",
+    "java.nio.channels.AsynchronousFileChannel",
+    "java.nio.channels.AsynchronousServerSocketChannel",
+    "java.nio.channels.AsynchronousSocketChannel",
+    "java.nio.channels.ByteChannel",
+    "java.nio.channels.Channel",
+    "java.nio.channels.DatagramChannel",
+    "java.nio.channels.FileChannel",
+    "java.nio.channels.FileLock",
+    "java.nio.channels.GatheringByteChannel",
+    "java.nio.channels.InterruptibleChannel",
+    "java.nio.channels.MulticastChannel",
+    "java.nio.channels.NetworkChannel",
+    "java.nio.channels.Pipe.SinkChannel",
+    "java.nio.channels.Pipe.SourceChannel",
+    "java.nio.channels.ReadableByteChannel",
+    "java.nio.channels.ScatteringByteChannel",
+    "java.nio.channels.SeekableByteChannel",
+    "java.nio.channels.SelectableChannel",
+    "java.nio.channels.Selector",
+    "java.nio.channels.ServerSocketChannel",
+    "java.nio.channels.SocketChannel",
+    "java.nio.channels.WritableByteChannel",
+    "java.nio.channels.spi.AbstractInterruptibleChannel",
+    "java.nio.channels.spi.AbstractSelectableChannel",
+    "java.nio.channels.spi.AbstractSelector",
+    "java.nio.file.DirectoryStream",
+    "java.nio.file.FileSystem",
+    "java.nio.file.SecureDirectoryStream",
+    "java.nio.file.WatchService",
+    "java.security.DigestInputStream",
+    "java.security.DigestOutputStream",
+    "java.sql.CallableStatement",
+    "java.sql.Connection",
+    "java.sql.PreparedStatement",
+    "java.sql.ResultSet",
+    "java.sql.Statement",
+    "java.util.Formatter",
+    "java.util.Scanner",
+    "java.util.concurrent.AbstractExecutorService",
+    "java.util.concurrent.ExecutorService",
+    "java.util.concurrent.ForkJoinPool",
+    "java.util.concurrent.ScheduledExecutorService",
+    "java.util.concurrent.ScheduledThreadPoolExecutor",
+    "java.util.concurrent.SubmissionPublisher",
+    "java.util.concurrent.ThreadPoolExecutor",
+    "java.util.jar.JarFile",
+    "java.util.jar.JarInputStream",
+    "java.util.jar.JarOutputStream",
+    "java.util.stream.BaseStream",
+    "java.util.stream.DoubleStream",
+    "java.util.stream.IntStream",
+    "java.util.stream.LongStream",
+    "java.util.stream.Stream",
+    "java.util.zip.CheckedInputStream",
+    "java.util.zip.CheckedOutputStream",
+    "java.util.zip.Deflater",
+    "java.util.zip.DeflaterInputStream",
+    "java.util.zip.DeflaterOutputStream",
+    "java.util.zip.GZIPInputStream",
+    "java.util.zip.GZIPOutputStream",
+    "java.util.zip.Inflater",
+    "java.util.zip.InflaterInputStream",
+    "java.util.zip.InflaterOutputStream",
+    "java.util.zip.ZipFile",
+    "java.util.zip.ZipInputStream",
+    "java.util.zip.ZipOutputStream",
+    "javax.crypto.CipherInputStream",
+    "javax.crypto.CipherOutputStream",
+    "javax.imageio.stream.ImageInputStream",
+    "javax.imageio.stream.ImageOutputStream",
+    "javax.management.remote.JMXConnector",
+    "javax.net.ssl.SSLServerSocket",
+    "javax.net.ssl.SSLSocket",
+    "javax.sound.sampled.AudioInputStream",
+    "javax.sound.sampled.Clip",
+    "javax.sql.RowSet",
+    "javax.sql.rowset.CachedRowSet",
+    "javax.sql.rowset.JdbcRowSet",
+];
+
+/// Whether the value of an expression can be closed by a `try` with
+/// resources, as far as the file shows its type.
+fn is_closeable(expr: &SyntaxNode, ctx: &Context<'_>) -> bool {
+    let expr = ast::unparenthesized(expr);
+    if matches!(expr.kind(), THIS_EXPR | SUPER_EXPR) {
+        return ast::enclosing_type(&expr).is_some_and(|class| {
+            supertypes(&class)
+                .iter()
+                .any(|supertype| is_a(ctx, supertype, &[&CLOSEABLE_CLASSES]))
+        });
+    }
+    let Some(ty) = type_of(&expr) else {
+        return false;
+    };
+    let ty = scope::bound_of(&expr, &ty).unwrap_or(ty);
+    is_a(ctx, &ty, &[&CLOSEABLE_CLASSES])
+}
+
+impl Rule for UseTryWithResources {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_TRY_WITH_RESOURCES_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(finally) = child_node(node, FINALLY_CLAUSE) else {
+            return;
+        };
+        let names = ctx.options.list("close-methods");
+        let mut walk = finally.preorder();
+        while let Some(event) = walk.next() {
+            let WalkEvent::Enter(inner) = event else {
+                continue;
+            };
+            if matches!(inner.kind(), LAMBDA_EXPR | CLASS_BODY) {
+                walk.skip_subtree();
+                continue;
+            }
+            let Some((name, list)) = ast::call(&inner) else {
+                continue;
+            };
+            if !names.iter().any(|listed| listed == name.text()) {
+                continue;
+            }
+            let closes = ast::receiver(&inner)
+                .into_iter()
+                .chain(ast::arguments(&list))
+                .any(|subject| is_closeable(&subject, ctx));
+            if closes {
+                out.push(Diagnostic::new(
+                    &USE_TRY_WITH_RESOURCES_META,
+                    head(node),
+                    "open the resource in `try (...)` rather than close it in `finally`",
+                ));
+                return;
+            }
+        }
+    }
+}
+
+// --- MissingSerialVersionUID -------------------------------------------------
+
+/// Without a `serialVersionUID`, the version of a serializable class is
+/// computed from its members, so that any change to them, or another
+/// compiler, makes data written before unreadable.
+pub(crate) struct MissingSerialVersionUid;
+
+static MISSING_SERIAL_VERSION_UID_META: RuleMeta = RuleMeta::new(
+    "missing-serial-version-uid",
+    "a serializable class should declare its `serialVersionUID`",
+)
+.pmd("errorprone", "MissingSerialVersionUID")
+.opt_in();
+
+/// The JDK classes that implement `Serializable` and that others may
+/// extend, but for exceptions.
+const SERIALIZABLE_CLASSES: [&str; 195] = [
+    "java.awt.AWTEvent",
+    "java.awt.Canvas",
+    "java.awt.Color",
+    "java.awt.Component",
+    "java.awt.Container",
+    "java.awt.Dialog",
+    "java.awt.Dimension",
+    "java.awt.Font",
+    "java.awt.Frame",
+    "java.awt.Panel",
+    "java.awt.Point",
+    "java.awt.Rectangle",
+    "java.awt.Window",
+    "java.awt.datatransfer.DataFlavor",
+    "java.awt.datatransfer.FlavorEvent",
+    "java.awt.event.ActionEvent",
+    "java.beans.PropertyChangeEvent",
+    "java.beans.PropertyChangeSupport",
+    "java.io.Externalizable",
+    "java.io.File",
+    "java.io.Serializable",
+    "java.lang.Enum",
+    "java.lang.Number",
+    "java.lang.reflect.Proxy",
+    "java.math.BigDecimal",
+    "java.math.BigInteger",
+    "java.net.InetSocketAddress",
+    "java.net.SocketAddress",
+    "java.rmi.server.RemoteObject",
+    "java.rmi.server.RemoteObjectInvocationHandler",
+    "java.rmi.server.RemoteRef",
+    "java.rmi.server.RemoteServer",
+    "java.rmi.server.ServerRef",
+    "java.rmi.server.UnicastRemoteObject",
+    "java.security.AsymmetricKey",
+    "java.security.AuthProvider",
+    "java.security.BasicPermission",
+    "java.security.CodeSource",
+    "java.security.GuardedObject",
+    "java.security.Key",
+    "java.security.KeyRep",
+    "java.security.Permission",
+    "java.security.PermissionCollection",
+    "java.security.PrivateKey",
+    "java.security.Provider",
+    "java.security.PublicKey",
+    "java.security.SecureRandom",
+    "java.security.SecureRandomSpi",
+    "java.security.cert.CertPath",
+    "java.security.cert.CertPath.CertPathRep",
+    "java.security.cert.CertPathValidatorException.Reason",
+    "java.security.cert.Certificate",
+    "java.security.cert.Certificate.CertificateRep",
+    "java.security.cert.X509Certificate",
+    "java.text.AttributedCharacterIterator.Attribute",
+    "java.text.ChoiceFormat",
+    "java.text.DateFormat",
+    "java.text.DateFormat.Field",
+    "java.text.DateFormatSymbols",
+    "java.text.DecimalFormat",
+    "java.text.DecimalFormatSymbols",
+    "java.text.Format",
+    "java.text.Format.Field",
+    "java.text.MessageFormat",
+    "java.text.MessageFormat.Field",
+    "java.text.NumberFormat",
+    "java.text.NumberFormat.Field",
+    "java.text.SimpleDateFormat",
+    "java.util.AbstractMap.SimpleEntry",
+    "java.util.AbstractMap.SimpleImmutableEntry",
+    "java.util.ArrayDeque",
+    "java.util.ArrayList",
+    "java.util.BitSet",
+    "java.util.Calendar",
+    "java.util.Date",
+    "java.util.EnumMap",
+    "java.util.EventObject",
+    "java.util.GregorianCalendar",
+    "java.util.HashMap",
+    "java.util.HashSet",
+    "java.util.Hashtable",
+    "java.util.IdentityHashMap",
+    "java.util.LinkedHashMap",
+    "java.util.LinkedHashSet",
+    "java.util.LinkedList",
+    "java.util.PriorityQueue",
+    "java.util.Properties",
+    "java.util.Random",
+    "java.util.SimpleTimeZone",
+    "java.util.Stack",
+    "java.util.TimeZone",
+    "java.util.TreeMap",
+    "java.util.TreeSet",
+    "java.util.Vector",
+    "java.util.concurrent.ArrayBlockingQueue",
+    "java.util.concurrent.ConcurrentHashMap",
+    "java.util.concurrent.ConcurrentLinkedDeque",
+    "java.util.concurrent.ConcurrentLinkedQueue",
+    "java.util.concurrent.ConcurrentSkipListMap",
+    "java.util.concurrent.ConcurrentSkipListSet",
+    "java.util.concurrent.CopyOnWriteArrayList",
+    "java.util.concurrent.CopyOnWriteArraySet",
+    "java.util.concurrent.CountedCompleter",
+    "java.util.concurrent.ForkJoinTask",
+    "java.util.concurrent.LinkedBlockingDeque",
+    "java.util.concurrent.LinkedBlockingQueue",
+    "java.util.concurrent.LinkedTransferQueue",
+    "java.util.concurrent.PriorityBlockingQueue",
+    "java.util.concurrent.RecursiveAction",
+    "java.util.concurrent.RecursiveTask",
+    "java.util.concurrent.Semaphore",
+    "java.util.concurrent.SynchronousQueue",
+    "java.util.concurrent.atomic.AtomicBoolean",
+    "java.util.concurrent.atomic.AtomicInteger",
+    "java.util.concurrent.atomic.AtomicIntegerArray",
+    "java.util.concurrent.atomic.AtomicLong",
+    "java.util.concurrent.atomic.AtomicLongArray",
+    "java.util.concurrent.atomic.AtomicReference",
+    "java.util.concurrent.atomic.AtomicReferenceArray",
+    "java.util.concurrent.atomic.DoubleAccumulator",
+    "java.util.concurrent.atomic.DoubleAdder",
+    "java.util.concurrent.atomic.LongAccumulator",
+    "java.util.concurrent.atomic.LongAdder",
+    "java.util.concurrent.locks.AbstractOwnableSynchronizer",
+    "java.util.concurrent.locks.AbstractQueuedLongSynchronizer",
+    "java.util.concurrent.locks.AbstractQueuedLongSynchronizer.ConditionObject",
+    "java.util.concurrent.locks.AbstractQueuedSynchronizer",
+    "java.util.concurrent.locks.AbstractQueuedSynchronizer.ConditionObject",
+    "java.util.concurrent.locks.ReentrantLock",
+    "java.util.concurrent.locks.ReentrantReadWriteLock",
+    "java.util.concurrent.locks.ReentrantReadWriteLock.ReadLock",
+    "java.util.concurrent.locks.ReentrantReadWriteLock.WriteLock",
+    "java.util.concurrent.locks.StampedLock",
+    "java.util.logging.Level",
+    "java.util.logging.LogRecord",
+    "javax.crypto.SealedObject",
+    "javax.crypto.SecretKey",
+    "javax.crypto.spec.SecretKeySpec",
+    "javax.management.MBeanInfo",
+    "javax.management.Notification",
+    "javax.management.NotificationFilter",
+    "javax.management.ObjectName",
+    "javax.net.ssl.HandshakeCompletedEvent",
+    "javax.net.ssl.SSLSessionBindingEvent",
+    "javax.swing.AbstractAction",
+    "javax.swing.AbstractListModel",
+    "javax.swing.Box",
+    "javax.swing.DefaultCellEditor",
+    "javax.swing.DefaultComboBoxModel",
+    "javax.swing.DefaultListCellRenderer",
+    "javax.swing.DefaultListModel",
+    "javax.swing.ImageIcon",
+    "javax.swing.JApplet",
+    "javax.swing.JButton",
+    "javax.swing.JCheckBox",
+    "javax.swing.JComboBox",
+    "javax.swing.JComponent",
+    "javax.swing.JDesktopPane",
+    "javax.swing.JDialog",
+    "javax.swing.JEditorPane",
+    "javax.swing.JFrame",
+    "javax.swing.JInternalFrame",
+    "javax.swing.JLabel",
+    "javax.swing.JLayeredPane",
+    "javax.swing.JList",
+    "javax.swing.JMenu",
+    "javax.swing.JMenuBar",
+    "javax.swing.JMenuItem",
+    "javax.swing.JPanel",
+    "javax.swing.JPopupMenu",
+    "javax.swing.JProgressBar",
+    "javax.swing.JRadioButton",
+    "javax.swing.JScrollPane",
+    "javax.swing.JSlider",
+    "javax.swing.JSpinner",
+    "javax.swing.JSplitPane",
+    "javax.swing.JTabbedPane",
+    "javax.swing.JTable",
+    "javax.swing.JTextArea",
+    "javax.swing.JTextField",
+    "javax.swing.JTextPane",
+    "javax.swing.JToggleButton",
+    "javax.swing.JToolBar",
+    "javax.swing.JTree",
+    "javax.swing.JWindow",
+    "javax.swing.event.ChangeEvent",
+    "javax.swing.table.AbstractTableModel",
+    "javax.swing.table.DefaultTableCellRenderer",
+    "javax.swing.table.DefaultTableModel",
+    "javax.swing.text.DefaultStyledDocument",
+    "javax.swing.text.PlainDocument",
+    "javax.swing.tree.DefaultMutableTreeNode",
+    "javax.swing.tree.DefaultTreeCellRenderer",
+    "javax.swing.tree.DefaultTreeModel",
+    "javax.xml.namespace.QName",
+];
+
+impl Rule for MissingSerialVersionUid {
+    fn meta(&self) -> &'static RuleMeta {
+        &MISSING_SERIAL_VERSION_UID_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // Enums and records are serialized without it.
+        if scope::field(node, "serialVersionUID").is_some() {
+            return;
+        }
+        let is_serializable = supertypes(node).iter().any(|supertype| {
+            is_a(ctx, supertype, &[&SERIALIZABLE_CLASSES])
+                || exceptions::is_throwable(ctx.root, supertype)
+        });
+        if !is_serializable || is_suppressed(node, "serial") {
+            return;
+        }
+        if let Some(name) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &MISSING_SERIAL_VERSION_UID_META,
+                name.text_range(),
+                format!(
+                    "`{}` is serializable, so it should declare a `serialVersionUID`",
+                    name.text()
+                ),
             ));
         }
     }

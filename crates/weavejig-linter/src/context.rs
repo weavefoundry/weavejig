@@ -47,6 +47,7 @@ pub(crate) struct Facts<'a> {
     types: OnceCell<HashMap<String, SyntaxNode>>,
     indent: OnceCell<String>,
     types_of: OnceCell<crate::types::Types>,
+    flow: OnceCell<crate::flow::Flow>,
 }
 
 /// The file being checked, and the options of the rule checking it.
@@ -160,6 +161,11 @@ impl<'a> Context<'a> {
         self.facts
             .types_of
             .get_or_init(|| crate::types::Types::new(self.root))
+    }
+
+    /// What becomes of the values given to the file's variables.
+    pub(crate) fn flow(&self) -> &'a crate::flow::Flow {
+        self.facts.flow.get_or_init(|| crate::flow::of(self.root))
     }
 
     /// The Javadoc comments that document a declaration.
