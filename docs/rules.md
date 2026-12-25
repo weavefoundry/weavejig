@@ -14,6 +14,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`abstract-class-without-any-method`](#abstract-class-without-any-method) | PMD AbstractClassWithoutAnyMethod |  |  |
 | [`add-empty-string`](#add-empty-string) | PMD AddEmptyString |  |  |
 | [`annotation-location`](#annotation-location) | Checkstyle AnnotationLocation |  | yes |
+| [`annotation-on-same-line`](#annotation-on-same-line) | Checkstyle AnnotationOnSameLine |  | yes |
 | [`annotation-use-style`](#annotation-use-style) | Checkstyle AnnotationUseStyle |  |  |
 | [`anon-inner-length`](#anon-inner-length) | Checkstyle AnonInnerLength |  |  |
 | [`append-character-with-char`](#append-character-with-char) | PMD AppendCharacterWithChar |  |  |
@@ -162,6 +163,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`illegal-identifier-name`](#illegal-identifier-name) | Checkstyle IllegalIdentifierName |  |  |
 | [`illegal-import`](#illegal-import) | Checkstyle IllegalImport | yes |  |
 | [`illegal-instantiation`](#illegal-instantiation) | Checkstyle IllegalInstantiation |  |  |
+| [`illegal-symbol`](#illegal-symbol) | Checkstyle IllegalSymbol |  |  |
 | [`illegal-throws`](#illegal-throws) | Checkstyle IllegalThrows |  |  |
 | [`illegal-token`](#illegal-token) | Checkstyle IllegalToken |  |  |
 | [`illegal-token-text`](#illegal-token-text) | Checkstyle IllegalTokenText |  |  |
@@ -202,6 +204,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`lambda-body-length`](#lambda-body-length) | Checkstyle LambdaBodyLength |  |  |
 | [`lambda-parameter-name`](#lambda-parameter-name) | Checkstyle LambdaParameterName | yes |  |
 | [`left-curly`](#left-curly) | Checkstyle LeftCurly |  | yes |
+| [`line-ending`](#line-ending) | Checkstyle LineEnding |  | yes |
 | [`line-length`](#line-length) | Checkstyle LineLength |  |  |
 | [`linguistic-naming`](#linguistic-naming) | PMD LinguisticNaming |  |  |
 | [`literals-first-in-comparisons`](#literals-first-in-comparisons) | PMD LiteralsFirstInComparisons |  |  |
@@ -351,6 +354,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`too-many-methods`](#too-many-methods) | PMD TooManyMethods |  |  |
 | [`too-many-static-imports`](#too-many-static-imports) | PMD TooManyStaticImports |  |  |
 | [`trailing-comment`](#trailing-comment) | Checkstyle TrailingComment |  |  |
+| [`type-body-padding`](#type-body-padding) | Checkstyle TypeBodyPadding |  | yes |
 | [`type-name`](#type-name) | Checkstyle TypeName | yes |  |
 | [`type-name-mismatch`](#type-name-mismatch) | PMD TypeNameMismatch |  |  |
 | [`type-parameter-naming-conventions`](#type-parameter-naming-conventions) | PMD TypeParameterNamingConventions |  |  |
@@ -368,6 +372,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-constructor`](#unnecessary-constructor) | PMD UnnecessaryConstructor |  |  |
 | [`unnecessary-conversion-temporary`](#unnecessary-conversion-temporary) | PMD UnnecessaryConversionTemporary |  |  |
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
+| [`unnecessary-fully-qualified-type`](#unnecessary-fully-qualified-type) | Checkstyle UnnecessaryFullyQualifiedType |  |  |
 | [`unnecessary-import`](#unnecessary-import) | PMD UnnecessaryImport |  | yes |
 | [`unnecessary-modifier`](#unnecessary-modifier) | PMD UnnecessaryModifier |  |  |
 | [`unnecessary-null-check-with-instance-of`](#unnecessary-null-check-with-instance-of) | Checkstyle UnnecessaryNullCheckWithInstanceOf |  | yes |
@@ -463,6 +468,14 @@ An annotation should be on a line of its own, above what it annotates.
 | `allow-sameline-parameterized-annotation` | `false` | accept one annotation with arguments on the line of what it annotates |
 | `allow-sameline-single-parameterless-annotation` | `true` | accept one annotation without arguments on the line of what it annotates |
 | `tokens` | `["class-def", "interface-def", "package-def", "enum-constant-def", "enum-def", "method-def", "ctor-def", "variable-def", "record-def", "compact-ctor-def"]` | the declarations to check, by Checkstyle's names in lower case; `annotation-def` and `annotation-field-def` can be added |
+
+### annotation-on-same-line
+
+An annotation should be on the same line as what it annotates.
+
+| Option | Default | |
+|---|---|---|
+| `tokens` | `["class", "interface", "enum", "method", "constructor", "variable", "record", "compact-constructor"]` | the kinds of declarations to check; `annotation`, `annotation-field` and `parameter` can be added, and for types that are annotated `cast`, `implements`, `new`, `qualified-name`, `throws` and `type-argument` |
 
 ### annotation-use-style
 
@@ -1426,6 +1439,15 @@ Particular classes should not be created with `new`.
 |---|---|---|
 | `classes` | `[]` | the qualified names of classes that should not be instantiated |
 
+### illegal-symbol
+
+Comments should not have arrows, emoji and other symbols.
+
+| Option | Default | |
+|---|---|---|
+| `symbol-codes` | `["0x2190-0x27BF", "0x1F600-0x1F64F", "0x1F680-0x1F6FF", "0x1F700-0x10FFFF"]` | the characters to report, as Unicode code points and ranges of them |
+| `tokens` | `["comment"]` | where to look: `comment`, `identifier`, `string-literal`, `char-literal` or `text-block` |
+
 ### illegal-throws
 
 Methods should not declare that they throw the broadest exception types.
@@ -1734,6 +1756,14 @@ An opening brace should be where the style puts it: at the end of its line by de
 | `ignore-enums` | `true` | with `eol`, accept an `enum` whose constants follow the brace on its line |
 | `option` | `"eol"` | `eol` for the end of the line, `nl` for a line of its own, `nlow` for a line of its own where the header is wrapped |
 | `tokens` | `["annotation-def", "class-def", "ctor-def", "enum-constant-def", "enum-def", "interface-def", "lambda", "literal-case", "literal-catch", "literal-default", "literal-do", "literal-else", "literal-finally", "literal-for", "literal-if", "literal-switch", "literal-synchronized", "literal-try", "literal-while", "method-def", "objblock", "static-init", "record-def", "compact-ctor-def", "switch-rule"]` | whose braces to check, by Checkstyle's names in lower case |
+
+### line-ending
+
+Lines should all end the same way.
+
+| Option | Default | |
+|---|---|---|
+| `line-ending` | `"lf"` | what lines should end with: `lf`, `crlf` or `cr` |
 
 ### line-length
 
@@ -2774,6 +2804,19 @@ Comments should not follow code on its line.
 | `format` | `'^[\s});]*$'` | what may come before a comment on its line |
 | `legal-comment` | `""` | the text of comments that may follow code; comments of several lines are not looked at |
 
+### type-body-padding
+
+The body of a type should start and end with a blank line.
+
+| Option | Default | |
+|---|---|---|
+| `allow-empty` | `true` | whether a body with nothing in it can do without |
+| `at-start-of-body` | `true` | whether a blank line is needed after the `{` |
+| `at-end-of-body` | `true` | whether a blank line is needed before the `}` |
+| `skip-inner` | `true` | whether to leave alone the types that are members of others |
+| `skip-local` | `true` | whether to leave alone the types that are declared in a block of code |
+| `tokens` | `["class", "interface", "enum", "record", "annotation"]` | the kinds of types to check |
+
 ### type-name
 
 Classes, interfaces, enums, records and annotation types should be named in upper camel case.
@@ -2884,6 +2927,10 @@ A name should not be qualified with what is already in scope.
 |---|---|---|
 | `report-static-methods` | `true` | whether a call of a static method that is in scope is reported |
 | `report-static-fields` | `true` | whether a use of a static field that is in scope is reported |
+
+### unnecessary-fully-qualified-type
+
+Types should be imported, not written with their package.
 
 ### unnecessary-import
 

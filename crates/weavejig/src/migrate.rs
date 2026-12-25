@@ -496,15 +496,21 @@ fn token_name(rule: &str, option: &str, token: &str) -> Option<&'static str> {
         ("atclause-order", "target", "ENUM_CONSTANT_DEF") => "enum-constant",
         ("atclause-order", "target", "ANNOTATION_FIELD_DEF") => "annotation-element",
         ("atclause-order", "target", "PACKAGE_DEF") => "package",
-        ("illegal-token-text", "tokens", "STRING_LITERAL") => "string-literal",
-        ("illegal-token-text", "tokens", "CHAR_LITERAL") => "char-literal",
-        ("illegal-token-text", "tokens", "TEXT_BLOCK_CONTENT") => "text-block",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "STRING_LITERAL") => "string-literal",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "CHAR_LITERAL") => "char-literal",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "TEXT_BLOCK_CONTENT") => "text-block",
         ("illegal-token-text", "tokens", "NUM_INT") => "int-literal",
         ("illegal-token-text", "tokens", "NUM_LONG") => "long-literal",
         ("illegal-token-text", "tokens", "NUM_FLOAT") => "float-literal",
         ("illegal-token-text", "tokens", "NUM_DOUBLE") => "double-literal",
-        ("illegal-token-text", "tokens", "IDENT") => "identifier",
-        ("illegal-token-text", "tokens", "COMMENT_CONTENT") => "comment",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "IDENT") => "identifier",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "COMMENT_CONTENT") => "comment",
+        ("annotation-on-same-line", "tokens", "TYPECAST") => "cast",
+        ("annotation-on-same-line", "tokens", "IMPLEMENTS_CLAUSE") => "implements",
+        ("annotation-on-same-line", "tokens", "LITERAL_NEW") => "new",
+        ("annotation-on-same-line", "tokens", "DOT") => "qualified-name",
+        ("annotation-on-same-line", "tokens", "LITERAL_THROWS") => "throws",
+        ("annotation-on-same-line", "tokens", "TYPE_ARGUMENT") => "type-argument",
         ("cyclomatic-complexity", "tokens", "LITERAL_WHILE") => "while",
         ("cyclomatic-complexity", "tokens", "LITERAL_DO") => "do",
         ("cyclomatic-complexity", "tokens", "LITERAL_FOR") => "for",
@@ -962,6 +968,7 @@ fn check(
                 // Names that Checkstyle writes as constants.
                 ("javadoc-content-location", "location")
                 | ("newline-at-end-of-file", "line-separator")
+                | ("line-ending", "line-ending")
                 | (_, "option")
                 | (
                     "annotation-use-style",
