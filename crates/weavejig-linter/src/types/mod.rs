@@ -344,6 +344,8 @@ pub(crate) struct Types {
     exprs: RefCell<HashMap<Key, Type>>,
     calls: RefCell<HashMap<(Key, bool), Option<Call>>>,
     scopes: RefCell<HashMap<Key, Names>>,
+    /// The methods of each class; its constructors are called `new`.
+    methods: RefCell<HashMap<Key, Names>>,
     names: RefCell<HashMap<(Key, String), Type>>,
     depth: Cell<usize>,
 }
@@ -393,6 +395,7 @@ impl Types {
             exprs: RefCell::default(),
             calls: RefCell::default(),
             scopes: RefCell::default(),
+            methods: RefCell::default(),
             names: RefCell::default(),
             depth: Cell::new(0),
         }
@@ -1243,6 +1246,10 @@ fn qualified(package: &str, name: &str) -> String {
 }
 
 fn type_params(node: &SyntaxNode) -> Vec<SyntaxNode> {
+    // Other nodes may have very many children to look through.
+    if !node.kind().is_type_decl() && !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
+        return Vec::new();
+    }
     child_node(node, TYPE_PARAMS)
         .map(|params| {
             params

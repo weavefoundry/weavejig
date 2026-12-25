@@ -1,6 +1,8 @@
 //! Which declarations have to have a Javadoc comment, and what no comment
 //! should say, as PMD has it.
 
+use std::collections::HashSet;
+
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
 use super::annotation_style::choice;
@@ -101,12 +103,16 @@ fn is_serial(field: &SyntaxNode, name: &str, ty: &str) -> bool {
 }
 
 /// The name of a method or constructor, and the option about it.
-fn method_requirement(ctx: &Context<'_>, method: &SyntaxNode) -> Option<&'static str> {
+fn method_requirement(
+    ctx: &Context<'_>,
+    method: &SyntaxNode,
+    properties: &HashSet<String>,
+) -> Option<&'static str> {
     if method.kind() == METHOD_DECL {
         if ast::has_annotation(method, "Override") || ctx.types().overrides(method) {
             return Some(OVERRIDES);
         }
-        if ast::is_field_accessor(method) {
+        if ast::is_property_accessor(method, properties) {
             return Some(ACCESSORS);
         }
     }
@@ -121,59 +127,71 @@ fn method_requirement(ctx: &Context<'_>, method: &SyntaxNode) -> Option<&'static
     }
 }
 
+/// Checks the comment of a class, or of a member of the class with the
+/// given `properties`.
+fn check_comment(
+    node: &SyntaxNode,
+    properties: &HashSet<String>,
+    ctx: &Context<'_>,
+    out: &mut Vec<Diagnostic>,
+) {
+    let (option, name) = match node.kind() {
+        CLASS_DECL | INTERFACE_DECL => (Some(CLASSES), ast::name(node)),
+        ENUM_DECL => (Some(ENUMS), ast::name(node)),
+        FIELD_DECL => {
+            let first = node
+                .children()
+                .find(|child| child.kind() == VARIABLE_DECLARATOR);
+            let option = if is_serial(node, "serialVersionUID", "long") {
+                SERIAL_VERSION
+            } else if is_serial(node, "serialPersistentFields", "ObjectStreamField[]") {
+                SERIAL_FIELDS
+            } else {
+                FIELDS
+            };
+            (Some(option), first.and_then(|first| ast::name(&first)))
+        }
+        METHOD_DECL => (method_requirement(ctx, node, properties), ast::name(node)),
+        // The compact constructor of a record has the comment of that.
+        CONSTRUCTOR_DECL if weavejig_syntax::child_node(node, PARAM_LIST).is_some() => {
+            (method_requirement(ctx, node, properties), ast::name(node))
+        }
+        _ => return,
+    };
+    let (Some(option), Some(name)) = (option, name) else {
+        return;
+    };
+    let message = match (choice(ctx, option).as_str(), is_documented(node)) {
+        ("required", false) => "needs a Javadoc comment",
+        ("unwanted", true) => "should have no Javadoc comment",
+        _ => return,
+    };
+    out.push(Diagnostic::new(
+        &REQUIRED_META,
+        name.text_range(),
+        format!("`{}` {message}", name.text()),
+    ));
+}
+
 impl Rule for CommentRequired {
     fn meta(&self) -> &'static RuleMeta {
         &REQUIRED_META
     }
 
     fn kinds(&self) -> &'static [SyntaxKind] {
-        &[
-            CLASS_DECL,
-            INTERFACE_DECL,
-            ENUM_DECL,
-            FIELD_DECL,
-            METHOD_DECL,
-            CONSTRUCTOR_DECL,
-        ]
+        &[CLASS_DECL, INTERFACE_DECL, ENUM_DECL, CLASS_BODY]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        let (option, name) = match node.kind() {
-            CLASS_DECL | INTERFACE_DECL => (Some(CLASSES), ast::name(node)),
-            ENUM_DECL => (Some(ENUMS), ast::name(node)),
-            FIELD_DECL => {
-                let first = node
-                    .children()
-                    .find(|child| child.kind() == VARIABLE_DECLARATOR);
-                let option = if is_serial(node, "serialVersionUID", "long") {
-                    SERIAL_VERSION
-                } else if is_serial(node, "serialPersistentFields", "ObjectStreamField[]") {
-                    SERIAL_FIELDS
-                } else {
-                    FIELDS
-                };
-                (Some(option), first.and_then(|first| ast::name(&first)))
-            }
-            METHOD_DECL => (method_requirement(ctx, node), ast::name(node)),
-            // The compact constructor of a record has the comment of that.
-            CONSTRUCTOR_DECL if weavejig_syntax::child_node(node, PARAM_LIST).is_some() => {
-                (method_requirement(ctx, node), ast::name(node))
-            }
-            _ => return,
-        };
-        let (Some(option), Some(name)) = (option, name) else {
+        if node.kind() != CLASS_BODY {
+            check_comment(node, &HashSet::new(), ctx, out);
             return;
-        };
-        let message = match (choice(ctx, option).as_str(), is_documented(node)) {
-            ("required", false) => "needs a Javadoc comment",
-            ("unwanted", true) => "should have no Javadoc comment",
-            _ => return,
-        };
-        out.push(Diagnostic::new(
-            &REQUIRED_META,
-            name.text_range(),
-            format!("`{}` {message}", name.text()),
-        ));
+        }
+        let properties = node.parent().map(|class| ast::properties(&class));
+        let properties = properties.unwrap_or_default();
+        for member in node.children().filter(|node| !node.kind().is_type_decl()) {
+            check_comment(&member, &properties, ctx, out);
+        }
     }
 }
 
