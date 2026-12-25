@@ -15,6 +15,7 @@ mod classes;
 mod context;
 mod fix;
 mod flow;
+mod frames;
 mod javadoc;
 mod layout;
 mod options;

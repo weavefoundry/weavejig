@@ -9,7 +9,7 @@ use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 // --- Shared: the shape of `try` and `throw` ----------------------------------
 
 /// The types a `catch` clause catches: one, or the alternatives of a union.
-fn caught_types(clause: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn caught_types(clause: &SyntaxNode) -> Vec<SyntaxNode> {
     let Some(ty) = child_node(clause, PARAM).and_then(|param| ast::declared_type(&param)) else {
         return Vec::new();
     };
@@ -23,7 +23,7 @@ fn caught_types(clause: &SyntaxNode) -> Vec<SyntaxNode> {
 }
 
 /// The name a `catch` clause gives to what it caught.
-fn caught_name(clause: &SyntaxNode) -> Option<String> {
+pub(super) fn caught_name(clause: &SyntaxNode) -> Option<String> {
     let param = child_node(clause, PARAM)?;
     Some(ast::name(&param)?.text().to_string())
 }

@@ -16,6 +16,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`accessor-method-generation`](#accessor-method-generation) | PMD AccessorMethodGeneration |  |  |
 | [`add-empty-string`](#add-empty-string) | PMD AddEmptyString |  |  |
 | [`annotation-location`](#annotation-location) | Checkstyle AnnotationLocation |  | yes |
+| [`annotation-on-same-line`](#annotation-on-same-line) | Checkstyle AnnotationOnSameLine |  | yes |
 | [`annotation-use-style`](#annotation-use-style) | Checkstyle AnnotationUseStyle |  |  |
 | [`anon-inner-length`](#anon-inner-length) | Checkstyle AnonInnerLength |  |  |
 | [`append-character-with-char`](#append-character-with-char) | PMD AppendCharacterWithChar |  |  |
@@ -143,6 +144,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`executable-statement-count`](#executable-statement-count) | Checkstyle ExecutableStatementCount |  |  |
 | [`exhaustive-switch-has-default`](#exhaustive-switch-has-default) | PMD ExhaustiveSwitchHasDefault |  |  |
 | [`explicit-initialization`](#explicit-initialization) | Checkstyle ExplicitInitialization | yes | yes |
+| [`expression-over-block-lambda`](#expression-over-block-lambda) | Checkstyle ExpressionOverBlockLambda |  | yes |
 | [`extends-object`](#extends-object) | PMD ExtendsObject |  |  |
 | [`fall-through`](#fall-through) | Checkstyle FallThrough, PMD ImplicitSwitchFallThrough | yes |  |
 | [`field-declarations-should-be-at-start-of-class`](#field-declarations-should-be-at-start-of-class) | PMD FieldDeclarationsShouldBeAtStartOfClass |  |  |
@@ -154,6 +156,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`final-local-variable`](#final-local-variable) | Checkstyle FinalLocalVariable |  |  |
 | [`final-parameter-in-abstract-method`](#final-parameter-in-abstract-method) | PMD FinalParameterInAbstractMethod |  |  |
 | [`final-parameters`](#final-parameters) | Checkstyle FinalParameters |  | yes |
+| [`final-pattern-variable`](#final-pattern-variable) | Checkstyle FinalPatternVariable |  | yes |
 | [`finalize-does-not-call-super-finalize`](#finalize-does-not-call-super-finalize) | PMD FinalizeDoesNotCallSuperFinalize |  |  |
 | [`finalize-only-calls-super-finalize`](#finalize-only-calls-super-finalize) | PMD FinalizeOnlyCallsSuperFinalize |  |  |
 | [`finalize-overloaded`](#finalize-overloaded) | PMD FinalizeOverloaded |  |  |
@@ -176,10 +179,12 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`idempotent-operations`](#idempotent-operations) | PMD IdempotentOperations |  |  |
 | [`identical-catch-branches`](#identical-catch-branches) | PMD IdenticalCatchBranches |  |  |
 | [`identical-conditional-branches`](#identical-conditional-branches) | PMD IdenticalConditionalBranches |  |  |
+| [`illegal-block-tag`](#illegal-block-tag) | Checkstyle IllegalBlockTag |  |  |
 | [`illegal-catch`](#illegal-catch) | Checkstyle IllegalCatch |  |  |
 | [`illegal-identifier-name`](#illegal-identifier-name) | Checkstyle IllegalIdentifierName |  |  |
 | [`illegal-import`](#illegal-import) | Checkstyle IllegalImport | yes |  |
 | [`illegal-instantiation`](#illegal-instantiation) | Checkstyle IllegalInstantiation |  |  |
+| [`illegal-symbol`](#illegal-symbol) | Checkstyle IllegalSymbol |  |  |
 | [`illegal-throws`](#illegal-throws) | Checkstyle IllegalThrows |  |  |
 | [`illegal-token`](#illegal-token) | Checkstyle IllegalToken |  |  |
 | [`illegal-token-text`](#illegal-token-text) | Checkstyle IllegalTokenText |  |  |
@@ -188,6 +193,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`implicit-functional-interface`](#implicit-functional-interface) | PMD ImplicitFunctionalInterface |  |  |
 | [`import-control`](#import-control) | Checkstyle ImportControl, once configured |  |  |
 | [`import-order`](#import-order) | Checkstyle ImportOrder |  | yes |
+| [`inappropriate-javadoc-block-tags-on-field`](#inappropriate-javadoc-block-tags-on-field) | Checkstyle InappropriateJavadocBlockTagsOnField |  |  |
+| [`inappropriate-javadoc-block-tags-on-package`](#inappropriate-javadoc-block-tags-on-package) | Checkstyle InappropriateJavadocBlockTagsOnPackage |  |  |
+| [`inappropriate-javadoc-block-tags-on-type`](#inappropriate-javadoc-block-tags-on-type) | Checkstyle InappropriateJavadocBlockTagsOnType |  |  |
 | [`indentation`](#indentation) | Checkstyle Indentation |  | yes |
 | [`inefficient-empty-string-check`](#inefficient-empty-string-check) | PMD InefficientEmptyStringCheck |  |  |
 | [`inefficient-string-buffering`](#inefficient-string-buffering) | PMD InefficientStringBuffering |  |  |
@@ -205,14 +213,23 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`java-ncss`](#java-ncss) | Checkstyle JavaNCSS |  |  |
 | [`javadoc-block-tag-location`](#javadoc-block-tag-location) | Checkstyle JavadocBlockTagLocation |  |  |
 | [`javadoc-content-location`](#javadoc-content-location) | Checkstyle JavadocContentLocation |  |  |
+| [`javadoc-end-comment-delimiter`](#javadoc-end-comment-delimiter) | Checkstyle JavadocEndCommentDelimiter |  | yes |
 | [`javadoc-leading-asterisk-align`](#javadoc-leading-asterisk-align) | Checkstyle JavadocLeadingAsteriskAlign |  |  |
+| [`javadoc-link-first-occurrence`](#javadoc-link-first-occurrence) | Checkstyle JavadocLinkFirstOccurrence |  |  |
+| [`javadoc-link-well-known-api`](#javadoc-link-well-known-api) | Checkstyle JavadocLinkWellKnownApi |  | yes |
 | [`javadoc-method`](#javadoc-method) | Checkstyle JavadocMethod |  |  |
 | [`javadoc-missing-leading-asterisk`](#javadoc-missing-leading-asterisk) | Checkstyle JavadocMissingLeadingAsterisk |  | yes |
 | [`javadoc-missing-whitespace-after-asterisk`](#javadoc-missing-whitespace-after-asterisk) | Checkstyle JavadocMissingWhitespaceAfterAsterisk |  | yes |
+| [`javadoc-no-error-in-throws-tag`](#javadoc-no-error-in-throws-tag) | Checkstyle JavadocNoErrorInThrowsTag |  |  |
 | [`javadoc-package`](#javadoc-package) | Checkstyle JavadocPackage |  |  |
 | [`javadoc-paragraph`](#javadoc-paragraph) | Checkstyle JavadocParagraph |  | yes |
+| [`javadoc-param-order`](#javadoc-param-order) | Checkstyle JavadocParamOrder |  |  |
+| [`javadoc-regexp`](#javadoc-regexp) | Checkstyle JavadocRegexp |  |  |
+| [`javadoc-see-tag-order`](#javadoc-see-tag-order) | Checkstyle JavadocSeeTagOrder |  |  |
 | [`javadoc-tag-continuation-indentation`](#javadoc-tag-continuation-indentation) | Checkstyle JavadocTagContinuationIndentation |  |  |
+| [`javadoc-throws-order`](#javadoc-throws-order) | Checkstyle JavadocThrowsOrder |  |  |
 | [`javadoc-type`](#javadoc-type) | Checkstyle JavadocType |  |  |
+| [`javadoc-utilizing-trailing-space`](#javadoc-utilizing-trailing-space) | Checkstyle JavadocUtilizingTrailingSpace |  |  |
 | [`javadoc-variable`](#javadoc-variable) | Checkstyle JavadocVariable |  |  |
 | [`jumbled-incrementer`](#jumbled-incrementer) | PMD JumbledIncrementer |  |  |
 | [`junit-jupiter-test-no-private-modifier`](#junit-jupiter-test-no-private-modifier) | PMD JUnitJupiterTestNoPrivateModifier |  |  |
@@ -225,6 +242,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`lambda-body-length`](#lambda-body-length) | Checkstyle LambdaBodyLength |  |  |
 | [`lambda-parameter-name`](#lambda-parameter-name) | Checkstyle LambdaParameterName | yes |  |
 | [`left-curly`](#left-curly) | Checkstyle LeftCurly |  | yes |
+| [`line-ending`](#line-ending) | Checkstyle LineEnding |  | yes |
 | [`line-length`](#line-length) | Checkstyle LineLength |  |  |
 | [`linguistic-naming`](#linguistic-naming) | PMD LinguisticNaming |  |  |
 | [`literals-first-in-comparisons`](#literals-first-in-comparisons) | PMD LiteralsFirstInComparisons |  |  |
@@ -253,7 +271,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`missing-javadoc-method`](#missing-javadoc-method) | Checkstyle MissingJavadocMethod |  |  |
 | [`missing-javadoc-package`](#missing-javadoc-package) | Checkstyle MissingJavadocPackage |  |  |
 | [`missing-javadoc-type`](#missing-javadoc-type) | Checkstyle MissingJavadocType |  |  |
+| [`missing-null-case-in-switch`](#missing-null-case-in-switch) | Checkstyle MissingNullCaseInSwitch |  |  |
 | [`missing-override`](#missing-override) | Checkstyle MissingOverride | yes |  |
+| [`missing-override-on-record-accessor`](#missing-override-on-record-accessor) | Checkstyle MissingOverrideOnRecordAccessor |  | yes |
 | [`missing-serial-version-uid`](#missing-serial-version-uid) | PMD MissingSerialVersionUID |  |  |
 | [`missing-static-method-in-non-instantiatable-class`](#missing-static-method-in-non-instantiatable-class) | PMD MissingStaticMethodInNonInstantiatableClass |  |  |
 | [`missing-switch-default`](#missing-switch-default) | Checkstyle MissingSwitchDefault | yes |  |
@@ -273,6 +293,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`nested-try-depth`](#nested-try-depth) | Checkstyle NestedTryDepth |  |  |
 | [`newline-at-end-of-file`](#newline-at-end-of-file) | Checkstyle NewlineAtEndOfFile | yes | yes |
 | [`no-array-trailing-comma`](#no-array-trailing-comma) | Checkstyle NoArrayTrailingComma |  |  |
+| [`no-cause-get-message-in-exception-constructor`](#no-cause-get-message-in-exception-constructor) | Checkstyle NoCauseGetMessageInExceptionConstructor |  |  |
 | [`no-clone`](#no-clone) | Checkstyle NoClone |  |  |
 | [`no-code-in-file`](#no-code-in-file) | Checkstyle NoCodeInFile |  |  |
 | [`no-enum-trailing-comma`](#no-enum-trailing-comma) | Checkstyle NoEnumTrailingComma |  |  |
@@ -290,6 +311,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`npath-complexity`](#npath-complexity) | Checkstyle NPathComplexity |  |  |
 | [`npath-complexity-pmd`](#npath-complexity-pmd) | PMD NPathComplexity |  |  |
 | [`null-assignment`](#null-assignment) | PMD NullAssignment |  |  |
+| [`numerical-prefixes-infixes-suffixes-character-case`](#numerical-prefixes-infixes-suffixes-character-case) | Checkstyle NumericalPrefixesInfixesSuffixesCharacterCase |  | yes |
 | [`one-declaration-per-line`](#one-declaration-per-line) | PMD OneDeclarationPerLine |  |  |
 | [`one-statement-per-line`](#one-statement-per-line) | Checkstyle OneStatementPerLine | yes |  |
 | [`one-top-level-class`](#one-top-level-class) | Checkstyle OneTopLevelClass | yes |  |
@@ -312,6 +334,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`paren-pad`](#paren-pad) | Checkstyle ParenPad |  | yes |
 | [`pattern-variable-assignment`](#pattern-variable-assignment) | Checkstyle PatternVariableAssignment |  |  |
 | [`pattern-variable-name`](#pattern-variable-name) | Checkstyle PatternVariableName | yes |  |
+| [`prefer-code-or-snippet-javadoc-inline-tag`](#prefer-code-or-snippet-javadoc-inline-tag) | Checkstyle PreferCodeOrSnippetJavadocInlineTag |  | yes |
+| [`prefer-literal-javadoc-inline-tag`](#prefer-literal-javadoc-inline-tag) | Checkstyle PreferLiteralJavadocInlineTag |  |  |
 | [`preserve-stack-trace`](#preserve-stack-trace) | PMD PreserveStackTrace |  |  |
 | [`primitive-wrapper-instantiation`](#primitive-wrapper-instantiation) | PMD PrimitiveWrapperInstantiation |  |  |
 | [`proper-clone-implementation`](#proper-clone-implementation) | PMD ProperCloneImplementation |  |  |
@@ -324,6 +348,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`redundant-field-initializer`](#redundant-field-initializer) | PMD RedundantFieldInitializer |  | yes |
 | [`redundant-import`](#redundant-import) | Checkstyle RedundantImport | yes | yes |
 | [`redundant-modifier`](#redundant-modifier) | Checkstyle RedundantModifier | yes | yes |
+| [`redundant-this`](#redundant-this) | Checkstyle RedundantThis |  | yes |
 | [`regexp`](#regexp) | Checkstyle Regexp |  |  |
 | [`regexp-header`](#regexp-header) | Checkstyle RegexpHeader | yes |  |
 | [`regexp-multiline`](#regexp-multiline) | Checkstyle RegexpMultiline | yes |  |
@@ -337,6 +362,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`replace-java-util-date`](#replace-java-util-date) | PMD ReplaceJavaUtilDate |  |  |
 | [`replace-java-util-vector`](#replace-java-util-vector) | PMD ReplaceJavaUtilVector |  |  |
 | [`require-empty-line-before-block-tag-group`](#require-empty-line-before-block-tag-group) | Checkstyle RequireEmptyLineBeforeBlockTagGroup |  | yes |
+| [`require-this`](#require-this) | Checkstyle RequireThis |  | yes |
 | [`return-count`](#return-count) | Checkstyle ReturnCount |  |  |
 | [`return-empty-collection-rather-than-null`](#return-empty-collection-rather-than-null) | PMD ReturnEmptyCollectionRatherThanNull |  |  |
 | [`return-from-finally-block`](#return-from-finally-block) | PMD ReturnFromFinallyBlock |  |  |
@@ -383,6 +409,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`too-many-methods`](#too-many-methods) | PMD TooManyMethods |  |  |
 | [`too-many-static-imports`](#too-many-static-imports) | PMD TooManyStaticImports |  |  |
 | [`trailing-comment`](#trailing-comment) | Checkstyle TrailingComment |  |  |
+| [`type-body-padding`](#type-body-padding) | Checkstyle TypeBodyPadding |  | yes |
 | [`type-name`](#type-name) | Checkstyle TypeName | yes |  |
 | [`type-name-mismatch`](#type-name-mismatch) | PMD TypeNameMismatch |  |  |
 | [`type-parameter-naming-conventions`](#type-parameter-naming-conventions) | PMD TypeParameterNamingConventions |  |  |
@@ -405,15 +432,19 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-constructor`](#unnecessary-constructor) | PMD UnnecessaryConstructor |  |  |
 | [`unnecessary-conversion-temporary`](#unnecessary-conversion-temporary) | PMD UnnecessaryConversionTemporary |  |  |
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
+| [`unnecessary-fully-qualified-type`](#unnecessary-fully-qualified-type) | Checkstyle UnnecessaryFullyQualifiedType |  |  |
 | [`unnecessary-import`](#unnecessary-import) | PMD UnnecessaryImport |  | yes |
 | [`unnecessary-modifier`](#unnecessary-modifier) | PMD UnnecessaryModifier |  |  |
+| [`unnecessary-null-check-with-instance-of`](#unnecessary-null-check-with-instance-of) | Checkstyle UnnecessaryNullCheckWithInstanceOf |  | yes |
 | [`unnecessary-parentheses`](#unnecessary-parentheses) | Checkstyle UnnecessaryParentheses |  | yes |
+| [`unnecessary-permits-clause`](#unnecessary-permits-clause) | Checkstyle UnnecessaryPermitsClause |  | yes |
 | [`unnecessary-return`](#unnecessary-return) | PMD UnnecessaryReturn |  |  |
 | [`unnecessary-semicolon`](#unnecessary-semicolon) | PMD UnnecessarySemicolon |  |  |
 | [`unnecessary-semicolon-after-outer-type-declaration`](#unnecessary-semicolon-after-outer-type-declaration) | Checkstyle UnnecessarySemicolonAfterOuterTypeDeclaration |  |  |
 | [`unnecessary-semicolon-after-type-member-declaration`](#unnecessary-semicolon-after-type-member-declaration) | Checkstyle UnnecessarySemicolonAfterTypeMemberDeclaration |  |  |
 | [`unnecessary-semicolon-in-enumeration`](#unnecessary-semicolon-in-enumeration) | Checkstyle UnnecessarySemicolonInEnumeration |  |  |
 | [`unnecessary-semicolon-in-try-with-resources`](#unnecessary-semicolon-in-try-with-resources) | Checkstyle UnnecessarySemicolonInTryWithResources |  |  |
+| [`unnecessary-type-arguments-with-record-pattern`](#unnecessary-type-arguments-with-record-pattern) | Checkstyle UnnecessaryTypeArgumentsWithRecordPattern |  |  |
 | [`unnecessary-varargs-array-creation`](#unnecessary-varargs-array-creation) | PMD UnnecessaryVarargsArrayCreation |  | yes |
 | [`unsynchronized-static-formatter`](#unsynchronized-static-formatter) | PMD UnsynchronizedStaticFormatter |  |  |
 | [`unused-assignment`](#unused-assignment) | PMD UnusedAssignment |  |  |
@@ -425,13 +456,16 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unused-local-variable`](#unused-local-variable) | Checkstyle UnusedLocalVariable, once configured, PMD UnusedLocalVariable |  |  |
 | [`unused-null-check-in-equals`](#unused-null-check-in-equals) | PMD UnusedNullCheckInEquals |  |  |
 | [`unused-private-field`](#unused-private-field) | PMD UnusedPrivateField |  |  |
+| [`unused-private-field-checkstyle`](#unused-private-field-checkstyle) | Checkstyle UnusedPrivateField |  |  |
 | [`unused-private-method`](#unused-private-method) | PMD UnusedPrivateMethod |  |  |
+| [`unused-try-resource-should-be-unnamed`](#unused-try-resource-should-be-unnamed) | Checkstyle UnusedTryResourceShouldBeUnnamed |  |  |
 | [`upper-ell`](#upper-ell) | Checkstyle UpperEll, PMD LongLiteralEndingWithLowercaseL | yes | yes |
 | [`use-arrays-as-list`](#use-arrays-as-list) | PMD UseArraysAsList |  |  |
 | [`use-collection-is-empty`](#use-collection-is-empty) | PMD UseCollectionIsEmpty |  | yes |
 | [`use-concurrent-hash-map`](#use-concurrent-hash-map) | PMD UseConcurrentHashMap |  |  |
 | [`use-correct-exception-logging`](#use-correct-exception-logging) | PMD UseCorrectExceptionLogging |  |  |
 | [`use-diamond-operator`](#use-diamond-operator) | PMD UseDiamondOperator |  | yes |
+| [`use-enhanced-switch`](#use-enhanced-switch) | Checkstyle UseEnhancedSwitch |  |  |
 | [`use-enum-collections`](#use-enum-collections) | PMD UseEnumCollections |  |  |
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
 | [`use-explicit-types`](#use-explicit-types) | PMD UseExplicitTypes |  |  |
@@ -451,11 +485,14 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`useless-qualified-this`](#useless-qualified-this) | PMD UselessQualifiedThis |  |  |
 | [`useless-string-value-of`](#useless-string-value-of) | PMD UselessStringValueOf |  |  |
 | [`variable-can-be-inlined`](#variable-can-be-inlined) | PMD VariableCanBeInlined |  |  |
+| [`variable-declaration-usage-distance`](#variable-declaration-usage-distance) | Checkstyle VariableDeclarationUsageDistance |  |  |
 | [`visibility-modifier`](#visibility-modifier) | Checkstyle VisibilityModifier |  |  |
+| [`when-should-be-used`](#when-should-be-used) | Checkstyle WhenShouldBeUsed |  |  |
 | [`while-loop-with-literal-boolean`](#while-loop-with-literal-boolean) | PMD WhileLoopWithLiteralBoolean |  |  |
 | [`whitespace-after`](#whitespace-after) | Checkstyle WhitespaceAfter |  | yes |
 | [`whitespace-around`](#whitespace-around) | Checkstyle WhitespaceAround |  | yes |
 | [`whitespace-before-empty-body`](#whitespace-before-empty-body) | Checkstyle WhitespaceBeforeEmptyBody |  | yes |
+| [`write-tag`](#write-tag) | Checkstyle WriteTag |  |  |
 | [`wrong-test-annotation`](#wrong-test-annotation) | PMD WrongTestAnnotation |  |  |
 
 ### abbreviation-as-word-in-name
@@ -512,6 +549,14 @@ An annotation should be on a line of its own, above what it annotates.
 | `allow-sameline-parameterized-annotation` | `false` | accept one annotation with arguments on the line of what it annotates |
 | `allow-sameline-single-parameterless-annotation` | `true` | accept one annotation without arguments on the line of what it annotates |
 | `tokens` | `["class-def", "interface-def", "package-def", "enum-constant-def", "enum-def", "method-def", "ctor-def", "variable-def", "record-def", "compact-ctor-def"]` | the declarations to check, by Checkstyle's names in lower case; `annotation-def` and `annotation-field-def` can be added |
+
+### annotation-on-same-line
+
+An annotation should be on the same line as what it annotates.
+
+| Option | Default | |
+|---|---|---|
+| `tokens` | `["class", "interface", "enum", "method", "constructor", "variable", "record", "compact-constructor"]` | the kinds of declarations to check; `annotation`, `annotation-field` and `parameter` can be added, and for types that are annotated `cast`, `implements`, `new`, `qualified-name`, `throws` and `type-argument` |
 
 ### annotation-use-style
 
@@ -1322,6 +1367,10 @@ Fields should not be explicitly initialized to their type's default value.
 |---|---|---|
 | `only-object-references` | `false` | report only `null` initializers, not those of primitive types |
 
+### expression-over-block-lambda
+
+A lambda with one statement on one line should be an expression.
+
 ### extends-object
 
 A class need not say that it extends `Object`.
@@ -1406,6 +1455,10 @@ Parameters of methods and constructors should be `final`.
 | `ignore-primitive-types` | `false` | do not require `final` on parameters of primitive types |
 | `ignore-unnamed-parameters` | `true` | do not require `final` on parameters named `_` |
 | `tokens` | `["method", "constructor"]` | what is checked: `method`, `constructor`, `catch`, `for-each`, `pattern-variable` |
+
+### final-pattern-variable
+
+Pattern variables that are not assigned to should be `final`.
 
 ### finalize-does-not-call-super-finalize
 
@@ -1529,6 +1582,16 @@ A variable should not be assigned to itself.
 
 The branches of an `if` or `?:` should not be the same.
 
+### illegal-block-tag
+
+Javadoc comments should not have a tag of the project's choice.
+
+| Option | Default | |
+|---|---|---|
+| `tag` | `""` | the tag, with its `@` |
+| `tag-text-pattern` | `"^$"` | a tag whose text matches this is allowed |
+| `tokens` | `["interface", "class", "enum", "annotation", "method", "constructor", "enum-constant", "annotation-field", "record", "compact-constructor"]` | the kinds of declarations to check |
+
 ### illegal-catch
 
 The broadest exception types should not be caught.
@@ -1563,6 +1626,15 @@ Particular classes should not be created with `new`.
 | Option | Default | |
 |---|---|---|
 | `classes` | `[]` | the qualified names of classes that should not be instantiated |
+
+### illegal-symbol
+
+Comments should not have arrows, emoji and other symbols.
+
+| Option | Default | |
+|---|---|---|
+| `symbol-codes` | `["0x2190-0x27BF", "0x1F600-0x1F64F", "0x1F680-0x1F6FF", "0x1F700-0x10FFFF"]` | the characters to report, as Unicode code points and ranges of them |
+| `tokens` | `["comment"]` | where to look: `comment`, `identifier`, `string-literal`, `char-literal` or `text-block` |
 
 ### illegal-throws
 
@@ -1639,6 +1711,18 @@ Imports should be in the configured groups, in order within each group.
 | `static-groups` | `[]` | the groups of static imports in order, when they are at the top or the bottom |
 | `sort-static-imports-alphabetically` | `false` | whether static imports at the top or the bottom must be in order within their group |
 | `use-container-ordering-for-static` | `false` | whether static imports are ordered by the class they import from first, and then by the member |
+
+### inappropriate-javadoc-block-tags-on-field
+
+The Javadoc of a field should have no tags for methods or types.
+
+### inappropriate-javadoc-block-tags-on-package
+
+The Javadoc of a package should have no tags for methods or modules.
+
+### inappropriate-javadoc-block-tags-on-type
+
+The Javadoc of a type should have no `@return` or `@throws`.
 
 ### indentation
 
@@ -1752,6 +1836,10 @@ The text of a multi-line Javadoc comment should start on its second line.
 |---|---|---|
 | `location` | `"second-line"` | where the text starts: `second-line` or `first-line` |
 
+### javadoc-end-comment-delimiter
+
+A Javadoc comment should end with a single asterisk.
+
 ### javadoc-leading-asterisk-align
 
 The asterisks that start the lines of a Javadoc comment should be lined up.
@@ -1759,6 +1847,19 @@ The asterisks that start the lines of a Javadoc comment should be lined up.
 | Option | Default | |
 |---|---|---|
 | `indentation` | `1` | how many columns to the right of the `/` of `/**` the asterisks stand (negative: to the left) |
+
+### javadoc-link-first-occurrence
+
+Javadoc should link to something only where it is first mentioned.
+
+### javadoc-link-well-known-api
+
+Javadoc should not link to classes everyone knows.
+
+| Option | Default | |
+|---|---|---|
+| `well-known-qualified-packages` | `["java.lang"]` | packages whose classes should not be linked to by their full name |
+| `well-known-simple-names` | `["String"]` | names of classes that should not be linked to |
 
 ### javadoc-method
 
@@ -1782,6 +1883,10 @@ Each line of a Javadoc comment should start with an asterisk.
 
 The asterisk that starts a Javadoc line should be followed by a space.
 
+### javadoc-no-error-in-throws-tag
+
+`@throws` should not document errors.
+
 ### javadoc-package
 
 Each package should have a `package-info.java` file.
@@ -1798,6 +1903,24 @@ Javadoc paragraphs should be separated by an empty line and start with `<p>`.
 |---|---|---|
 | `allow-newline-paragraph` | `true` | whether `<p>` may be on a line of its own, before the paragraph's text |
 
+### javadoc-param-order
+
+`@param` tags should be in the order of the parameters.
+
+### javadoc-regexp
+
+Javadoc comments should not match a pattern of the project's choice.
+
+| Option | Default | |
+|---|---|---|
+| `format` | `"^$"` | the pattern no comment should match |
+| `ignore-case` | `false` | match letters of either case |
+| `ignore-markup` | `false` | match only the text a reader sees, without tags |
+
+### javadoc-see-tag-order
+
+`@see` tags should go from near to far.
+
 ### javadoc-tag-continuation-indentation
 
 Continuation lines of Javadoc block tags should be indented.
@@ -1805,6 +1928,10 @@ Continuation lines of Javadoc block tags should be indented.
 | Option | Default | |
 |---|---|---|
 | `offset` | `4` | how many spaces a continuation line is indented by, at least |
+
+### javadoc-throws-order
+
+`@throws` tags should be in alphabetical order.
 
 ### javadoc-type
 
@@ -1820,6 +1947,17 @@ The Javadoc tags of a type should match its type parameters and be known tags.
 | `allow-missing-param-tags` | `false` | whether a type parameter or record component may go without a `@param` tag |
 | `allow-unknown-tags` | `false` | whether tags that Javadoc does not define are allowed |
 | `allowed-annotations` | `["Generated"]` | annotations whose types are not checked |
+
+### javadoc-utilizing-trailing-space
+
+Javadoc text should fill its lines up to a limit.
+
+| Option | Default | |
+|---|---|---|
+| `line-limit` | `80` | how long a line may be |
+| `ignore-pattern` | `'href\s*=\s*"[^"]*"\|http://\|https://\|ftp://'` | lines that match this may be longer |
+| `ignore-too-short-pattern` | `"[.:,]$"` | lines that match this may stop early |
+| `validate-only-joinable-lines` | `true` | allow a line to stop early unless all of the next one would fit |
 
 ### javadoc-variable
 
@@ -1892,6 +2030,14 @@ An opening brace should be where the style puts it: at the end of its line by de
 | `ignore-enums` | `true` | with `eol`, accept an `enum` whose constants follow the brace on its line |
 | `option` | `"eol"` | `eol` for the end of the line, `nl` for a line of its own, `nlow` for a line of its own where the header is wrapped |
 | `tokens` | `["annotation-def", "class-def", "ctor-def", "enum-constant-def", "enum-def", "interface-def", "lambda", "literal-case", "literal-catch", "literal-default", "literal-do", "literal-else", "literal-finally", "literal-for", "literal-if", "literal-switch", "literal-synchronized", "literal-try", "literal-while", "method-def", "objblock", "static-init", "record-def", "compact-ctor-def", "switch-rule"]` | whose braces to check, by Checkstyle's names in lower case |
+
+### line-ending
+
+Lines should all end the same way.
+
+| Option | Default | |
+|---|---|---|
+| `line-ending` | `"lf"` | what lines should end with: `lf`, `crlf` or `cr` |
 
 ### line-length
 
@@ -2137,6 +2283,10 @@ Types should have a Javadoc comment.
 | `exclude-scope` | `""` | a visibility that needs no comment; empty for none |
 | `skip-annotations` | `["Generated"]` | annotations whose types need no comment |
 
+### missing-null-case-in-switch
+
+A `switch` over strings or patterns should have a `case null`.
+
 ### missing-override
 
 Methods documented with `{@inheritDoc}` should be annotated `@Override`.
@@ -2144,6 +2294,10 @@ Methods documented with `{@inheritDoc}` should be annotated `@Override`.
 | Option | Default | |
 |---|---|---|
 | `java-five-compatibility` | `false` | as for Java 5, where `@Override` could not be put on a method that implements an interface's: leave alone the methods of anonymous classes and of types that extend or implement something |
+
+### missing-override-on-record-accessor
+
+Accessors a record declares itself should be annotated `@Override`.
 
 ### missing-serial-version-uid
 
@@ -2276,6 +2430,10 @@ Files should end with a line terminator.
 
 Array initializers should not end with a comma.
 
+### no-cause-get-message-in-exception-constructor
+
+An exception should not repeat the message of a caught one of its type.
+
 ### no-clone
 
 Classes should not define `clone`.
@@ -2374,6 +2532,10 @@ Methods should not have too many paths through them.
 ### null-assignment
 
 Variables should not be assigned `null` after their declaration.
+
+### numerical-prefixes-infixes-suffixes-character-case
+
+The `0x`, `e` and `f` of numbers should be lower case.
 
 ### one-declaration-per-line
 
@@ -2519,6 +2681,14 @@ Pattern variables should be named in camel case.
 |---|---|---|
 | `format` | `"^([a-z][a-zA-Z0-9]*\|_)$"` | what the name must match |
 
+### prefer-code-or-snippet-javadoc-inline-tag
+
+Code in Javadoc should be in `{@code}` or `{@snippet}`, not in HTML elements.
+
+### prefer-literal-javadoc-inline-tag
+
+Javadoc should have `{@literal}` or `{@code}` rather than entities such as `&lt;`.
+
 ### preserve-stack-trace
 
 An exception thrown from a `catch` should have the caught one as its cause.
@@ -2590,6 +2760,15 @@ Modifiers that the language already implies should be removed.
 |---|---|---|
 | `jdk-version` | `22` | the version of Java the code is written for: `strictfp` is redundant from 17, `final` on an unnamed variable from 22 |
 | `tokens` | `["method", "variable", "annotation-field", "interface", "constructor", "class", "enum", "resource", "annotation", "record", "pattern-variable", "catch", "lambda"]` | the kinds of declaration whose modifiers are checked; `catch` and `lambda` are their unnamed parameters |
+
+### redundant-this
+
+`this.` should only be written where a variable hides the field.
+
+| Option | Default | |
+|---|---|---|
+| `allow-adjacent-to-required-this` | `true` | allow a `this.` that is not needed in the same statement as one that is, and in the statements right before and after it |
+| `check-methods` | `false` | whether to look at calls of methods as well |
 
 ### regexp
 
@@ -2690,6 +2869,16 @@ Use `ArrayList` or `ArrayDeque`, not `Vector` or `Stack`.
 ### require-empty-line-before-block-tag-group
 
 The first Javadoc block tag should come after an empty line.
+
+### require-this
+
+Assignments that a variable catches in place of a field need `this.`.
+
+| Option | Default | |
+|---|---|---|
+| `check-fields` | `true` | whether to look at fields |
+| `check-methods` | `true` | whether to look at calls of methods; they are only reported with `validate-only-overlapping` off |
+| `validate-only-overlapping` | `true` | report only assignments to a variable that has the name of a field; if off, every use of a field or a method without `this.` |
 
 ### return-count
 
@@ -2977,6 +3166,19 @@ Comments should not follow code on its line.
 | `format` | `'^[\s});]*$'` | what may come before a comment on its line |
 | `legal-comment` | `""` | the text of comments that may follow code; comments of several lines are not looked at |
 
+### type-body-padding
+
+The body of a type should start and end with a blank line.
+
+| Option | Default | |
+|---|---|---|
+| `allow-empty` | `true` | whether a body with nothing in it can do without |
+| `at-start-of-body` | `true` | whether a blank line is needed after the `{` |
+| `at-end-of-body` | `true` | whether a blank line is needed before the `}` |
+| `skip-inner` | `true` | whether to leave alone the types that are members of others |
+| `skip-local` | `true` | whether to leave alone the types that are declared in a block of code |
+| `tokens` | `["class", "interface", "enum", "record", "annotation"]` | the kinds of types to check |
+
 ### type-name
 
 Classes, interfaces, enums, records and annotation types should be named in upper camel case.
@@ -3108,6 +3310,10 @@ A name should not be qualified with what is already in scope.
 | `report-static-methods` | `true` | whether a call of a static method that is in scope is reported |
 | `report-static-fields` | `true` | whether a use of a static field that is in scope is reported |
 
+### unnecessary-fully-qualified-type
+
+Types should be imported, not written with their package.
+
 ### unnecessary-import
 
 Imports that are unused, repeated or of what is in scope anyway should be removed.
@@ -3116,6 +3322,10 @@ Imports that are unused, repeated or of what is in scope anyway should be remove
 
 Modifiers that the place of a declaration implies should be left out.
 
+### unnecessary-null-check-with-instance-of
+
+`x != null && x instanceof T` does not need the test for `null`.
+
 ### unnecessary-parentheses
 
 Parentheses that change nothing should be removed.
@@ -3123,6 +3333,10 @@ Parentheses that change nothing should be removed.
 | Option | Default | |
 |---|---|---|
 | `tokens` | `["expr", "ident", "num-double", "num-float", "num-int", "num-long", "string-literal", "literal-null", "literal-false", "literal-true", "assign", "band-assign", "bor-assign", "bsr-assign", "bxor-assign", "div-assign", "minus-assign", "mod-assign", "plus-assign", "sl-assign", "sr-assign", "star-assign", "lambda", "text-block-literal-begin", "land", "lor", "literal-instanceof", "gt", "lt", "ge", "le", "equal", "not-equal", "unary-minus", "unary-plus", "inc", "dec", "lnot", "bnot", "post-inc", "post-dec", "dot", "index-op", "typecast"]` | what parentheses are looked for around, by Checkstyle's names for tokens in lower case: `expr` (a whole expression), `ident`, the literals, the assignment operators (their right-hand sides), `lambda`, and the operators whose expressions need none as operands; `dot`, `index-op` and `typecast` are a member, an element and a cast; `bor`, `band`, `bxor` and `question` are four more |
+
+### unnecessary-permits-clause
+
+`permits` is not needed when every permitted type is in the same file.
 
 ### unnecessary-return
 
@@ -3159,6 +3373,10 @@ The last resource of a `try` needs no semicolon after it.
 | Option | Default | |
 |---|---|---|
 | `allow-when-no-brace-after-semicolon` | `true` | whether the semicolon may stay when the closing parenthesis is on a later line |
+
+### unnecessary-type-arguments-with-record-pattern
+
+A record pattern does not need type arguments.
 
 ### unnecessary-varargs-array-creation
 
@@ -3234,6 +3452,15 @@ Private fields should be used.
 | `ignored-field-names` | `["serialVersionUID", "serialPersistentFields"]` | names of fields that are used without being read |
 | `report-for-annotations` | `[]` | annotations, by qualified name, that do not excuse a field or the fields of a class |
 
+### unused-private-field-checkstyle
+
+Private fields should be read or written somewhere.
+
+| Option | Default | |
+|---|---|---|
+| `ignore-annotation-canonical-names` | `["java.io.Serial"]` | annotations, by qualified name, of fields that are used some other way |
+| `ignored-field-pattern` | `"^serialVersionUID$"` | fields with a matching name are not reported |
+
 ### unused-private-method
 
 Private methods should be called.
@@ -3241,6 +3468,10 @@ Private methods should be called.
 | Option | Default | |
 |---|---|---|
 | `ignored-annotations` | `["java.lang.Deprecated", "jakarta.annotation.PostConstruct", "jakarta.annotation.PreDestroy", "javax.annotation.PostConstruct", "javax.annotation.PreDestroy", "lombok.EqualsAndHashCode.Include"]` | annotations, by qualified name, of methods that are called some other way |
+
+### unused-try-resource-should-be-unnamed
+
+A `try` resource that is not used should be named `_`.
 
 ### upper-ell
 
@@ -3265,6 +3496,10 @@ Exceptions should be logged as the second argument, not as the message.
 ### use-diamond-operator
 
 Type arguments of `new` that can be inferred should be left out with `<>`.
+
+### use-enhanced-switch
+
+A `switch` that never falls through should be written with `->`.
 
 ### use-enum-collections
 
@@ -3363,6 +3598,17 @@ Parentheses that change nothing and clarify nothing should be removed.
 
 A variable should not be declared only to be returned or thrown at once.
 
+### variable-declaration-usage-distance
+
+Local variables should be declared close to where they are first used.
+
+| Option | Default | |
+|---|---|---|
+| `allowed-distance` | `3` | the greatest distance that is not reported, in statements |
+| `ignore-variable-pattern` | `"^$"` | variables with a matching name are not checked |
+| `validate-between-scopes` | `false` | also count the statements of the block a variable is first used in, where that is inside another |
+| `ignore-final` | `true` | do not check `final` variables |
+
 ### visibility-modifier
 
 Fields should be private unless they are `static final`.
@@ -3376,6 +3622,10 @@ Fields should be private unless they are `static final`.
 | `allow-public-immutable-fields` | `false` | allow `final` fields of a final class or an enum whose type is a primitive or one of `immutable-class-canonical-names` |
 | `immutable-class-canonical-names` | `["java.io.File", "java.lang.Boolean", "java.lang.Byte", "java.lang.Character", "java.lang.Double", "java.lang.Float", "java.lang.Integer", "java.lang.Long", "java.lang.Short", "java.lang.StackTraceElement", "java.lang.String", "java.math.BigDecimal", "java.math.BigInteger", "java.net.Inet4Address", "java.net.Inet6Address", "java.net.InetSocketAddress", "java.net.URI", "java.net.URL", "java.util.Locale", "java.util.UUID"]` | fully qualified classes whose objects cannot change, for `allow-public-immutable-fields` |
 | `ignore-annotations` | `["com.google.common.annotations.VisibleForTesting", "org.junit.Rule", "org.junit.ClassRule"]` | fully qualified annotations whose fields may have any visibility |
+
+### when-should-be-used
+
+A `case` that is one `if` should have its condition after `when`.
 
 ### while-loop-with-literal-boolean
 
@@ -3412,6 +3662,16 @@ The `{` of an empty body should be preceded by whitespace.
 | Option | Default | |
 |---|---|---|
 | `tokens` | `["method-def", "ctor-def", "compact-ctor-def", "class-def", "interface-def", "record-def", "enum-def", "annotation-def", "literal-new", "literal-do", "literal-while", "literal-for", "literal-if", "literal-else", "static-init", "literal-try", "literal-catch", "literal-finally", "literal-synchronized", "literal-switch", "lambda"]` | whose bodies to check, by Checkstyle's names in lower case |
+
+### write-tag
+
+Javadoc comments should have a tag of the project's choice.
+
+| Option | Default | |
+|---|---|---|
+| `tag` | `""` | the tag, with its `@` |
+| `tag-format` | `""` | what the text of the tag should match |
+| `tokens` | `["interface", "class", "enum", "annotation", "record"]` | the kinds of declarations to check; `annotation-field`, `compact-constructor`, `constructor`, `enum-constant` and `method` can be added |
 
 ### wrong-test-annotation
 
