@@ -22,6 +22,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`array-trailing-comma`](#array-trailing-comma) | Checkstyle ArrayTrailingComma |  |  |
 | [`array-type-style`](#array-type-style) | Checkstyle ArrayTypeStyle | yes | yes |
 | [`assignment-in-operand`](#assignment-in-operand) | PMD AssignmentInOperand |  |  |
+| [`assignment-to-non-final-static`](#assignment-to-non-final-static) | PMD AssignmentToNonFinalStatic |  |  |
 | [`at-least-one-constructor`](#at-least-one-constructor) | PMD AtLeastOneConstructor |  |  |
 | [`atclause-order`](#atclause-order) | Checkstyle AtclauseOrder |  |  |
 | [`avoid-accessibility-alteration`](#avoid-accessibility-alteration) | PMD AvoidAccessibilityAlteration |  |  |
@@ -47,6 +48,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`avoid-nested-blocks`](#avoid-nested-blocks) | Checkstyle AvoidNestedBlocks | yes |  |
 | [`avoid-no-argument-super-constructor-call`](#avoid-no-argument-super-constructor-call) | Checkstyle AvoidNoArgumentSuperConstructorCall |  |  |
 | [`avoid-print-stack-trace`](#avoid-print-stack-trace) | PMD AvoidPrintStackTrace |  |  |
+| [`avoid-reassigning-catch-variables`](#avoid-reassigning-catch-variables) | PMD AvoidReassigningCatchVariables |  |  |
 | [`avoid-reassigning-loop-variables`](#avoid-reassigning-loop-variables) | PMD AvoidReassigningLoopVariables |  |  |
 | [`avoid-reassigning-parameters`](#avoid-reassigning-parameters) | PMD AvoidReassigningParameters |  |  |
 | [`avoid-rethrowing-exception`](#avoid-rethrowing-exception) | PMD AvoidRethrowingException |  |  |
@@ -91,6 +93,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`consecutive-literal-appends`](#consecutive-literal-appends) | PMD ConsecutiveLiteralAppends |  |  |
 | [`constant-name`](#constant-name) | Checkstyle ConstantName |  |  |
 | [`constants-in-interface`](#constants-in-interface) | PMD ConstantsInInterface |  |  |
+| [`constructor-calls-overridable-method`](#constructor-calls-overridable-method) | PMD ConstructorCallsOverridableMethod |  |  |
 | [`constructors-declaration-grouping`](#constructors-declaration-grouping) | Checkstyle ConstructorsDeclarationGrouping |  |  |
 | [`covariant-equals`](#covariant-equals) | Checkstyle CovariantEquals | yes |  |
 | [`custom-import-order`](#custom-import-order) | Checkstyle CustomImportOrder |  | yes |
@@ -104,6 +107,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`do-not-call-garbage-collection-explicitly`](#do-not-call-garbage-collection-explicitly) | PMD DoNotCallGarbageCollectionExplicitly |  |  |
 | [`do-not-extend-java-lang-error`](#do-not-extend-java-lang-error) | PMD DoNotExtendJavaLangError |  |  |
 | [`do-not-extend-java-lang-throwable`](#do-not-extend-java-lang-throwable) | PMD DoNotExtendJavaLangThrowable |  |  |
+| [`do-not-terminate-vm`](#do-not-terminate-vm) | PMD DoNotTerminateVM |  |  |
 | [`do-not-throw-exception-in-finally`](#do-not-throw-exception-in-finally) | PMD DoNotThrowExceptionInFinally |  |  |
 | [`dont-call-thread-run`](#dont-call-thread-run) | PMD DontCallThreadRun |  |  |
 | [`dont-use-float-type-for-loop-indices`](#dont-use-float-type-for-loop-indices) | PMD DontUseFloatTypeForLoopIndices |  |  |
@@ -165,6 +169,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`illegal-token`](#illegal-token) | Checkstyle IllegalToken |  |  |
 | [`illegal-token-text`](#illegal-token-text) | Checkstyle IllegalTokenText |  |  |
 | [`illegal-type`](#illegal-type) | Checkstyle IllegalType |  |  |
+| [`immutable-field`](#immutable-field) | PMD ImmutableField |  |  |
 | [`import-control`](#import-control) | Checkstyle ImportControl, once configured |  |  |
 | [`import-order`](#import-order) | Checkstyle ImportOrder |  | yes |
 | [`indentation`](#indentation) | Checkstyle Indentation |  | yes |
@@ -230,6 +235,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`missing-javadoc-package`](#missing-javadoc-package) | Checkstyle MissingJavadocPackage |  |  |
 | [`missing-javadoc-type`](#missing-javadoc-type) | Checkstyle MissingJavadocType |  |  |
 | [`missing-override`](#missing-override) | Checkstyle MissingOverride | yes |  |
+| [`missing-serial-version-uid`](#missing-serial-version-uid) | PMD MissingSerialVersionUID |  |  |
 | [`missing-static-method-in-non-instantiatable-class`](#missing-static-method-in-non-instantiatable-class) | PMD MissingStaticMethodInNonInstantiatableClass |  |  |
 | [`missing-switch-default`](#missing-switch-default) | Checkstyle MissingSwitchDefault | yes |  |
 | [`modified-control-variable`](#modified-control-variable) | Checkstyle ModifiedControlVariable |  |  |
@@ -326,6 +332,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`single-method-singleton`](#single-method-singleton) | PMD SingleMethodSingleton |  |  |
 | [`single-space-separator`](#single-space-separator) | Checkstyle SingleSpaceSeparator |  | yes |
 | [`singleton-class-returning-new-instance`](#singleton-class-returning-new-instance) | PMD SingletonClassReturningNewInstance |  |  |
+| [`singular-field`](#singular-field) | PMD SingularField |  |  |
 | [`static-variable-name`](#static-variable-name) | Checkstyle StaticVariableName | yes |  |
 | [`string-instantiation`](#string-instantiation) | PMD StringInstantiation |  |  |
 | [`string-literal-equality`](#string-literal-equality) | Checkstyle StringLiteralEquality | yes |  |
@@ -374,9 +381,11 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-semicolon-after-type-member-declaration`](#unnecessary-semicolon-after-type-member-declaration) | Checkstyle UnnecessarySemicolonAfterTypeMemberDeclaration |  |  |
 | [`unnecessary-semicolon-in-enumeration`](#unnecessary-semicolon-in-enumeration) | Checkstyle UnnecessarySemicolonInEnumeration |  |  |
 | [`unnecessary-semicolon-in-try-with-resources`](#unnecessary-semicolon-in-try-with-resources) | Checkstyle UnnecessarySemicolonInTryWithResources |  |  |
+| [`unused-assignment`](#unused-assignment) | PMD UnusedAssignment |  |  |
 | [`unused-catch-parameter-should-be-unnamed`](#unused-catch-parameter-should-be-unnamed) | Checkstyle UnusedCatchParameterShouldBeUnnamed |  |  |
 | [`unused-formal-parameter`](#unused-formal-parameter) | PMD UnusedFormalParameter |  |  |
 | [`unused-imports`](#unused-imports) | Checkstyle UnusedImports | yes | yes |
+| [`unused-label`](#unused-label) | PMD UnusedLabel |  | yes |
 | [`unused-lambda-parameter-should-be-unnamed`](#unused-lambda-parameter-should-be-unnamed) | Checkstyle UnusedLambdaParameterShouldBeUnnamed |  |  |
 | [`unused-local-variable`](#unused-local-variable) | Checkstyle UnusedLocalVariable, once configured, PMD UnusedLocalVariable |  |  |
 | [`unused-null-check-in-equals`](#unused-null-check-in-equals) | PMD UnusedNullCheckInEquals |  |  |
@@ -393,6 +402,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`use-standard-charsets`](#use-standard-charsets) | PMD UseStandardCharsets |  |  |
 | [`use-string-buffer-for-string-appends`](#use-string-buffer-for-string-appends) | PMD UseStringBufferForStringAppends |  |  |
 | [`use-string-buffer-length`](#use-string-buffer-length) | PMD UseStringBufferLength |  |  |
+| [`use-try-with-resources`](#use-try-with-resources) | PMD UseTryWithResources |  |  |
 | [`use-underscores-in-numeric-literals`](#use-underscores-in-numeric-literals) | PMD UseUnderscoresInNumericLiterals |  |  |
 | [`use-varargs`](#use-varargs) | PMD UseVarargs |  |  |
 | [`useless-overriding-method`](#useless-overriding-method) | PMD UselessOverridingMethod |  |  |
@@ -512,6 +522,10 @@ Assignments and increments should not be part of a larger expression.
 | `allow-do-while` | `false` | allow them in the condition of a `do`…`while` |
 | `allow-switch` | `false` | allow them in what a `switch` switches on |
 | `allow-increment-decrement` | `false` | allow `++` and `--` anywhere |
+
+### assignment-to-non-final-static
+
+Constructors should not assign to static fields.
 
 ### at-least-one-constructor
 
@@ -658,6 +672,10 @@ Constructors should not call `super()` without arguments.
 ### avoid-print-stack-trace
 
 Exceptions should be logged, not printed with `printStackTrace()`.
+
+### avoid-reassigning-catch-variables
+
+Caught exceptions should not be assigned to.
 
 ### avoid-reassigning-loop-variables
 
@@ -950,6 +968,10 @@ Interfaces should not hold constants.
 |---|---|---|
 | `ignore-if-has-methods` | `true` | allow constants in an interface that also declares methods |
 
+### constructor-calls-overridable-method
+
+Constructors should not call methods that a subclass can override.
+
 ### constructors-declaration-grouping
 
 Constructors should be declared next to each other.
@@ -1040,6 +1062,10 @@ Classes should not extend `Error`.
 ### do-not-extend-java-lang-throwable
 
 Classes should not extend `Throwable` directly.
+
+### do-not-terminate-vm
+
+Only a `main` method should call `System.exit` or stop the runtime.
 
 ### do-not-throw-exception-in-finally
 
@@ -1459,6 +1485,10 @@ Declarations should not use particular classes as types.
 | `validate-abstract-class-names` | `false` | whether classes named as abstract classes are, by `illegal-abstract-class-name-format`, are reported too |
 | `illegal-abstract-class-name-format` | `"^(.*[.])?Abstract.*$"` | what the name of an abstract class looks like |
 | `legal-abstract-class-names` | `[]` | abstract classes that may be used as types all the same |
+
+### immutable-field
+
+A private field that never changes once the object is constructed should be final.
 
 ### import-control
 
@@ -1971,6 +2001,10 @@ Methods documented with `{@inheritDoc}` should be annotated `@Override`.
 | Option | Default | |
 |---|---|---|
 | `java-five-compatibility` | `false` | as for Java 5, where `@Override` could not be put on a method that implements an interface's: leave alone the methods of anonymous classes and of types that extend or implement something |
+
+### missing-serial-version-uid
+
+A serializable class should declare its `serialVersionUID`.
 
 ### missing-static-method-in-non-instantiatable-class
 
@@ -2608,6 +2642,14 @@ Tokens on a line should be separated by a single space at most.
 
 `getInstance` should not return a new object on each call.
 
+### singular-field
+
+A private field that every method assigns before reading could be a local variable.
+
+| Option | Default | |
+|---|---|---|
+| `ignored-annotations` | `["java.lang.Deprecated", "javafx.fxml.FXML", "lombok.Getter", "lombok.Setter", "lombok.experimental.Delegate"]` | annotations, by qualified name, of fields that should not be reported |
+
 ### static-variable-name
 
 Static fields that are not constants should be named in camel case.
@@ -2915,6 +2957,15 @@ The last resource of a `try` needs no semicolon after it.
 |---|---|---|
 | `allow-when-no-brace-after-semicolon` | `true` | whether the semicolon may stay when the closing parenthesis is on a later line |
 
+### unused-assignment
+
+A value given to a variable should be read before it is overwritten.
+
+| Option | Default | |
+|---|---|---|
+| `check-unused-prefix-increment` | `false` | report `++x` too where only the value of the expression is used |
+| `report-unused-variables` | `false` | report variables and parameters that are never used at all, too |
+
 ### unused-catch-parameter-should-be-unnamed
 
 A `catch` parameter that is not used should be named `_`.
@@ -2934,6 +2985,10 @@ Imports that nothing uses should be removed.
 | Option | Default | |
 |---|---|---|
 | `process-javadoc` | `true` | whether a reference in a Javadoc comment counts as a use |
+
+### unused-label
+
+A label should have a `break` or `continue` that jumps to it.
 
 ### unused-lambda-parameter-should-be-unnamed
 
@@ -3015,6 +3070,14 @@ A string built up with `+=` should be a `StringBuilder`.
 ### use-string-buffer-length
 
 The length of a string builder should be asked of the builder, not of its `toString()`.
+
+### use-try-with-resources
+
+Resources should be closed by a `try` with resources, not in a `finally`.
+
+| Option | Default | |
+|---|---|---|
+| `close-methods` | `["close", "closeQuietly"]` | names of methods that close the object they are called on, or an argument |
 
 ### use-underscores-in-numeric-literals
 
