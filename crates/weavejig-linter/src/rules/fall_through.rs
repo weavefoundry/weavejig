@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, last_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, last_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -33,10 +33,11 @@ impl Rule for FallThrough {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_GROUP]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != SWITCH_GROUP {
-            return;
-        }
         let next = node.next_sibling();
         if next.is_none() && !ctx.options.bool("check-last-case-group") {
             return;

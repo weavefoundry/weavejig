@@ -6,8 +6,8 @@
 //! separates the declaration from the one before may be above the comment.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_token, first_token,
-    last_token, next_significant_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_token,
+    first_token, last_token, next_significant_token,
 };
 
 use crate::layout::{Cs, indentation, is_whitespace};
@@ -646,6 +646,10 @@ impl EmptyLineSeparator {
 impl Rule for EmptyLineSeparator {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

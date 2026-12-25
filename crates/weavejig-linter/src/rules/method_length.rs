@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -36,10 +36,12 @@ impl Rule for MethodLength {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
-            || !ast::in_tokens(ctx.options.list("tokens"), node)
-        {
+        if !ast::in_tokens(ctx.options.list("tokens"), node) {
             return;
         }
         let Some(body) = ast::body(node) else {

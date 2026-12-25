@@ -286,7 +286,7 @@ impl Rule for JavadocParagraph {
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let allow_newline = ctx.options.bool("allow-newline-paragraph");
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }

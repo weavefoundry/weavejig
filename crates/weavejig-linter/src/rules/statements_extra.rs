@@ -2,7 +2,7 @@
 //! and catch.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token, first_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token, first_token,
 };
 
 use crate::options::{OptionDefault, OptionSpec};
@@ -56,6 +56,10 @@ impl Rule for ParameterAssignment {
         &PARAMETER_ASSIGNMENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR, POSTFIX_EXPR, PREFIX_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(name) = changed(node) else {
             return;
@@ -103,6 +107,10 @@ static MODIFIED_CONTROL_VARIABLE_META: RuleMeta = RuleMeta::new(
 impl Rule for ModifiedControlVariable {
     fn meta(&self) -> &'static RuleMeta {
         &MODIFIED_CONTROL_VARIABLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -246,10 +254,11 @@ impl Rule for IllegalThrows {
         &ILLEGAL_THROWS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROWS_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROWS_CLAUSE {
-            return;
-        }
         let Some(method) = node.parent() else {
             return;
         };
@@ -311,10 +320,11 @@ impl Rule for IllegalCatch {
         &ILLEGAL_CATCH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         let (Some(keyword), Some(param)) = (child_token(node, CATCH_KW), child_node(node, PARAM))
         else {
             return;
@@ -432,8 +442,12 @@ impl Rule for MutableException {
         &MUTABLE_EXCEPTION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL || ast::has_modifier(node, FINAL_KW) {
+        if ast::has_modifier(node, FINAL_KW) {
             return;
         }
         // The class around the field, through the other kinds of types and

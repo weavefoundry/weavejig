@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -25,10 +25,11 @@ impl Rule for InterfaceIsType {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != INTERFACE_DECL {
-            return;
-        }
         let members = ast::members(node);
         if members.iter().any(|member| member.kind() == METHOD_DECL) {
             return;

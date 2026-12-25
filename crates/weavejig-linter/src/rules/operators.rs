@@ -169,10 +169,11 @@ impl Rule for AvoidLiteralsInIfCondition {
         &LITERALS_IN_IF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
         let Some(condition) = condition(node) else {
             return;
         };
@@ -222,10 +223,11 @@ impl Rule for AvoidReassigningParameters {
         &REASSIGN_PARAM_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
-            return;
-        }
         let Some(body) = ast::body(node) else {
             return;
         };
@@ -266,10 +268,11 @@ impl Rule for AvoidReassigningCatchVariables {
         &REASSIGN_CATCH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         let (Some(param), Some(body)) = (child_node(node, PARAM), ast::body(node)) else {
             return;
         };
@@ -385,8 +388,12 @@ impl Rule for NullAssignment {
         &NULL_ASSIGNMENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ASSIGN_EXPR || ast::operator(node) != "=" {
+        if ast::operator(node) != "=" {
             return;
         }
         let mut sides = node.children();
@@ -498,6 +505,10 @@ impl ConfusingTernary {
 impl Rule for ConfusingTernary {
     fn meta(&self) -> &'static RuleMeta {
         &CONFUSING_TERNARY_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -639,6 +650,10 @@ impl Rule for AvoidReassigningLoopVariables {
         &REASSIGN_LOOP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let (mode, parts) = match node.kind() {
             FOR_STMT => {
@@ -744,8 +759,12 @@ impl Rule for AddEmptyString {
         &ADD_EMPTY_STRING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR || ast::operator(node) != "+" {
+        if ast::operator(node) != "+" {
             return;
         }
         for operand in node.children() {
@@ -780,8 +799,12 @@ impl Rule for CollapsibleIfStatements {
         &COLLAPSIBLE_IF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT || child_token(node, ELSE_KW).is_some() {
+        if child_token(node, ELSE_KW).is_some() {
             return;
         }
         let Some(parent) = node.parent() else {
@@ -826,6 +849,10 @@ impl Rule for EqualsNull {
         &EQUALS_NULL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, args)) = ast::call(node) else {
             return;
@@ -864,10 +891,11 @@ impl Rule for AvoidMultipleUnaryOperators {
         &MULTIPLE_UNARY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PREFIX_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PREFIX_EXPR {
-            return;
-        }
         let stacked = node
             .children()
             .next()
@@ -906,10 +934,11 @@ impl Rule for JumbledIncrementer {
         &JUMBLED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         let updates = for_updates(node);
         // A loop that starts from an expression, `for (i++; …)`, goes on
         // with a variable from outside on purpose.
@@ -1011,8 +1040,12 @@ impl Rule for UnnecessaryReturn {
         &UNNECESSARY_RETURN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == RETURN_STMT && node.children().next().is_none() && ends_body(node) {
+        if node.children().next().is_none() && ends_body(node) {
             out.push(Diagnostic::new(
                 &UNNECESSARY_RETURN_META,
                 node.text_range(),
@@ -1040,8 +1073,12 @@ impl Rule for LogicInversion {
         &LOGIC_INVERSION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PREFIX_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PREFIX_EXPR || ast::operator(node) != "!" {
+        if ast::operator(node) != "!" {
             return;
         }
         let Some(operand) = node
@@ -1090,10 +1127,11 @@ impl Rule for SimplifiedTernary {
         &SIMPLIFIED_TERNARY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONDITIONAL_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONDITIONAL_EXPR {
-            return;
-        }
         let mut children = node.children();
         let literal_condition = children.next().is_some_and(|condition| {
             ast::is_literal(&condition, TRUE_KW) || ast::is_literal(&condition, FALSE_KW)
@@ -1151,10 +1189,11 @@ impl Rule for SimplifyConditional {
         &SIMPLIFY_CONDITIONAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
         let operator = ast::operator(node);
         // `x != null && x instanceof T`, or `x == null || !(x instanceof T)`.
         let (null_operator, negated) = match operator.as_str() {
@@ -1210,10 +1249,11 @@ impl Rule for UnconditionalIfStatement {
         &UNCONDITIONAL_IF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
         let Some(mut condition) = condition(node).map(|condition| ast::unparenthesized(&condition))
         else {
             return;
@@ -1268,10 +1308,11 @@ impl Rule for BrokenNullCheck {
         &BROKEN_NULL_CHECK_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
         let operator = ast::operator(node);
         // `x != null || x.m()` and `x == null && x.m()` both reach `x.m()`
         // with `x` null.
@@ -1323,10 +1364,11 @@ impl Rule for MisplacedNullCheck {
         &MISPLACED_NULL_CHECK_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
         let operator = ast::operator(node);
         let null_operator = match operator.as_str() {
             "&&" => "!=",
@@ -1411,8 +1453,12 @@ impl Rule for IdempotentOperations {
         &IDEMPOTENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ASSIGN_EXPR || ast::operator(node) != "=" {
+        if ast::operator(node) != "=" {
             return;
         }
         let mut sides = node.children();
@@ -1621,10 +1667,11 @@ impl Rule for ReturnEmptyCollectionRatherThanNull {
         &RETURN_EMPTY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RETURN_STMT {
-            return;
-        }
         let Some(value) = node
             .children()
             .next()

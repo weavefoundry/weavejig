@@ -730,8 +730,13 @@ impl Writer {
                 // An empty line between two runs of text starts a paragraph.
                 if starts_paragraph && self.last == Last::Text {
                     self.request(Gap::BlankLine);
-                    self.write("<p>", indent);
-                    self.glued = true;
+                    // In a `{@code ...}` tags are only text, and the mark may
+                    // be there from the last time. google-java-format would
+                    // add another each time.
+                    if !word.starts_with("<p>") {
+                        self.write("<p>", indent);
+                        self.glued = true;
+                    }
                 }
                 self.write(word, indent);
                 self.last = Last::Text;
@@ -880,7 +885,13 @@ impl Writer {
             }
             Token::HtmlComment(comment) => {
                 self.request(Gap::Newline);
-                self.write(comment, indent);
+                let (first, rest) = comment.split_once('\n').unwrap_or((comment, ""));
+                self.write(first, indent);
+                for line in rest.lines() {
+                    self.new_line(0);
+                    self.current.push_str(line);
+                }
+
                 self.request(Gap::Newline);
                 self.last = Last::Block;
             }

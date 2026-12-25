@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_token};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
@@ -18,10 +18,11 @@ impl Rule for AvoidInlineConditionals {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONDITIONAL_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONDITIONAL_EXPR {
-            return;
-        }
         if let Some(question) = child_token(node, QUESTION) {
             out.push(Diagnostic::new(
                 &META,

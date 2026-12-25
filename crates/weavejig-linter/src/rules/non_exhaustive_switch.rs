@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 
@@ -23,8 +23,11 @@ static META: RuleMeta = RuleMeta::new(
 /// The enum declared in this file that `name` (simple or qualified) means.
 fn enum_named(root: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
     let simple = name.rsplit('.').next().unwrap_or(name);
-    root.descendants()
-        .find(|node| node.kind() == ENUM_DECL && ast::name_text(node) == simple)
+    ast::names(root)
+        .types(simple)
+        .iter()
+        .find(|node| node.kind() == ENUM_DECL)
+        .cloned()
 }
 
 impl Rule for NonExhaustiveSwitch {
@@ -32,10 +35,11 @@ impl Rule for NonExhaustiveSwitch {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != SWITCH_STMT {
-            return;
-        }
         let Some(block) = child_node(node, SWITCH_BLOCK) else {
             return;
         };

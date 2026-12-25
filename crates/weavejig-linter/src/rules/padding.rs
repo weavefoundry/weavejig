@@ -5,8 +5,8 @@
 //! `option`: `nospace`, the default, for `f(x)`, or `space` for `f( x )`.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, next_significant_token, prev_significant_token,
-    significant_children,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, next_significant_token,
+    prev_significant_token, significant_children,
 };
 
 use crate::layout::{
@@ -358,10 +358,11 @@ impl Rule for EmptyForInitializerPad {
         &INITIALIZER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         let mut parts = significant_children(node).skip_while(|part| part.kind() != L_PAREN);
         parts.next();
         let Some(semi) = parts
@@ -403,10 +404,11 @@ impl Rule for EmptyForIteratorPad {
         &ITERATOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         let Some(close) = weavejig_syntax::child_token(node, R_PAREN) else {
             return;
         };

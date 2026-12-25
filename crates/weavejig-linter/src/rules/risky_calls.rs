@@ -5,7 +5,7 @@
 //! type of a variable, the class the call is written in, and the classes
 //! of the JDK that the rules name.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use super::jdk_usage::{declared_here, is_a, var_type};
 use super::needless::is_jdk_class;
@@ -159,6 +159,10 @@ impl Rule for CheckResultSet {
         &CHECK_RESULT_SET_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !calls(node, &["next", "previous", "first", "last"], 0) {
             return;
@@ -268,6 +272,10 @@ impl Rule for CheckSkipResult {
         &CHECK_SKIP_RESULT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !calls(node, &["skip"], 1)
             || node
@@ -313,6 +321,10 @@ impl Rule for DontCallThreadRun {
         &DONT_CALL_THREAD_RUN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !calls(node, &["run"], 0) {
             return;
@@ -350,10 +362,11 @@ impl Rule for DontUseFloatTypeForLoopIndices {
         &DONT_USE_FLOAT_TYPE_FOR_LOOP_INDICES_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         // The parts before the body: what the loop declares, and what it
         // changes after each round.
         let mut section = 0;
@@ -470,10 +483,11 @@ impl Rule for DoubleCheckedLocking {
         &DOUBLE_CHECKED_LOCKING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let Some(body) = ast::body(node) else {
             return;
         };
@@ -599,6 +613,10 @@ fn is_of_known_type(receiver: &SyntaxNode, ctx: &Context<'_>) -> bool {
 impl Rule for UnusedNullCheckInEquals {
     fn meta(&self) -> &'static RuleMeta {
         &UNUSED_NULL_CHECK_IN_EQUALS_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

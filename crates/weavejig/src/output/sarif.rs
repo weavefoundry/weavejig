@@ -3,7 +3,6 @@
 use serde_json::{Value, json};
 use weavejig_linter::all_rules;
 
-use super::render::slashes;
 use super::{JsonDiagnostic, JsonRange, Report, Severity};
 
 pub fn sarif(report: &Report) -> Value {
@@ -111,7 +110,7 @@ fn region(range: &JsonRange) -> Value {
 
 /// The file as a URI reference, which is relative if the path is.
 fn artifact(file: &str) -> Value {
-    json!({ "uri": uri(&slashes(file)) })
+    json!({ "uri": uri(file) })
 }
 
 /// Percent-encodes what a URI's path cannot have.

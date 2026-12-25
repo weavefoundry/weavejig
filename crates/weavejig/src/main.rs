@@ -15,6 +15,11 @@ use commands::migrate::MigrateArgs;
 use commands::rules::RulesArgs;
 use commands::{EXIT_ERROR, EXIT_OK};
 
+/// Syntax trees are made of many small allocations, which this allocator is
+/// much faster at than those of most systems.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Parsing and formatting recurse through nested code, so worker threads get
 /// more stack than the default.
 const STACK_SIZE: usize = 32 * 1024 * 1024;
