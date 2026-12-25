@@ -26,7 +26,7 @@ import java.util.stream.Stream;
  */
 class JdkApi {
   private static final List<String> MODULES =
-      List.of("java.base", "java.logging", "java.net.http", "java.sql");
+      List.of("java.base", "java.logging", "java.management", "java.net.http", "java.sql");
 
   /** Large packages that few programs have to do with. */
   private static final List<String> LEFT_OUT =
@@ -37,12 +37,17 @@ class JdkApi {
     var classes = new TreeMap<String, Class<?>>();
     var modules = FileSystems.getFileSystem(URI.create("jrt:/")).getPath("modules");
     for (String module : MODULES) {
-      Path java = modules.resolve(module).resolve("java");
-      try (Stream<Path> files = Files.walk(java)) {
-        for (Path file : (Iterable<Path>) files::iterator) {
-          String name = modules.resolve(module).relativize(file).toString();
-          if (name.endsWith(".class") && !name.endsWith("-info.class")) {
-            add(name.substring(0, name.length() - ".class".length()).replace('/', '.'), classes);
+      for (String tree : List.of("java", "javax")) {
+        Path root = modules.resolve(module).resolve(tree);
+        if (!Files.exists(root)) {
+          continue;
+        }
+        try (Stream<Path> files = Files.walk(root)) {
+          for (Path file : (Iterable<Path>) files::iterator) {
+            String name = modules.resolve(module).relativize(file).toString();
+            if (name.endsWith(".class") && !name.endsWith("-info.class")) {
+              add(name.substring(0, name.length() - ".class".length()).replace('/', '.'), classes);
+            }
           }
         }
       }

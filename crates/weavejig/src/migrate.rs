@@ -1399,7 +1399,9 @@ fn pmd_select(
                     .collect(),
             )),
             // One of a few words, which are in kebab case here.
-            ("ModifierOrder", "typeAnnotations") | ("CommentRequired", _) => {
+            ("ModifierOrder", "typeAnnotations")
+            | ("CommentRequired", _)
+            | ("LocalVariableDeclarationShouldBeAtStartOfBlock", "sortBy") => {
                 Some(Value::Str(kebab(value.trim())))
             }
             _ => match spec.default {

@@ -31,7 +31,12 @@ impl Rule for UseLocaleWithCaseConversions {
         {
             return;
         }
-        if ast::receiver(node).is_some_and(|receiver| ctx.types().of(&receiver).is_string()) {
+        let Some(receiver) = ast::receiver(node) else {
+            return;
+        };
+        // The digits of a number are the same in every language.
+        let is_hex = ast::call(&receiver).is_some_and(|(name, _)| name.text() == "toHexString");
+        if !is_hex && ctx.types().of(&receiver).is_string() {
             out.push(Diagnostic::new(
                 &LOCALE_META,
                 node.text_range(),

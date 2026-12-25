@@ -248,3 +248,128 @@ public class C implements Comparable<C> {
     let rule = "comment-required";
     assert_eq!(lines(rule, text), [8, 10]);
 }
+
+#[test]
+fn types_that_should_be_written() {
+    let text = "\
+import java.util.*;
+class C {
+  void m(Map<String, List<Integer>> map) {
+    var a = -1;
+    var b = new C();
+    var c = (String) null;
+    for (var d : map.entrySet()) {}
+    var e = map;
+    java.util.function.Function<String, String> f = (var g) -> g;
+  }
+}
+";
+    let rule = "use-explicit-types";
+    assert_eq!(lines(rule, text), [4, 5, 6, 7, 8]);
+    let allowed = |option: &str, value: RawValue| {
+        let index = LineIndex::new(text);
+        lint(text, &rules(rule, &[(option, value)]))
+            .iter()
+            .map(|d| index.line_col(text, d.range.start()).line)
+            .collect::<Vec<u32>>()
+    };
+    let yes = || RawValue::Bool(true);
+    assert_eq!(allowed("allow-literals", yes()), [5, 6, 7, 8]);
+    assert_eq!(allowed("allow-ctors", yes()), [4, 6, 7, 8]);
+    assert_eq!(allowed("allow-casts", yes()), [4, 5, 7, 8]);
+    assert_eq!(allowed("allow-loop-variable", yes()), [4, 5, 6, 8]);
+    // `Map<String, List<Integer>>`, `Map.Entry<String, List<Integer>>`.
+    let long = "allow-long-type-names";
+    assert_eq!(allowed(long, RawValue::Int(26)), [4, 5, 6]);
+    assert_eq!(allowed(long, RawValue::Int(27)), [4, 5, 6, 8]);
+}
+
+#[test]
+fn declarations_at_the_start() {
+    let text = "\
+class C {
+  C() {
+    super();
+    int b;
+    int a;
+  }
+  void m() {
+    int d;
+    String c;
+    foo();
+    int e;
+    var f = 1;
+  }
+  void n() {
+    int g = 1;
+  }
+}
+";
+    let rule = "local-variable-declaration-should-be-at-start-of-block";
+    assert_eq!(lines(rule, text), [4, 5, 11, 15]);
+    let index = LineIndex::new(text);
+    let options = [
+        ("sort-by", RawValue::Str("name".into())),
+        ("require-before-this-super", RawValue::Bool(false)),
+    ];
+    let found: Vec<u32> = lint(text, &rules(rule, &options))
+        .iter()
+        .map(|d| index.line_col(text, d.range.start()).line)
+        .collect();
+    assert_eq!(found, [5, 9, 11, 15]);
+}
+
+#[test]
+fn assertions_that_fit() {
+    let text = "\
+import static org.junit.jupiter.api.Assertions.*;
+class C {
+  void m(Object a, Object b, boolean c, int i, double d) {
+    assertTrue(a.equals(b), \"message\");
+    assertFalse(!c);
+    assertEquals(null, a, () -> \"message\");
+    assertEquals(true, c);
+    assertEquals(1.0, 2.0, 0.1);
+    assertEquals(1, 1L);
+    assertTrue(i > 1);
+    other.assertTrue(a == b);
+    assertEquals(\"a\", \"b\");
+  }
+}
+";
+    let rule = "simplifiable-test-assertion";
+    assert_eq!(lines(rule, text), [4, 5, 6, 7, 12]);
+    // Those of some other framework are unknown.
+    let other = text.replace("org.junit.jupiter.api.Assertions", "org.x.Checks");
+    assert_eq!(lines(rule, &other), []);
+}
+
+#[test]
+fn assert_in_tests() {
+    let text = "\
+import org.junit.*;
+class C {
+  @Test public void a() { assert true; }
+  @Before public void b() { assert true; }
+  void c() { assert true; }
+  @Test public void d() { run(() -> { assert true; }); }
+}
+";
+    assert_eq!(lines("assert-statement-in-test", text), [3, 4]);
+}
+
+#[test]
+fn super_in_android_classes() {
+    let text = "\
+import android.app.Activity;
+class C extends Activity {
+  void onCreate(Bundle b) { foo(); super.onCreate(b); }
+  void onStart() { super.onStart(); foo(); }
+  void onStop() { super.onStop(); foo(); }
+  void onPause() { foo(); super.onPause(); }
+}
+class D { void onCreate(Bundle b) { foo(); } }
+";
+    assert_eq!(lines("call-super-first", text), [3]);
+    assert_eq!(lines("call-super-last", text), [5]);
+}

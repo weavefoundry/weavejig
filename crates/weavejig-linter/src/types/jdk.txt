@@ -3777,6 +3777,198 @@ class java.lang.invoke.VolatileCallSite java.lang.invoke.CallSite
 class java.lang.invoke.WrongMethodTypeException RuntimeException
  new()
  new(String)
+interface java.lang.management.BufferPoolMXBean java.lang.management.PlatformManagedObject
+ abstract getCount()long
+ abstract getMemoryUsed()long
+ abstract getName()String
+ abstract getTotalCapacity()long
+interface java.lang.management.ClassLoadingMXBean java.lang.management.PlatformManagedObject
+ abstract getLoadedClassCount()int
+ abstract getTotalLoadedClassCount()long
+ abstract getUnloadedClassCount()long
+ abstract isVerbose()boolean
+ abstract setVerbose(boolean)void
+interface java.lang.management.CompilationMXBean java.lang.management.PlatformManagedObject
+ abstract getName()String
+ abstract getTotalCompilationTime()long
+ abstract isCompilationTimeMonitoringSupported()boolean
+interface java.lang.management.GarbageCollectorMXBean java.lang.management.MemoryManagerMXBean
+ abstract getCollectionCount()long
+ abstract getCollectionTime()long
+class java.lang.management.LockInfo
+ getClassName()String
+ getIdentityHashCode()int
+ new(String,int)
+ static from(javax.management.openmbean.CompositeData)java.lang.management.LockInfo
+ toString()String
+class java.lang.management.ManagementFactory
+ static <T:java.lang.management.PlatformManagedObject>getPlatformMXBean(Class<T>)T
+ static <T:java.lang.management.PlatformManagedObject>getPlatformMXBean(javax.management.MBeanServerConnection,Class<T>)T
+ static <T:java.lang.management.PlatformManagedObject>getPlatformMXBeans(Class<T>)java.util.List<T>
+ static <T:java.lang.management.PlatformManagedObject>getPlatformMXBeans(javax.management.MBeanServerConnection,Class<T>)java.util.List<T>
+ static <T>newPlatformMXBeanProxy(javax.management.MBeanServerConnection,String,Class<T>)T
+ static CLASS_LOADING_MXBEAN_NAME String
+ static COMPILATION_MXBEAN_NAME String
+ static GARBAGE_COLLECTOR_MXBEAN_DOMAIN_TYPE String
+ static MEMORY_MANAGER_MXBEAN_DOMAIN_TYPE String
+ static MEMORY_MXBEAN_NAME String
+ static MEMORY_POOL_MXBEAN_DOMAIN_TYPE String
+ static OPERATING_SYSTEM_MXBEAN_NAME String
+ static RUNTIME_MXBEAN_NAME String
+ static THREAD_MXBEAN_NAME String
+ static getClassLoadingMXBean()java.lang.management.ClassLoadingMXBean
+ static getCompilationMXBean()java.lang.management.CompilationMXBean
+ static getGarbageCollectorMXBeans()java.util.List<java.lang.management.GarbageCollectorMXBean>
+ static getMemoryMXBean()java.lang.management.MemoryMXBean
+ static getMemoryManagerMXBeans()java.util.List<java.lang.management.MemoryManagerMXBean>
+ static getMemoryPoolMXBeans()java.util.List<java.lang.management.MemoryPoolMXBean>
+ static getOperatingSystemMXBean()java.lang.management.OperatingSystemMXBean
+ static getPlatformMBeanServer()javax.management.MBeanServer
+ static getPlatformManagementInterfaces()java.util.Set<Class<+java.lang.management.PlatformManagedObject>>
+ static getRuntimeMXBean()java.lang.management.RuntimeMXBean
+ static getThreadMXBean()java.lang.management.ThreadMXBean
+class java.lang.management.ManagementPermission java.security.BasicPermission
+ new(String)
+ new(String,String)
+interface java.lang.management.MemoryMXBean java.lang.management.PlatformManagedObject
+ abstract gc()void
+ abstract getHeapMemoryUsage()java.lang.management.MemoryUsage
+ abstract getNonHeapMemoryUsage()java.lang.management.MemoryUsage
+ abstract getObjectPendingFinalizationCount()int
+ abstract isVerbose()boolean
+ abstract setVerbose(boolean)void
+interface java.lang.management.MemoryManagerMXBean java.lang.management.PlatformManagedObject
+ abstract getMemoryPoolNames()String[]
+ abstract getName()String
+ abstract isValid()boolean
+class java.lang.management.MemoryNotificationInfo
+ getCount()long
+ getPoolName()String
+ getUsage()java.lang.management.MemoryUsage
+ new(String,java.lang.management.MemoryUsage,long)
+ static MEMORY_COLLECTION_THRESHOLD_EXCEEDED String
+ static MEMORY_THRESHOLD_EXCEEDED String
+ static from(javax.management.openmbean.CompositeData)java.lang.management.MemoryNotificationInfo
+interface java.lang.management.MemoryPoolMXBean java.lang.management.PlatformManagedObject
+ abstract getCollectionUsage()java.lang.management.MemoryUsage
+ abstract getCollectionUsageThreshold()long
+ abstract getCollectionUsageThresholdCount()long
+ abstract getMemoryManagerNames()String[]
+ abstract getName()String
+ abstract getPeakUsage()java.lang.management.MemoryUsage
+ abstract getType()java.lang.management.MemoryType
+ abstract getUsage()java.lang.management.MemoryUsage
+ abstract getUsageThreshold()long
+ abstract getUsageThresholdCount()long
+ abstract isCollectionUsageThresholdExceeded()boolean
+ abstract isCollectionUsageThresholdSupported()boolean
+ abstract isUsageThresholdExceeded()boolean
+ abstract isUsageThresholdSupported()boolean
+ abstract isValid()boolean
+ abstract resetPeakUsage()void
+ abstract setCollectionUsageThreshold(long)void
+ abstract setUsageThreshold(long)void
+enum java.lang.management.MemoryType Enum<java.lang.management.MemoryType>
+ static HEAP java.lang.management.MemoryType
+ static NON_HEAP java.lang.management.MemoryType
+ static valueOf(String)java.lang.management.MemoryType
+ static values()java.lang.management.MemoryType[]
+ toString()String
+class java.lang.management.MemoryUsage
+ getCommitted()long
+ getInit()long
+ getMax()long
+ getUsed()long
+ new(long,long,long,long)
+ static from(javax.management.openmbean.CompositeData)java.lang.management.MemoryUsage
+ toString()String
+class java.lang.management.MonitorInfo java.lang.management.LockInfo
+ getLockedStackDepth()int
+ getLockedStackFrame()StackTraceElement
+ new(String,int,int,StackTraceElement)
+ static from(javax.management.openmbean.CompositeData)java.lang.management.MonitorInfo
+interface java.lang.management.OperatingSystemMXBean java.lang.management.PlatformManagedObject
+ abstract getArch()String
+ abstract getAvailableProcessors()int
+ abstract getName()String
+ abstract getSystemLoadAverage()double
+ abstract getVersion()String
+interface java.lang.management.PlatformLoggingMXBean java.lang.management.PlatformManagedObject
+ abstract getLoggerLevel(String)String
+ abstract getLoggerNames()java.util.List<String>
+ abstract getParentLoggerName(String)String
+ abstract setLoggerLevel(String,String)void
+interface java.lang.management.PlatformManagedObject
+ abstract getObjectName()javax.management.ObjectName
+interface java.lang.management.RuntimeMXBean java.lang.management.PlatformManagedObject
+ abstract getBootClassPath()String
+ abstract getClassPath()String
+ abstract getInputArguments()java.util.List<String>
+ abstract getLibraryPath()String
+ abstract getManagementSpecVersion()String
+ abstract getName()String
+ abstract getSpecName()String
+ abstract getSpecVendor()String
+ abstract getSpecVersion()String
+ abstract getStartTime()long
+ abstract getSystemProperties()java.util.Map<String,String>
+ abstract getUptime()long
+ abstract getVmName()String
+ abstract getVmVendor()String
+ abstract getVmVersion()String
+ abstract isBootClassPathSupported()boolean
+ getPid()long
+class java.lang.management.ThreadInfo
+ getBlockedCount()long
+ getBlockedTime()long
+ getLockInfo()java.lang.management.LockInfo
+ getLockName()String
+ getLockOwnerId()long
+ getLockOwnerName()String
+ getLockedMonitors()java.lang.management.MonitorInfo[]
+ getLockedSynchronizers()java.lang.management.LockInfo[]
+ getPriority()int
+ getStackTrace()StackTraceElement[]
+ getThreadId()long
+ getThreadName()String
+ getThreadState()java.lang.Thread.State
+ getWaitedCount()long
+ getWaitedTime()long
+ isDaemon()boolean
+ isInNative()boolean
+ isSuspended()boolean
+ static from(javax.management.openmbean.CompositeData)java.lang.management.ThreadInfo
+ toString()String
+interface java.lang.management.ThreadMXBean java.lang.management.PlatformManagedObject
+ abstract dumpAllThreads(boolean,boolean)java.lang.management.ThreadInfo[]
+ abstract findDeadlockedThreads()long[]
+ abstract findMonitorDeadlockedThreads()long[]
+ abstract getAllThreadIds()long[]
+ abstract getCurrentThreadCpuTime()long
+ abstract getCurrentThreadUserTime()long
+ abstract getDaemonThreadCount()int
+ abstract getPeakThreadCount()int
+ abstract getThreadCount()int
+ abstract getThreadCpuTime(long)long
+ abstract getThreadInfo(long)java.lang.management.ThreadInfo
+ abstract getThreadInfo(long,int)java.lang.management.ThreadInfo
+ abstract getThreadInfo(long[])java.lang.management.ThreadInfo[]
+ abstract getThreadInfo(long[],boolean,boolean)java.lang.management.ThreadInfo[]
+ abstract getThreadInfo(long[],int)java.lang.management.ThreadInfo[]
+ abstract getThreadUserTime(long)long
+ abstract getTotalStartedThreadCount()long
+ abstract isCurrentThreadCpuTimeSupported()boolean
+ abstract isObjectMonitorUsageSupported()boolean
+ abstract isSynchronizerUsageSupported()boolean
+ abstract isThreadContentionMonitoringEnabled()boolean
+ abstract isThreadContentionMonitoringSupported()boolean
+ abstract isThreadCpuTimeEnabled()boolean
+ abstract isThreadCpuTimeSupported()boolean
+ abstract resetPeakThreadCount()void
+ abstract setThreadContentionMonitoringEnabled(boolean)void
+ abstract setThreadCpuTimeEnabled(boolean)void
+ dumpAllThreads(boolean,boolean,int)java.lang.management.ThreadInfo[]
+ getThreadInfo(long[],boolean,boolean,int)java.lang.management.ThreadInfo[]
 class java.lang.ref.Cleaner
  register(Object,Runnable)java.lang.ref.Cleaner.Cleanable
  static create()java.lang.ref.Cleaner
@@ -17325,3 +17517,2867 @@ class java.util.zip.ZipOutputStream java.util.zip.DeflaterOutputStream java.util
  static DEFLATED int
  static STORED int
  write(byte[],int,int)void
+class javax.crypto.AEADBadTagException javax.crypto.BadPaddingException
+ new()
+ new(String)
+class javax.crypto.BadPaddingException java.security.GeneralSecurityException
+ new()
+ new(String)
+class javax.crypto.Cipher
+ doFinal()byte[]
+ doFinal(byte[])byte[]
+ doFinal(byte[],int)int
+ doFinal(byte[],int,int)byte[]
+ doFinal(byte[],int,int,byte[])int
+ doFinal(byte[],int,int,byte[],int)int
+ doFinal(java.nio.ByteBuffer,java.nio.ByteBuffer)int
+ getAlgorithm()String
+ getBlockSize()int
+ getExemptionMechanism()javax.crypto.ExemptionMechanism
+ getIV()byte[]
+ getOutputSize(int)int
+ getParameters()java.security.AlgorithmParameters
+ getProvider()java.security.Provider
+ init(int,java.security.Key)void
+ init(int,java.security.Key,java.security.AlgorithmParameters)void
+ init(int,java.security.Key,java.security.AlgorithmParameters,java.security.SecureRandom)void
+ init(int,java.security.Key,java.security.SecureRandom)void
+ init(int,java.security.Key,java.security.spec.AlgorithmParameterSpec)void
+ init(int,java.security.Key,java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)void
+ init(int,java.security.cert.Certificate)void
+ init(int,java.security.cert.Certificate,java.security.SecureRandom)void
+ new(javax.crypto.CipherSpi,java.security.Provider,String)
+ static DECRYPT_MODE int
+ static ENCRYPT_MODE int
+ static PRIVATE_KEY int
+ static PUBLIC_KEY int
+ static SECRET_KEY int
+ static UNWRAP_MODE int
+ static WRAP_MODE int
+ static getInstance(String)javax.crypto.Cipher
+ static getInstance(String,String)javax.crypto.Cipher
+ static getInstance(String,java.security.Provider)javax.crypto.Cipher
+ static getMaxAllowedKeyLength(String)int
+ static getMaxAllowedParameterSpec(String)java.security.spec.AlgorithmParameterSpec
+ toString()String
+ unwrap(byte[],String,int)java.security.Key
+ update(byte[])byte[]
+ update(byte[],int,int)byte[]
+ update(byte[],int,int,byte[])int
+ update(byte[],int,int,byte[],int)int
+ update(java.nio.ByteBuffer,java.nio.ByteBuffer)int
+ updateAAD(byte[])void
+ updateAAD(byte[],int,int)void
+ updateAAD(java.nio.ByteBuffer)void
+ wrap(java.security.Key)byte[]
+class javax.crypto.CipherInputStream java.io.FilterInputStream
+ available()int
+ close()void
+ markSupported()boolean
+ new(java.io.InputStream)
+ new(java.io.InputStream,javax.crypto.Cipher)
+ read()int
+ read(byte[])int
+ read(byte[],int,int)int
+ skip(long)long
+class javax.crypto.CipherOutputStream java.io.FilterOutputStream
+ close()void
+ flush()void
+ new(java.io.OutputStream)
+ new(java.io.OutputStream,javax.crypto.Cipher)
+ write(byte[])void
+ write(byte[],int,int)void
+ write(int)void
+abstract javax.crypto.CipherSpi
+ engineDoFinal(byte[],int,int)byte[]
+ engineDoFinal(byte[],int,int,byte[],int)int
+ engineDoFinal(java.nio.ByteBuffer,java.nio.ByteBuffer)int
+ engineGetBlockSize()int
+ engineGetIV()byte[]
+ engineGetKeySize(java.security.Key)int
+ engineGetOutputSize(int)int
+ engineGetParameters()java.security.AlgorithmParameters
+ engineInit(int,java.security.Key,java.security.AlgorithmParameters,java.security.SecureRandom)void
+ engineInit(int,java.security.Key,java.security.SecureRandom)void
+ engineInit(int,java.security.Key,java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)void
+ engineSetMode(String)void
+ engineSetPadding(String)void
+ engineUnwrap(byte[],String,int)java.security.Key
+ engineUpdate(byte[],int,int)byte[]
+ engineUpdate(byte[],int,int,byte[],int)int
+ engineUpdate(java.nio.ByteBuffer,java.nio.ByteBuffer)int
+ engineUpdateAAD(byte[],int,int)void
+ engineUpdateAAD(java.nio.ByteBuffer)void
+ engineWrap(java.security.Key)byte[]
+ new()
+class javax.crypto.DecapsulateException java.security.GeneralSecurityException
+ new(String)
+ new(String,Throwable)
+class javax.crypto.EncryptedPrivateKeyInfo java.security.DEREncodable
+ getAlgName()String
+ getAlgParameters()java.security.AlgorithmParameters
+ getEncoded()byte[]
+ getEncryptedData()byte[]
+ getKey(char[])java.security.PrivateKey
+ getKey(java.security.Key,java.security.Provider)java.security.PrivateKey
+ getKeySpec(java.security.Key)java.security.spec.PKCS8EncodedKeySpec
+ getKeySpec(java.security.Key,String)java.security.spec.PKCS8EncodedKeySpec
+ getKeySpec(java.security.Key,java.security.Provider)java.security.spec.PKCS8EncodedKeySpec
+ getKeySpec(javax.crypto.Cipher)java.security.spec.PKCS8EncodedKeySpec
+ new(String,byte[])
+ new(byte[])
+ new(java.security.AlgorithmParameters,byte[])
+ static encryptKey(java.security.PrivateKey,char[])javax.crypto.EncryptedPrivateKeyInfo
+ static encryptKey(java.security.PrivateKey,char[],String,java.security.spec.AlgorithmParameterSpec,java.security.Provider)javax.crypto.EncryptedPrivateKeyInfo
+ static encryptKey(java.security.PrivateKey,java.security.Key,String,java.security.spec.AlgorithmParameterSpec,java.security.Provider,java.security.SecureRandom)javax.crypto.EncryptedPrivateKeyInfo
+class javax.crypto.ExemptionMechanism
+ genExemptionBlob()byte[]
+ genExemptionBlob(byte[])int
+ genExemptionBlob(byte[],int)int
+ getName()String
+ getOutputSize(int)int
+ getProvider()java.security.Provider
+ init(java.security.Key)void
+ init(java.security.Key,java.security.AlgorithmParameters)void
+ init(java.security.Key,java.security.spec.AlgorithmParameterSpec)void
+ isCryptoAllowed(java.security.Key)boolean
+ new(javax.crypto.ExemptionMechanismSpi,java.security.Provider,String)
+ static getInstance(String)javax.crypto.ExemptionMechanism
+ static getInstance(String,String)javax.crypto.ExemptionMechanism
+ static getInstance(String,java.security.Provider)javax.crypto.ExemptionMechanism
+class javax.crypto.ExemptionMechanismException java.security.GeneralSecurityException
+ new()
+ new(String)
+abstract javax.crypto.ExemptionMechanismSpi
+ engineGenExemptionBlob()byte[]
+ engineGenExemptionBlob(byte[],int)int
+ engineGetOutputSize(int)int
+ engineInit(java.security.Key)void
+ engineInit(java.security.Key,java.security.AlgorithmParameters)void
+ engineInit(java.security.Key,java.security.spec.AlgorithmParameterSpec)void
+ new()
+class javax.crypto.IllegalBlockSizeException java.security.GeneralSecurityException
+ new()
+ new(String)
+class javax.crypto.KDF
+ deriveData(java.security.spec.AlgorithmParameterSpec)byte[]
+ deriveKey(String,java.security.spec.AlgorithmParameterSpec)javax.crypto.SecretKey
+ getAlgorithm()String
+ getParameters()javax.crypto.KDFParameters
+ getProviderName()String
+ static getInstance(String)javax.crypto.KDF
+ static getInstance(String,String)javax.crypto.KDF
+ static getInstance(String,java.security.Provider)javax.crypto.KDF
+ static getInstance(String,javax.crypto.KDFParameters)javax.crypto.KDF
+ static getInstance(String,javax.crypto.KDFParameters,String)javax.crypto.KDF
+ static getInstance(String,javax.crypto.KDFParameters,java.security.Provider)javax.crypto.KDF
+interface javax.crypto.KDFParameters
+abstract javax.crypto.KDFSpi
+ engineDeriveData(java.security.spec.AlgorithmParameterSpec)byte[]
+ engineDeriveKey(String,java.security.spec.AlgorithmParameterSpec)javax.crypto.SecretKey
+ engineGetParameters()javax.crypto.KDFParameters
+ new(javax.crypto.KDFParameters)
+class javax.crypto.KEM
+ getAlgorithm()String
+ newDecapsulator(java.security.PrivateKey)javax.crypto.KEM.Decapsulator
+ newDecapsulator(java.security.PrivateKey,java.security.spec.AlgorithmParameterSpec)javax.crypto.KEM.Decapsulator
+ newEncapsulator(java.security.PublicKey)javax.crypto.KEM.Encapsulator
+ newEncapsulator(java.security.PublicKey,java.security.SecureRandom)javax.crypto.KEM.Encapsulator
+ newEncapsulator(java.security.PublicKey,java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)javax.crypto.KEM.Encapsulator
+ static getInstance(String)javax.crypto.KEM
+ static getInstance(String,String)javax.crypto.KEM
+ static getInstance(String,java.security.Provider)javax.crypto.KEM
+class javax.crypto.KEM.Decapsulator
+ decapsulate(byte[])javax.crypto.SecretKey
+ decapsulate(byte[],int,int,String)javax.crypto.SecretKey
+ encapsulationSize()int
+ providerName()String
+ secretSize()int
+class javax.crypto.KEM.Encapsulated
+ encapsulation()byte[]
+ key()javax.crypto.SecretKey
+ new(javax.crypto.SecretKey,byte[],byte[])
+ params()byte[]
+class javax.crypto.KEM.Encapsulator
+ encapsulate()javax.crypto.KEM.Encapsulated
+ encapsulate(int,int,String)javax.crypto.KEM.Encapsulated
+ encapsulationSize()int
+ providerName()String
+ secretSize()int
+interface javax.crypto.KEMSpi
+ abstract engineNewDecapsulator(java.security.PrivateKey,java.security.spec.AlgorithmParameterSpec)javax.crypto.KEMSpi.DecapsulatorSpi
+ abstract engineNewEncapsulator(java.security.PublicKey,java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)javax.crypto.KEMSpi.EncapsulatorSpi
+interface javax.crypto.KEMSpi.DecapsulatorSpi
+ abstract engineDecapsulate(byte[],int,int,String)javax.crypto.SecretKey
+ abstract engineEncapsulationSize()int
+ abstract engineSecretSize()int
+interface javax.crypto.KEMSpi.EncapsulatorSpi
+ abstract engineEncapsulate(int,int,String)javax.crypto.KEM.Encapsulated
+ abstract engineEncapsulationSize()int
+ abstract engineSecretSize()int
+class javax.crypto.KeyAgreement
+ doPhase(java.security.Key,boolean)java.security.Key
+ generateSecret()byte[]
+ generateSecret(String)javax.crypto.SecretKey
+ generateSecret(byte[],int)int
+ getAlgorithm()String
+ getProvider()java.security.Provider
+ init(java.security.Key)void
+ init(java.security.Key,java.security.SecureRandom)void
+ init(java.security.Key,java.security.spec.AlgorithmParameterSpec)void
+ init(java.security.Key,java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)void
+ new(javax.crypto.KeyAgreementSpi,java.security.Provider,String)
+ static getInstance(String)javax.crypto.KeyAgreement
+ static getInstance(String,String)javax.crypto.KeyAgreement
+ static getInstance(String,java.security.Provider)javax.crypto.KeyAgreement
+abstract javax.crypto.KeyAgreementSpi
+ engineDoPhase(java.security.Key,boolean)java.security.Key
+ engineGenerateSecret()byte[]
+ engineGenerateSecret(String)javax.crypto.SecretKey
+ engineGenerateSecret(byte[],int)int
+ engineInit(java.security.Key,java.security.SecureRandom)void
+ engineInit(java.security.Key,java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)void
+ new()
+class javax.crypto.KeyGenerator
+ generateKey()javax.crypto.SecretKey
+ getAlgorithm()String
+ getProvider()java.security.Provider
+ init(int)void
+ init(int,java.security.SecureRandom)void
+ init(java.security.SecureRandom)void
+ init(java.security.spec.AlgorithmParameterSpec)void
+ init(java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)void
+ new(javax.crypto.KeyGeneratorSpi,java.security.Provider,String)
+ static getInstance(String)javax.crypto.KeyGenerator
+ static getInstance(String,String)javax.crypto.KeyGenerator
+ static getInstance(String,java.security.Provider)javax.crypto.KeyGenerator
+abstract javax.crypto.KeyGeneratorSpi
+ engineGenerateKey()javax.crypto.SecretKey
+ engineInit(int,java.security.SecureRandom)void
+ engineInit(java.security.SecureRandom)void
+ engineInit(java.security.spec.AlgorithmParameterSpec,java.security.SecureRandom)void
+ new()
+class javax.crypto.Mac Cloneable
+ clone()Object
+ doFinal()byte[]
+ doFinal(byte[])byte[]
+ doFinal(byte[],int)void
+ getAlgorithm()String
+ getMacLength()int
+ getProvider()java.security.Provider
+ init(java.security.Key)void
+ init(java.security.Key,java.security.spec.AlgorithmParameterSpec)void
+ new(javax.crypto.MacSpi,java.security.Provider,String)
+ reset()void
+ static getInstance(String)javax.crypto.Mac
+ static getInstance(String,String)javax.crypto.Mac
+ static getInstance(String,java.security.Provider)javax.crypto.Mac
+ update(byte)void
+ update(byte[])void
+ update(byte[],int,int)void
+ update(java.nio.ByteBuffer)void
+abstract javax.crypto.MacSpi
+ clone()Object
+ engineDoFinal()byte[]
+ engineGetMacLength()int
+ engineInit(java.security.Key,java.security.spec.AlgorithmParameterSpec)void
+ engineReset()void
+ engineUpdate(byte)void
+ engineUpdate(byte[],int,int)void
+ engineUpdate(java.nio.ByteBuffer)void
+ new()
+class javax.crypto.NoSuchPaddingException java.security.GeneralSecurityException
+ new()
+ new(String)
+class javax.crypto.NullCipher javax.crypto.Cipher
+ new()
+class javax.crypto.SealedObject java.io.Serializable
+ encodedParams byte[]
+ getAlgorithm()String
+ getObject(java.security.Key)Object
+ getObject(java.security.Key,String)Object
+ getObject(javax.crypto.Cipher)Object
+ new(java.io.Serializable,javax.crypto.Cipher)
+ new(javax.crypto.SealedObject)
+interface javax.crypto.SecretKey java.security.Key javax.security.auth.Destroyable
+ static serialVersionUID long
+class javax.crypto.SecretKeyFactory
+ generateSecret(java.security.spec.KeySpec)javax.crypto.SecretKey
+ getAlgorithm()String
+ getKeySpec(javax.crypto.SecretKey,Class<?>)java.security.spec.KeySpec
+ getProvider()java.security.Provider
+ new(javax.crypto.SecretKeyFactorySpi,java.security.Provider,String)
+ static getInstance(String)javax.crypto.SecretKeyFactory
+ static getInstance(String,String)javax.crypto.SecretKeyFactory
+ static getInstance(String,java.security.Provider)javax.crypto.SecretKeyFactory
+ translateKey(javax.crypto.SecretKey)javax.crypto.SecretKey
+abstract javax.crypto.SecretKeyFactorySpi
+ engineGenerateSecret(java.security.spec.KeySpec)javax.crypto.SecretKey
+ engineGetKeySpec(javax.crypto.SecretKey,Class<?>)java.security.spec.KeySpec
+ engineTranslateKey(javax.crypto.SecretKey)javax.crypto.SecretKey
+ new()
+class javax.crypto.ShortBufferException java.security.GeneralSecurityException
+ new()
+ new(String)
+interface javax.crypto.interfaces.DHKey
+ abstract getParams()javax.crypto.spec.DHParameterSpec
+interface javax.crypto.interfaces.DHPrivateKey javax.crypto.interfaces.DHKey java.security.PrivateKey
+ abstract getX()java.math.BigInteger
+ getParams()javax.crypto.spec.DHParameterSpec
+ static serialVersionUID long
+interface javax.crypto.interfaces.DHPublicKey javax.crypto.interfaces.DHKey java.security.PublicKey
+ abstract getY()java.math.BigInteger
+ getParams()javax.crypto.spec.DHParameterSpec
+ static serialVersionUID long
+interface javax.crypto.interfaces.PBEKey javax.crypto.SecretKey
+ abstract getIterationCount()int
+ abstract getPassword()char[]
+ abstract getSalt()byte[]
+ static serialVersionUID long
+class javax.crypto.spec.ChaCha20ParameterSpec java.security.spec.AlgorithmParameterSpec
+ getCounter()int
+ getNonce()byte[]
+ new(byte[],int)
+class javax.crypto.spec.DESKeySpec java.security.spec.KeySpec
+ getKey()byte[]
+ new(byte[])
+ new(byte[],int)
+ static DES_KEY_LEN int
+ static isParityAdjusted(byte[],int)boolean
+ static isWeak(byte[],int)boolean
+class javax.crypto.spec.DESedeKeySpec java.security.spec.KeySpec
+ getKey()byte[]
+ new(byte[])
+ new(byte[],int)
+ static DES_EDE_KEY_LEN int
+ static isParityAdjusted(byte[],int)boolean
+class javax.crypto.spec.DHGenParameterSpec java.security.spec.AlgorithmParameterSpec
+ getExponentSize()int
+ getPrimeSize()int
+ new(int,int)
+class javax.crypto.spec.DHParameterSpec java.security.spec.AlgorithmParameterSpec
+ getG()java.math.BigInteger
+ getL()int
+ getP()java.math.BigInteger
+ new(java.math.BigInteger,java.math.BigInteger)
+ new(java.math.BigInteger,java.math.BigInteger,int)
+class javax.crypto.spec.DHPrivateKeySpec java.security.spec.KeySpec
+ getG()java.math.BigInteger
+ getP()java.math.BigInteger
+ getX()java.math.BigInteger
+ new(java.math.BigInteger,java.math.BigInteger,java.math.BigInteger)
+class javax.crypto.spec.DHPublicKeySpec java.security.spec.KeySpec
+ getG()java.math.BigInteger
+ getP()java.math.BigInteger
+ getY()java.math.BigInteger
+ new(java.math.BigInteger,java.math.BigInteger,java.math.BigInteger)
+class javax.crypto.spec.GCMParameterSpec java.security.spec.AlgorithmParameterSpec
+ getIV()byte[]
+ getTLen()int
+ new(int,byte[])
+ new(int,byte[],int,int)
+interface javax.crypto.spec.HKDFParameterSpec java.security.spec.AlgorithmParameterSpec
+ static expandOnly(javax.crypto.SecretKey,byte[],int)javax.crypto.spec.HKDFParameterSpec.Expand
+ static ofExtract()javax.crypto.spec.HKDFParameterSpec.Builder
+class javax.crypto.spec.HKDFParameterSpec.Builder
+ addIKM(byte[])javax.crypto.spec.HKDFParameterSpec.Builder
+ addIKM(javax.crypto.SecretKey)javax.crypto.spec.HKDFParameterSpec.Builder
+ addSalt(byte[])javax.crypto.spec.HKDFParameterSpec.Builder
+ addSalt(javax.crypto.SecretKey)javax.crypto.spec.HKDFParameterSpec.Builder
+ extractOnly()javax.crypto.spec.HKDFParameterSpec.Extract
+ thenExpand(byte[],int)javax.crypto.spec.HKDFParameterSpec.ExtractThenExpand
+class javax.crypto.spec.HKDFParameterSpec.Expand javax.crypto.spec.HKDFParameterSpec
+ info()byte[]
+ length()int
+ prk()javax.crypto.SecretKey
+class javax.crypto.spec.HKDFParameterSpec.Extract javax.crypto.spec.HKDFParameterSpec
+ ikms()java.util.List<javax.crypto.SecretKey>
+ salts()java.util.List<javax.crypto.SecretKey>
+class javax.crypto.spec.HKDFParameterSpec.ExtractThenExpand javax.crypto.spec.HKDFParameterSpec
+ ikms()java.util.List<javax.crypto.SecretKey>
+ info()byte[]
+ length()int
+ salts()java.util.List<javax.crypto.SecretKey>
+class javax.crypto.spec.IvParameterSpec java.security.spec.AlgorithmParameterSpec
+ getIV()byte[]
+ new(byte[])
+ new(byte[],int,int)
+class javax.crypto.spec.OAEPParameterSpec java.security.spec.AlgorithmParameterSpec
+ getDigestAlgorithm()String
+ getMGFAlgorithm()String
+ getMGFParameters()java.security.spec.AlgorithmParameterSpec
+ getPSource()javax.crypto.spec.PSource
+ new(String,String,java.security.spec.AlgorithmParameterSpec,javax.crypto.spec.PSource)
+ static DEFAULT javax.crypto.spec.OAEPParameterSpec
+class javax.crypto.spec.PBEKeySpec java.security.spec.KeySpec
+ clearPassword()void
+ getIterationCount()int
+ getKeyLength()int
+ getPassword()char[]
+ getSalt()byte[]
+ new(char[])
+ new(char[],byte[],int)
+ new(char[],byte[],int,int)
+class javax.crypto.spec.PBEParameterSpec java.security.spec.AlgorithmParameterSpec
+ getIterationCount()int
+ getParameterSpec()java.security.spec.AlgorithmParameterSpec
+ getSalt()byte[]
+ new(byte[],int)
+ new(byte[],int,java.security.spec.AlgorithmParameterSpec)
+class javax.crypto.spec.PSource
+ getAlgorithm()String
+ new(String)
+class javax.crypto.spec.PSource.PSpecified javax.crypto.spec.PSource
+ getValue()byte[]
+ new(byte[])
+ static DEFAULT javax.crypto.spec.PSource.PSpecified
+class javax.crypto.spec.RC2ParameterSpec java.security.spec.AlgorithmParameterSpec
+ equals(Object)boolean
+ getEffectiveKeyBits()int
+ getIV()byte[]
+ hashCode()int
+ new(int)
+ new(int,byte[])
+ new(int,byte[],int)
+class javax.crypto.spec.RC5ParameterSpec java.security.spec.AlgorithmParameterSpec
+ equals(Object)boolean
+ getIV()byte[]
+ getRounds()int
+ getVersion()int
+ getWordSize()int
+ hashCode()int
+ new(int,int,int)
+ new(int,int,int,byte[])
+ new(int,int,int,byte[],int)
+class javax.crypto.spec.SecretKeySpec java.security.spec.KeySpec javax.crypto.SecretKey
+ equals(Object)boolean
+ getAlgorithm()String
+ getEncoded()byte[]
+ getFormat()String
+ hashCode()int
+ new(byte[],String)
+ new(byte[],int,int,String)
+class javax.management.Attribute java.io.Serializable
+ equals(Object)boolean
+ getName()String
+ getValue()Object
+ hashCode()int
+ new(String,Object)
+ toString()String
+class javax.management.AttributeChangeNotification javax.management.Notification
+ getAttributeName()String
+ getAttributeType()String
+ getNewValue()Object
+ getOldValue()Object
+ new(Object,long,long,String,String,String,Object,Object)
+ static ATTRIBUTE_CHANGE String
+class javax.management.AttributeChangeNotificationFilter javax.management.NotificationFilter
+ disableAllAttributes()void
+ disableAttribute(String)void
+ enableAttribute(String)void
+ getEnabledAttributes()java.util.Vector<String>
+ isNotificationEnabled(javax.management.Notification)boolean
+ new()
+class javax.management.AttributeList java.util.ArrayList<Object>
+ add(Object)boolean
+ add(int,Object)void
+ add(int,javax.management.Attribute)void
+ add(javax.management.Attribute)void
+ addAll(int,java.util.Collection<?>)boolean
+ addAll(int,javax.management.AttributeList)boolean
+ addAll(java.util.Collection<?>)boolean
+ addAll(javax.management.AttributeList)boolean
+ asList()java.util.List<javax.management.Attribute>
+ new()
+ new(int)
+ new(java.util.List<javax.management.Attribute>)
+ new(javax.management.AttributeList)
+ set(int,Object)Object
+ set(int,javax.management.Attribute)void
+class javax.management.AttributeNotFoundException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.AttributeValueExp javax.management.ValueExp
+ apply(javax.management.ObjectName)javax.management.ValueExp
+ getAttribute(javax.management.ObjectName)Object
+ getAttributeName()String
+ new()
+ new(String)
+ setMBeanServer(javax.management.MBeanServer)void
+ toString()String
+class javax.management.BadAttributeValueExpException Exception
+ new(Object)
+ toString()String
+class javax.management.BadBinaryOpValueExpException Exception
+ getExp()javax.management.ValueExp
+ new(javax.management.ValueExp)
+ toString()String
+class javax.management.BadStringOperationException Exception
+ new(String)
+ toString()String
+annotation javax.management.ConstructorParameters java.lang.annotation.Annotation
+ abstract value()String[]
+class javax.management.DefaultLoaderRepository
+ new()
+ static loadClass(String)Class<?>
+ static loadClassWithout(ClassLoader,String)Class<?>
+interface javax.management.Descriptor java.io.Serializable Cloneable
+ abstract clone()Object
+ abstract equals(Object)boolean
+ abstract getFieldNames()String[]
+ abstract getFieldValue(String)Object
+ abstract getFieldValues(String...)Object[]
+ abstract getFields()String[]
+ abstract hashCode()int
+ abstract isValid()boolean
+ abstract removeField(String)void
+ abstract setField(String,Object)void
+ abstract setFields(String[],Object[])void
+interface javax.management.DescriptorAccess javax.management.DescriptorRead
+ abstract setDescriptor(javax.management.Descriptor)void
+annotation javax.management.DescriptorKey java.lang.annotation.Annotation
+ abstract value()String
+interface javax.management.DescriptorRead
+ abstract getDescriptor()javax.management.Descriptor
+interface javax.management.DynamicMBean
+ abstract getAttribute(String)Object
+ abstract getAttributes(String[])javax.management.AttributeList
+ abstract getMBeanInfo()javax.management.MBeanInfo
+ abstract invoke(String,Object[],String[])Object
+ abstract setAttribute(javax.management.Attribute)void
+ abstract setAttributes(javax.management.AttributeList)javax.management.AttributeList
+class javax.management.ImmutableDescriptor javax.management.Descriptor
+ clone()javax.management.Descriptor
+ equals(Object)boolean
+ getFieldNames()String[]
+ getFieldValue(String)Object
+ getFieldValues(String...)Object[]
+ getFields()String[]
+ hashCode()int
+ isValid()boolean
+ new(String...)
+ new(String[],Object[])
+ new(java.util.Map<String,?>)
+ removeField(String)void
+ setField(String,Object)void
+ setFields(String[],Object[])void
+ static EMPTY_DESCRIPTOR javax.management.ImmutableDescriptor
+ static union(javax.management.Descriptor...)javax.management.ImmutableDescriptor
+ toString()String
+class javax.management.InstanceAlreadyExistsException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.InstanceNotFoundException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.IntrospectionException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.InvalidApplicationException Exception
+ new(Object)
+class javax.management.InvalidAttributeValueException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.JMException Exception
+ new()
+ new(String)
+class javax.management.JMRuntimeException RuntimeException
+ new()
+ new(String)
+class javax.management.JMX
+ static <T>newMBeanProxy(javax.management.MBeanServerConnection,javax.management.ObjectName,Class<T>)T
+ static <T>newMBeanProxy(javax.management.MBeanServerConnection,javax.management.ObjectName,Class<T>,boolean)T
+ static <T>newMXBeanProxy(javax.management.MBeanServerConnection,javax.management.ObjectName,Class<T>)T
+ static <T>newMXBeanProxy(javax.management.MBeanServerConnection,javax.management.ObjectName,Class<T>,boolean)T
+ static DEFAULT_VALUE_FIELD String
+ static IMMUTABLE_INFO_FIELD String
+ static INTERFACE_CLASS_NAME_FIELD String
+ static LEGAL_VALUES_FIELD String
+ static MAX_VALUE_FIELD String
+ static MIN_VALUE_FIELD String
+ static MXBEAN_FIELD String
+ static OPEN_TYPE_FIELD String
+ static ORIGINAL_TYPE_FIELD String
+ static isMXBeanInterface(Class<?>)boolean
+class javax.management.ListenerNotFoundException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.MBeanAttributeInfo javax.management.MBeanFeatureInfo Cloneable
+ clone()Object
+ equals(Object)boolean
+ getType()String
+ hashCode()int
+ isIs()boolean
+ isReadable()boolean
+ isWritable()boolean
+ new(String,String,String,boolean,boolean,boolean)
+ new(String,String,String,boolean,boolean,boolean,javax.management.Descriptor)
+ new(String,String,java.lang.reflect.Method,java.lang.reflect.Method)
+ toString()String
+class javax.management.MBeanConstructorInfo javax.management.MBeanFeatureInfo Cloneable
+ clone()Object
+ equals(Object)boolean
+ getSignature()javax.management.MBeanParameterInfo[]
+ hashCode()int
+ new(String,String,javax.management.MBeanParameterInfo[])
+ new(String,String,javax.management.MBeanParameterInfo[],javax.management.Descriptor)
+ new(String,java.lang.reflect.Constructor<?>)
+ toString()String
+class javax.management.MBeanException javax.management.JMException
+ getCause()Throwable
+ getTargetException()Exception
+ new(Exception)
+ new(Exception,String)
+class javax.management.MBeanFeatureInfo java.io.Serializable javax.management.DescriptorRead
+ description String
+ equals(Object)boolean
+ getDescription()String
+ getDescriptor()javax.management.Descriptor
+ getName()String
+ hashCode()int
+ name String
+ new(String,String)
+ new(String,String,javax.management.Descriptor)
+class javax.management.MBeanInfo Cloneable java.io.Serializable javax.management.DescriptorRead
+ clone()Object
+ equals(Object)boolean
+ getAttributes()javax.management.MBeanAttributeInfo[]
+ getClassName()String
+ getConstructors()javax.management.MBeanConstructorInfo[]
+ getDescription()String
+ getDescriptor()javax.management.Descriptor
+ getNotifications()javax.management.MBeanNotificationInfo[]
+ getOperations()javax.management.MBeanOperationInfo[]
+ hashCode()int
+ new(String,String,javax.management.MBeanAttributeInfo[],javax.management.MBeanConstructorInfo[],javax.management.MBeanOperationInfo[],javax.management.MBeanNotificationInfo[])
+ new(String,String,javax.management.MBeanAttributeInfo[],javax.management.MBeanConstructorInfo[],javax.management.MBeanOperationInfo[],javax.management.MBeanNotificationInfo[],javax.management.Descriptor)
+ toString()String
+class javax.management.MBeanNotificationInfo javax.management.MBeanFeatureInfo Cloneable
+ clone()Object
+ equals(Object)boolean
+ getNotifTypes()String[]
+ hashCode()int
+ new(String[],String,String)
+ new(String[],String,String,javax.management.Descriptor)
+ toString()String
+class javax.management.MBeanOperationInfo javax.management.MBeanFeatureInfo Cloneable
+ clone()Object
+ equals(Object)boolean
+ getImpact()int
+ getReturnType()String
+ getSignature()javax.management.MBeanParameterInfo[]
+ hashCode()int
+ new(String,String,javax.management.MBeanParameterInfo[],String,int)
+ new(String,String,javax.management.MBeanParameterInfo[],String,int,javax.management.Descriptor)
+ new(String,java.lang.reflect.Method)
+ static ACTION int
+ static ACTION_INFO int
+ static INFO int
+ static UNKNOWN int
+ toString()String
+class javax.management.MBeanParameterInfo javax.management.MBeanFeatureInfo Cloneable
+ clone()Object
+ equals(Object)boolean
+ getType()String
+ hashCode()int
+ new(String,String,String)
+ new(String,String,String,javax.management.Descriptor)
+ toString()String
+class javax.management.MBeanPermission java.security.Permission
+ equals(Object)boolean
+ getActions()String
+ hashCode()int
+ implies(java.security.Permission)boolean
+ new(String,String)
+ new(String,String,javax.management.ObjectName,String)
+interface javax.management.MBeanRegistration
+ abstract postDeregister()void
+ abstract postRegister(Boolean)void
+ abstract preDeregister()void
+ abstract preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+class javax.management.MBeanRegistrationException javax.management.MBeanException
+ new(Exception)
+ new(Exception,String)
+interface javax.management.MBeanServer javax.management.MBeanServerConnection
+ abstract addNotificationListener(javax.management.ObjectName,javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ abstract addNotificationListener(javax.management.ObjectName,javax.management.ObjectName,javax.management.NotificationFilter,Object)void
+ abstract createMBean(String,javax.management.ObjectName)javax.management.ObjectInstance
+ abstract createMBean(String,javax.management.ObjectName,Object[],String[])javax.management.ObjectInstance
+ abstract createMBean(String,javax.management.ObjectName,javax.management.ObjectName)javax.management.ObjectInstance
+ abstract createMBean(String,javax.management.ObjectName,javax.management.ObjectName,Object[],String[])javax.management.ObjectInstance
+ abstract getAttribute(javax.management.ObjectName,String)Object
+ abstract getAttributes(javax.management.ObjectName,String[])javax.management.AttributeList
+ abstract getClassLoader(javax.management.ObjectName)ClassLoader
+ abstract getClassLoaderFor(javax.management.ObjectName)ClassLoader
+ abstract getClassLoaderRepository()javax.management.loading.ClassLoaderRepository
+ abstract getDefaultDomain()String
+ abstract getDomains()String[]
+ abstract getMBeanCount()Integer
+ abstract getMBeanInfo(javax.management.ObjectName)javax.management.MBeanInfo
+ abstract getObjectInstance(javax.management.ObjectName)javax.management.ObjectInstance
+ abstract instantiate(String)Object
+ abstract instantiate(String,Object[],String[])Object
+ abstract instantiate(String,javax.management.ObjectName)Object
+ abstract instantiate(String,javax.management.ObjectName,Object[],String[])Object
+ abstract invoke(javax.management.ObjectName,String,Object[],String[])Object
+ abstract isInstanceOf(javax.management.ObjectName,String)boolean
+ abstract isRegistered(javax.management.ObjectName)boolean
+ abstract queryMBeans(javax.management.ObjectName,javax.management.QueryExp)java.util.Set<javax.management.ObjectInstance>
+ abstract queryNames(javax.management.ObjectName,javax.management.QueryExp)java.util.Set<javax.management.ObjectName>
+ abstract registerMBean(Object,javax.management.ObjectName)javax.management.ObjectInstance
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.NotificationListener)void
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.ObjectName)void
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.ObjectName,javax.management.NotificationFilter,Object)void
+ abstract setAttribute(javax.management.ObjectName,javax.management.Attribute)void
+ abstract setAttributes(javax.management.ObjectName,javax.management.AttributeList)javax.management.AttributeList
+ abstract unregisterMBean(javax.management.ObjectName)void
+ deserialize(String,byte[])java.io.ObjectInputStream
+ deserialize(String,javax.management.ObjectName,byte[])java.io.ObjectInputStream
+ deserialize(javax.management.ObjectName,byte[])java.io.ObjectInputStream
+class javax.management.MBeanServerBuilder
+ new()
+ newMBeanServer(String,javax.management.MBeanServer,javax.management.MBeanServerDelegate)javax.management.MBeanServer
+ newMBeanServerDelegate()javax.management.MBeanServerDelegate
+interface javax.management.MBeanServerConnection
+ abstract addNotificationListener(javax.management.ObjectName,javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ abstract addNotificationListener(javax.management.ObjectName,javax.management.ObjectName,javax.management.NotificationFilter,Object)void
+ abstract createMBean(String,javax.management.ObjectName)javax.management.ObjectInstance
+ abstract createMBean(String,javax.management.ObjectName,Object[],String[])javax.management.ObjectInstance
+ abstract createMBean(String,javax.management.ObjectName,javax.management.ObjectName)javax.management.ObjectInstance
+ abstract createMBean(String,javax.management.ObjectName,javax.management.ObjectName,Object[],String[])javax.management.ObjectInstance
+ abstract getAttribute(javax.management.ObjectName,String)Object
+ abstract getAttributes(javax.management.ObjectName,String[])javax.management.AttributeList
+ abstract getDefaultDomain()String
+ abstract getDomains()String[]
+ abstract getMBeanCount()Integer
+ abstract getMBeanInfo(javax.management.ObjectName)javax.management.MBeanInfo
+ abstract getObjectInstance(javax.management.ObjectName)javax.management.ObjectInstance
+ abstract invoke(javax.management.ObjectName,String,Object[],String[])Object
+ abstract isInstanceOf(javax.management.ObjectName,String)boolean
+ abstract isRegistered(javax.management.ObjectName)boolean
+ abstract queryMBeans(javax.management.ObjectName,javax.management.QueryExp)java.util.Set<javax.management.ObjectInstance>
+ abstract queryNames(javax.management.ObjectName,javax.management.QueryExp)java.util.Set<javax.management.ObjectName>
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.NotificationListener)void
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.ObjectName)void
+ abstract removeNotificationListener(javax.management.ObjectName,javax.management.ObjectName,javax.management.NotificationFilter,Object)void
+ abstract setAttribute(javax.management.ObjectName,javax.management.Attribute)void
+ abstract setAttributes(javax.management.ObjectName,javax.management.AttributeList)javax.management.AttributeList
+ abstract unregisterMBean(javax.management.ObjectName)void
+class javax.management.MBeanServerDelegate javax.management.MBeanServerDelegateMBean javax.management.NotificationEmitter
+ addNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ getImplementationName()String
+ getImplementationVendor()String
+ getImplementationVersion()String
+ getMBeanServerId()String
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ getSpecificationName()String
+ getSpecificationVendor()String
+ getSpecificationVersion()String
+ new()
+ removeNotificationListener(javax.management.NotificationListener)void
+ removeNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ sendNotification(javax.management.Notification)void
+ static DELEGATE_NAME javax.management.ObjectName
+interface javax.management.MBeanServerDelegateMBean
+ abstract getImplementationName()String
+ abstract getImplementationVendor()String
+ abstract getImplementationVersion()String
+ abstract getMBeanServerId()String
+ abstract getSpecificationName()String
+ abstract getSpecificationVendor()String
+ abstract getSpecificationVersion()String
+class javax.management.MBeanServerFactory
+ static createMBeanServer()javax.management.MBeanServer
+ static createMBeanServer(String)javax.management.MBeanServer
+ static findMBeanServer(String)java.util.ArrayList<javax.management.MBeanServer>
+ static getClassLoaderRepository(javax.management.MBeanServer)javax.management.loading.ClassLoaderRepository
+ static newMBeanServer()javax.management.MBeanServer
+ static newMBeanServer(String)javax.management.MBeanServer
+ static releaseMBeanServer(javax.management.MBeanServer)void
+class javax.management.MBeanServerInvocationHandler java.lang.reflect.InvocationHandler
+ getMBeanServerConnection()javax.management.MBeanServerConnection
+ getObjectName()javax.management.ObjectName
+ invoke(Object,java.lang.reflect.Method,Object[])Object
+ isMXBean()boolean
+ new(javax.management.MBeanServerConnection,javax.management.ObjectName)
+ new(javax.management.MBeanServerConnection,javax.management.ObjectName,boolean)
+ static <T>newProxyInstance(javax.management.MBeanServerConnection,javax.management.ObjectName,Class<T>,boolean)T
+class javax.management.MBeanServerNotification javax.management.Notification
+ getMBeanName()javax.management.ObjectName
+ new(String,Object,long,javax.management.ObjectName)
+ static REGISTRATION_NOTIFICATION String
+ static UNREGISTRATION_NOTIFICATION String
+ toString()String
+class javax.management.MBeanServerPermission java.security.BasicPermission
+ equals(Object)boolean
+ hashCode()int
+ implies(java.security.Permission)boolean
+ new(String)
+ new(String,String)
+ newPermissionCollection()java.security.PermissionCollection
+class javax.management.MBeanTrustPermission java.security.BasicPermission
+ new(String)
+ new(String,String)
+annotation javax.management.MXBean java.lang.annotation.Annotation
+ abstract value()boolean
+class javax.management.MalformedObjectNameException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.NotCompliantMBeanException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.Notification java.util.EventObject
+ getMessage()String
+ getSequenceNumber()long
+ getTimeStamp()long
+ getType()String
+ getUserData()Object
+ new(String,Object,long)
+ new(String,Object,long,String)
+ new(String,Object,long,long)
+ new(String,Object,long,long,String)
+ setSequenceNumber(long)void
+ setSource(Object)void
+ setTimeStamp(long)void
+ setUserData(Object)void
+ source Object
+ toString()String
+interface javax.management.NotificationBroadcaster
+ abstract addNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ abstract getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ abstract removeNotificationListener(javax.management.NotificationListener)void
+class javax.management.NotificationBroadcasterSupport javax.management.NotificationEmitter
+ addNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ handleNotification(javax.management.NotificationListener,javax.management.Notification,Object)void
+ new()
+ new(java.util.concurrent.Executor)
+ new(java.util.concurrent.Executor,javax.management.MBeanNotificationInfo...)
+ new(javax.management.MBeanNotificationInfo...)
+ removeNotificationListener(javax.management.NotificationListener)void
+ removeNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ sendNotification(javax.management.Notification)void
+interface javax.management.NotificationEmitter javax.management.NotificationBroadcaster
+ abstract removeNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+interface javax.management.NotificationFilter java.io.Serializable
+ abstract isNotificationEnabled(javax.management.Notification)boolean
+class javax.management.NotificationFilterSupport javax.management.NotificationFilter
+ disableAllTypes()void
+ disableType(String)void
+ enableType(String)void
+ getEnabledTypes()java.util.Vector<String>
+ isNotificationEnabled(javax.management.Notification)boolean
+ new()
+interface javax.management.NotificationListener java.util.EventListener
+ abstract handleNotification(javax.management.Notification,Object)void
+class javax.management.ObjectInstance java.io.Serializable
+ equals(Object)boolean
+ getClassName()String
+ getObjectName()javax.management.ObjectName
+ hashCode()int
+ new(String,String)
+ new(javax.management.ObjectName,String)
+ toString()String
+class javax.management.ObjectName Comparable<javax.management.ObjectName> javax.management.QueryExp
+ apply(javax.management.ObjectName)boolean
+ compareTo(javax.management.ObjectName)int
+ equals(Object)boolean
+ getCanonicalKeyPropertyListString()String
+ getCanonicalName()String
+ getDomain()String
+ getKeyProperty(String)String
+ getKeyPropertyList()java.util.Hashtable<String,String>
+ getKeyPropertyListString()String
+ hashCode()int
+ isDomainPattern()boolean
+ isPattern()boolean
+ isPropertyListPattern()boolean
+ isPropertyPattern()boolean
+ isPropertyValuePattern()boolean
+ isPropertyValuePattern(String)boolean
+ new(String)
+ new(String,String,String)
+ new(String,java.util.Hashtable<String,String>)
+ setMBeanServer(javax.management.MBeanServer)void
+ static WILDCARD javax.management.ObjectName
+ static getInstance(String)javax.management.ObjectName
+ static getInstance(String,String,String)javax.management.ObjectName
+ static getInstance(String,java.util.Hashtable<String,String>)javax.management.ObjectName
+ static getInstance(javax.management.ObjectName)javax.management.ObjectName
+ static quote(String)String
+ static unquote(String)String
+ toString()String
+class javax.management.OperationsException javax.management.JMException
+ new()
+ new(String)
+interface javax.management.PersistentMBean
+ abstract load()void
+ abstract store()void
+class javax.management.Query
+ new()
+ static DIV int
+ static EQ int
+ static GE int
+ static GT int
+ static LE int
+ static LT int
+ static MINUS int
+ static PLUS int
+ static TIMES int
+ static and(javax.management.QueryExp,javax.management.QueryExp)javax.management.QueryExp
+ static anySubString(javax.management.AttributeValueExp,javax.management.StringValueExp)javax.management.QueryExp
+ static attr(String)javax.management.AttributeValueExp
+ static attr(String,String)javax.management.AttributeValueExp
+ static between(javax.management.ValueExp,javax.management.ValueExp,javax.management.ValueExp)javax.management.QueryExp
+ static classattr()javax.management.AttributeValueExp
+ static div(javax.management.ValueExp,javax.management.ValueExp)javax.management.ValueExp
+ static eq(javax.management.ValueExp,javax.management.ValueExp)javax.management.QueryExp
+ static finalSubString(javax.management.AttributeValueExp,javax.management.StringValueExp)javax.management.QueryExp
+ static geq(javax.management.ValueExp,javax.management.ValueExp)javax.management.QueryExp
+ static gt(javax.management.ValueExp,javax.management.ValueExp)javax.management.QueryExp
+ static in(javax.management.ValueExp,javax.management.ValueExp[])javax.management.QueryExp
+ static initialSubString(javax.management.AttributeValueExp,javax.management.StringValueExp)javax.management.QueryExp
+ static isInstanceOf(javax.management.StringValueExp)javax.management.QueryExp
+ static leq(javax.management.ValueExp,javax.management.ValueExp)javax.management.QueryExp
+ static lt(javax.management.ValueExp,javax.management.ValueExp)javax.management.QueryExp
+ static match(javax.management.AttributeValueExp,javax.management.StringValueExp)javax.management.QueryExp
+ static minus(javax.management.ValueExp,javax.management.ValueExp)javax.management.ValueExp
+ static not(javax.management.QueryExp)javax.management.QueryExp
+ static or(javax.management.QueryExp,javax.management.QueryExp)javax.management.QueryExp
+ static plus(javax.management.ValueExp,javax.management.ValueExp)javax.management.ValueExp
+ static times(javax.management.ValueExp,javax.management.ValueExp)javax.management.ValueExp
+ static value(Number)javax.management.ValueExp
+ static value(String)javax.management.StringValueExp
+ static value(boolean)javax.management.ValueExp
+ static value(double)javax.management.ValueExp
+ static value(float)javax.management.ValueExp
+ static value(int)javax.management.ValueExp
+ static value(long)javax.management.ValueExp
+abstract javax.management.QueryEval java.io.Serializable
+ new()
+ setMBeanServer(javax.management.MBeanServer)void
+ static getMBeanServer()javax.management.MBeanServer
+interface javax.management.QueryExp java.io.Serializable
+ abstract apply(javax.management.ObjectName)boolean
+ abstract setMBeanServer(javax.management.MBeanServer)void
+class javax.management.ReflectionException javax.management.JMException
+ getCause()Throwable
+ getTargetException()Exception
+ new(Exception)
+ new(Exception,String)
+class javax.management.RuntimeErrorException javax.management.JMRuntimeException
+ getCause()Throwable
+ getTargetError()Error
+ new(Error)
+ new(Error,String)
+class javax.management.RuntimeMBeanException javax.management.JMRuntimeException
+ getCause()Throwable
+ getTargetException()RuntimeException
+ new(RuntimeException)
+ new(RuntimeException,String)
+class javax.management.RuntimeOperationsException javax.management.JMRuntimeException
+ getCause()Throwable
+ getTargetException()RuntimeException
+ new(RuntimeException)
+ new(RuntimeException,String)
+class javax.management.ServiceNotFoundException javax.management.OperationsException
+ new()
+ new(String)
+class javax.management.StandardEmitterMBean javax.management.StandardMBean javax.management.NotificationEmitter
+ addNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ new(Class<?>,boolean,javax.management.NotificationEmitter)
+ new(Class<?>,javax.management.NotificationEmitter)
+ new(T,Class<T>,boolean,javax.management.NotificationEmitter)
+ new(T,Class<T>,javax.management.NotificationEmitter)
+ removeNotificationListener(javax.management.NotificationListener)void
+ removeNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ sendNotification(javax.management.Notification)void
+class javax.management.StandardMBean javax.management.DynamicMBean javax.management.MBeanRegistration
+ cacheMBeanInfo(javax.management.MBeanInfo)void
+ getAttribute(String)Object
+ getAttributes(String[])javax.management.AttributeList
+ getCachedMBeanInfo()javax.management.MBeanInfo
+ getClassName(javax.management.MBeanInfo)String
+ getConstructors(javax.management.MBeanConstructorInfo[],Object)javax.management.MBeanConstructorInfo[]
+ getDescription(javax.management.MBeanAttributeInfo)String
+ getDescription(javax.management.MBeanConstructorInfo)String
+ getDescription(javax.management.MBeanConstructorInfo,javax.management.MBeanParameterInfo,int)String
+ getDescription(javax.management.MBeanFeatureInfo)String
+ getDescription(javax.management.MBeanInfo)String
+ getDescription(javax.management.MBeanOperationInfo)String
+ getDescription(javax.management.MBeanOperationInfo,javax.management.MBeanParameterInfo,int)String
+ getImpact(javax.management.MBeanOperationInfo)int
+ getImplementation()Object
+ getImplementationClass()Class<?>
+ getMBeanInfo()javax.management.MBeanInfo
+ getMBeanInterface()Class<?>
+ getParameterName(javax.management.MBeanConstructorInfo,javax.management.MBeanParameterInfo,int)String
+ getParameterName(javax.management.MBeanOperationInfo,javax.management.MBeanParameterInfo,int)String
+ invoke(String,Object[],String[])Object
+ new(Class<?>)
+ new(Class<?>,boolean)
+ new(T,Class<T>)
+ new(T,Class<T>,boolean)
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ setAttribute(javax.management.Attribute)void
+ setAttributes(javax.management.AttributeList)javax.management.AttributeList
+ setImplementation(Object)void
+class javax.management.StringValueExp javax.management.ValueExp
+ apply(javax.management.ObjectName)javax.management.ValueExp
+ getValue()String
+ new()
+ new(String)
+ setMBeanServer(javax.management.MBeanServer)void
+ toString()String
+interface javax.management.ValueExp java.io.Serializable
+ abstract apply(javax.management.ObjectName)javax.management.ValueExp
+ abstract setMBeanServer(javax.management.MBeanServer)void
+interface javax.management.loading.ClassLoaderRepository
+ abstract loadClass(String)Class<?>
+ abstract loadClassBefore(ClassLoader,String)Class<?>
+ abstract loadClassWithout(ClassLoader,String)Class<?>
+class javax.management.loading.DefaultLoaderRepository
+ new()
+ static loadClass(String)Class<?>
+ static loadClassWithout(ClassLoader,String)Class<?>
+interface javax.management.loading.PrivateClassLoader
+class javax.management.modelmbean.DescriptorSupport javax.management.Descriptor
+ clone()Object
+ equals(Object)boolean
+ getFieldNames()String[]
+ getFieldValue(String)Object
+ getFieldValues(String...)Object[]
+ getFields()String[]
+ hashCode()int
+ isValid()boolean
+ new()
+ new(String)
+ new(String...)
+ new(String[],Object[])
+ new(int)
+ new(javax.management.modelmbean.DescriptorSupport)
+ removeField(String)void
+ setField(String,Object)void
+ setFields(String[],Object[])void
+ toString()String
+ toXMLString()String
+class javax.management.modelmbean.InvalidTargetObjectTypeException Exception
+ new()
+ new(Exception,String)
+ new(String)
+interface javax.management.modelmbean.ModelMBean javax.management.DynamicMBean javax.management.PersistentMBean javax.management.modelmbean.ModelMBeanNotificationBroadcaster
+ abstract setManagedResource(Object,String)void
+ abstract setModelMBeanInfo(javax.management.modelmbean.ModelMBeanInfo)void
+class javax.management.modelmbean.ModelMBeanAttributeInfo javax.management.MBeanAttributeInfo javax.management.DescriptorAccess
+ clone()Object
+ getDescriptor()javax.management.Descriptor
+ new(String,String,String,boolean,boolean,boolean)
+ new(String,String,String,boolean,boolean,boolean,javax.management.Descriptor)
+ new(String,String,java.lang.reflect.Method,java.lang.reflect.Method)
+ new(String,String,java.lang.reflect.Method,java.lang.reflect.Method,javax.management.Descriptor)
+ new(javax.management.modelmbean.ModelMBeanAttributeInfo)
+ setDescriptor(javax.management.Descriptor)void
+ toString()String
+class javax.management.modelmbean.ModelMBeanConstructorInfo javax.management.MBeanConstructorInfo javax.management.DescriptorAccess
+ clone()Object
+ getDescriptor()javax.management.Descriptor
+ new(String,String,javax.management.MBeanParameterInfo[])
+ new(String,String,javax.management.MBeanParameterInfo[],javax.management.Descriptor)
+ new(String,java.lang.reflect.Constructor<?>)
+ new(String,java.lang.reflect.Constructor<?>,javax.management.Descriptor)
+ setDescriptor(javax.management.Descriptor)void
+ toString()String
+interface javax.management.modelmbean.ModelMBeanInfo
+ abstract clone()Object
+ abstract getAttribute(String)javax.management.modelmbean.ModelMBeanAttributeInfo
+ abstract getAttributes()javax.management.MBeanAttributeInfo[]
+ abstract getClassName()String
+ abstract getConstructors()javax.management.MBeanConstructorInfo[]
+ abstract getDescription()String
+ abstract getDescriptor(String,String)javax.management.Descriptor
+ abstract getDescriptors(String)javax.management.Descriptor[]
+ abstract getMBeanDescriptor()javax.management.Descriptor
+ abstract getNotification(String)javax.management.modelmbean.ModelMBeanNotificationInfo
+ abstract getNotifications()javax.management.MBeanNotificationInfo[]
+ abstract getOperation(String)javax.management.modelmbean.ModelMBeanOperationInfo
+ abstract getOperations()javax.management.MBeanOperationInfo[]
+ abstract setDescriptor(javax.management.Descriptor,String)void
+ abstract setDescriptors(javax.management.Descriptor[])void
+ abstract setMBeanDescriptor(javax.management.Descriptor)void
+class javax.management.modelmbean.ModelMBeanInfoSupport javax.management.MBeanInfo javax.management.modelmbean.ModelMBeanInfo
+ clone()Object
+ getAttribute(String)javax.management.modelmbean.ModelMBeanAttributeInfo
+ getConstructor(String)javax.management.modelmbean.ModelMBeanConstructorInfo
+ getDescriptor()javax.management.Descriptor
+ getDescriptor(String)javax.management.Descriptor
+ getDescriptor(String,String)javax.management.Descriptor
+ getDescriptors(String)javax.management.Descriptor[]
+ getMBeanDescriptor()javax.management.Descriptor
+ getNotification(String)javax.management.modelmbean.ModelMBeanNotificationInfo
+ getOperation(String)javax.management.modelmbean.ModelMBeanOperationInfo
+ new(String,String,javax.management.modelmbean.ModelMBeanAttributeInfo[],javax.management.modelmbean.ModelMBeanConstructorInfo[],javax.management.modelmbean.ModelMBeanOperationInfo[],javax.management.modelmbean.ModelMBeanNotificationInfo[])
+ new(String,String,javax.management.modelmbean.ModelMBeanAttributeInfo[],javax.management.modelmbean.ModelMBeanConstructorInfo[],javax.management.modelmbean.ModelMBeanOperationInfo[],javax.management.modelmbean.ModelMBeanNotificationInfo[],javax.management.Descriptor)
+ new(javax.management.modelmbean.ModelMBeanInfo)
+ setDescriptor(javax.management.Descriptor,String)void
+ setDescriptors(javax.management.Descriptor[])void
+ setMBeanDescriptor(javax.management.Descriptor)void
+interface javax.management.modelmbean.ModelMBeanNotificationBroadcaster javax.management.NotificationBroadcaster
+ abstract addAttributeChangeNotificationListener(javax.management.NotificationListener,String,Object)void
+ abstract removeAttributeChangeNotificationListener(javax.management.NotificationListener,String)void
+ abstract sendAttributeChangeNotification(javax.management.Attribute,javax.management.Attribute)void
+ abstract sendAttributeChangeNotification(javax.management.AttributeChangeNotification)void
+ abstract sendNotification(String)void
+ abstract sendNotification(javax.management.Notification)void
+class javax.management.modelmbean.ModelMBeanNotificationInfo javax.management.MBeanNotificationInfo javax.management.DescriptorAccess
+ clone()Object
+ getDescriptor()javax.management.Descriptor
+ new(String[],String,String)
+ new(String[],String,String,javax.management.Descriptor)
+ new(javax.management.modelmbean.ModelMBeanNotificationInfo)
+ setDescriptor(javax.management.Descriptor)void
+ toString()String
+class javax.management.modelmbean.ModelMBeanOperationInfo javax.management.MBeanOperationInfo javax.management.DescriptorAccess
+ clone()Object
+ getDescriptor()javax.management.Descriptor
+ new(String,String,javax.management.MBeanParameterInfo[],String,int)
+ new(String,String,javax.management.MBeanParameterInfo[],String,int,javax.management.Descriptor)
+ new(String,java.lang.reflect.Method)
+ new(String,java.lang.reflect.Method,javax.management.Descriptor)
+ new(javax.management.modelmbean.ModelMBeanOperationInfo)
+ setDescriptor(javax.management.Descriptor)void
+ toString()String
+class javax.management.modelmbean.RequiredModelMBean javax.management.modelmbean.ModelMBean javax.management.MBeanRegistration javax.management.NotificationEmitter
+ addAttributeChangeNotificationListener(javax.management.NotificationListener,String,Object)void
+ addNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ getAttribute(String)Object
+ getAttributes(String[])javax.management.AttributeList
+ getClassLoaderRepository()javax.management.loading.ClassLoaderRepository
+ getMBeanInfo()javax.management.MBeanInfo
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ invoke(String,Object[],String[])Object
+ load()void
+ new()
+ new(javax.management.modelmbean.ModelMBeanInfo)
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ removeAttributeChangeNotificationListener(javax.management.NotificationListener,String)void
+ removeNotificationListener(javax.management.NotificationListener)void
+ removeNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ sendAttributeChangeNotification(javax.management.Attribute,javax.management.Attribute)void
+ sendAttributeChangeNotification(javax.management.AttributeChangeNotification)void
+ sendNotification(String)void
+ sendNotification(javax.management.Notification)void
+ setAttribute(javax.management.Attribute)void
+ setAttributes(javax.management.AttributeList)javax.management.AttributeList
+ setManagedResource(Object,String)void
+ setModelMBeanInfo(javax.management.modelmbean.ModelMBeanInfo)void
+ store()void
+class javax.management.modelmbean.XMLParseException Exception
+ new()
+ new(Exception,String)
+ new(String)
+class javax.management.monitor.CounterMonitor javax.management.monitor.Monitor javax.management.monitor.CounterMonitorMBean
+ getDerivedGauge()Number
+ getDerivedGauge(javax.management.ObjectName)Number
+ getDerivedGaugeTimeStamp()long
+ getDerivedGaugeTimeStamp(javax.management.ObjectName)long
+ getDifferenceMode()boolean
+ getInitThreshold()Number
+ getModulus()Number
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ getNotify()boolean
+ getOffset()Number
+ getThreshold()Number
+ getThreshold(javax.management.ObjectName)Number
+ new()
+ setDifferenceMode(boolean)void
+ setInitThreshold(Number)void
+ setModulus(Number)void
+ setNotify(boolean)void
+ setOffset(Number)void
+ setThreshold(Number)void
+ start()void
+ stop()void
+interface javax.management.monitor.CounterMonitorMBean javax.management.monitor.MonitorMBean
+ abstract getDerivedGauge()Number
+ abstract getDerivedGauge(javax.management.ObjectName)Number
+ abstract getDerivedGaugeTimeStamp()long
+ abstract getDerivedGaugeTimeStamp(javax.management.ObjectName)long
+ abstract getDifferenceMode()boolean
+ abstract getInitThreshold()Number
+ abstract getModulus()Number
+ abstract getNotify()boolean
+ abstract getOffset()Number
+ abstract getThreshold()Number
+ abstract getThreshold(javax.management.ObjectName)Number
+ abstract setDifferenceMode(boolean)void
+ abstract setInitThreshold(Number)void
+ abstract setModulus(Number)void
+ abstract setNotify(boolean)void
+ abstract setOffset(Number)void
+ abstract setThreshold(Number)void
+class javax.management.monitor.GaugeMonitor javax.management.monitor.Monitor javax.management.monitor.GaugeMonitorMBean
+ getDerivedGauge()Number
+ getDerivedGauge(javax.management.ObjectName)Number
+ getDerivedGaugeTimeStamp()long
+ getDerivedGaugeTimeStamp(javax.management.ObjectName)long
+ getDifferenceMode()boolean
+ getHighThreshold()Number
+ getLowThreshold()Number
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ getNotifyHigh()boolean
+ getNotifyLow()boolean
+ new()
+ setDifferenceMode(boolean)void
+ setNotifyHigh(boolean)void
+ setNotifyLow(boolean)void
+ setThresholds(Number,Number)void
+ start()void
+ stop()void
+interface javax.management.monitor.GaugeMonitorMBean javax.management.monitor.MonitorMBean
+ abstract getDerivedGauge()Number
+ abstract getDerivedGauge(javax.management.ObjectName)Number
+ abstract getDerivedGaugeTimeStamp()long
+ abstract getDerivedGaugeTimeStamp(javax.management.ObjectName)long
+ abstract getDifferenceMode()boolean
+ abstract getHighThreshold()Number
+ abstract getLowThreshold()Number
+ abstract getNotifyHigh()boolean
+ abstract getNotifyLow()boolean
+ abstract setDifferenceMode(boolean)void
+ abstract setNotifyHigh(boolean)void
+ abstract setNotifyLow(boolean)void
+ abstract setThresholds(Number,Number)void
+abstract javax.management.monitor.Monitor javax.management.NotificationBroadcasterSupport javax.management.monitor.MonitorMBean javax.management.MBeanRegistration
+ addObservedObject(javax.management.ObjectName)void
+ alreadyNotified int
+ alreadyNotifieds int[]
+ containsObservedObject(javax.management.ObjectName)boolean
+ dbgTag String
+ elementCount int
+ getGranularityPeriod()long
+ getObservedAttribute()String
+ getObservedObject()javax.management.ObjectName
+ getObservedObjects()javax.management.ObjectName[]
+ isActive()boolean
+ new()
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ removeObservedObject(javax.management.ObjectName)void
+ server javax.management.MBeanServer
+ setGranularityPeriod(long)void
+ setObservedAttribute(String)void
+ setObservedObject(javax.management.ObjectName)void
+ start()void
+ static OBSERVED_ATTRIBUTE_ERROR_NOTIFIED int
+ static OBSERVED_ATTRIBUTE_TYPE_ERROR_NOTIFIED int
+ static OBSERVED_OBJECT_ERROR_NOTIFIED int
+ static RESET_FLAGS_ALREADY_NOTIFIED int
+ static RUNTIME_ERROR_NOTIFIED int
+ static capacityIncrement int
+ stop()void
+interface javax.management.monitor.MonitorMBean
+ abstract addObservedObject(javax.management.ObjectName)void
+ abstract containsObservedObject(javax.management.ObjectName)boolean
+ abstract getGranularityPeriod()long
+ abstract getObservedAttribute()String
+ abstract getObservedObject()javax.management.ObjectName
+ abstract getObservedObjects()javax.management.ObjectName[]
+ abstract isActive()boolean
+ abstract removeObservedObject(javax.management.ObjectName)void
+ abstract setGranularityPeriod(long)void
+ abstract setObservedAttribute(String)void
+ abstract setObservedObject(javax.management.ObjectName)void
+ abstract start()void
+ abstract stop()void
+class javax.management.monitor.MonitorNotification javax.management.Notification
+ getDerivedGauge()Object
+ getObservedAttribute()String
+ getObservedObject()javax.management.ObjectName
+ getTrigger()Object
+ static OBSERVED_ATTRIBUTE_ERROR String
+ static OBSERVED_ATTRIBUTE_TYPE_ERROR String
+ static OBSERVED_OBJECT_ERROR String
+ static RUNTIME_ERROR String
+ static STRING_TO_COMPARE_VALUE_DIFFERED String
+ static STRING_TO_COMPARE_VALUE_MATCHED String
+ static THRESHOLD_ERROR String
+ static THRESHOLD_HIGH_VALUE_EXCEEDED String
+ static THRESHOLD_LOW_VALUE_EXCEEDED String
+ static THRESHOLD_VALUE_EXCEEDED String
+class javax.management.monitor.MonitorSettingException javax.management.JMRuntimeException
+ new()
+ new(String)
+class javax.management.monitor.StringMonitor javax.management.monitor.Monitor javax.management.monitor.StringMonitorMBean
+ getDerivedGauge()String
+ getDerivedGauge(javax.management.ObjectName)String
+ getDerivedGaugeTimeStamp()long
+ getDerivedGaugeTimeStamp(javax.management.ObjectName)long
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ getNotifyDiffer()boolean
+ getNotifyMatch()boolean
+ getStringToCompare()String
+ new()
+ setNotifyDiffer(boolean)void
+ setNotifyMatch(boolean)void
+ setStringToCompare(String)void
+ start()void
+ stop()void
+interface javax.management.monitor.StringMonitorMBean javax.management.monitor.MonitorMBean
+ abstract getDerivedGauge()String
+ abstract getDerivedGauge(javax.management.ObjectName)String
+ abstract getDerivedGaugeTimeStamp()long
+ abstract getDerivedGaugeTimeStamp(javax.management.ObjectName)long
+ abstract getNotifyDiffer()boolean
+ abstract getNotifyMatch()boolean
+ abstract getStringToCompare()String
+ abstract setNotifyDiffer(boolean)void
+ abstract setNotifyMatch(boolean)void
+ abstract setStringToCompare(String)void
+class javax.management.openmbean.ArrayType<T> javax.management.openmbean.OpenType<T>
+ equals(Object)boolean
+ getDimension()int
+ getElementOpenType()javax.management.openmbean.OpenType<?>
+ hashCode()int
+ isPrimitiveArray()boolean
+ isValue(Object)boolean
+ new(int,javax.management.openmbean.OpenType<?>)
+ new(javax.management.openmbean.SimpleType<?>,boolean)
+ static <E>getArrayType(javax.management.openmbean.OpenType<E>)javax.management.openmbean.ArrayType<E[]>
+ static <T>getPrimitiveArrayType(Class<T>)javax.management.openmbean.ArrayType<T>
+ toString()String
+interface javax.management.openmbean.CompositeData
+ abstract containsKey(String)boolean
+ abstract containsValue(Object)boolean
+ abstract equals(Object)boolean
+ abstract get(String)Object
+ abstract getAll(String[])Object[]
+ abstract getCompositeType()javax.management.openmbean.CompositeType
+ abstract hashCode()int
+ abstract toString()String
+ abstract values()java.util.Collection<?>
+class javax.management.openmbean.CompositeDataInvocationHandler java.lang.reflect.InvocationHandler
+ getCompositeData()javax.management.openmbean.CompositeData
+ invoke(Object,java.lang.reflect.Method,Object[])Object
+ new(javax.management.openmbean.CompositeData)
+class javax.management.openmbean.CompositeDataSupport javax.management.openmbean.CompositeData java.io.Serializable
+ containsKey(String)boolean
+ containsValue(Object)boolean
+ equals(Object)boolean
+ get(String)Object
+ getAll(String[])Object[]
+ getCompositeType()javax.management.openmbean.CompositeType
+ hashCode()int
+ new(javax.management.openmbean.CompositeType,String[],Object[])
+ new(javax.management.openmbean.CompositeType,java.util.Map<String,?>)
+ toString()String
+ values()java.util.Collection<?>
+interface javax.management.openmbean.CompositeDataView
+ abstract toCompositeData(javax.management.openmbean.CompositeType)javax.management.openmbean.CompositeData
+class javax.management.openmbean.CompositeType javax.management.openmbean.OpenType<javax.management.openmbean.CompositeData>
+ containsKey(String)boolean
+ equals(Object)boolean
+ getDescription(String)String
+ getType(String)javax.management.openmbean.OpenType<?>
+ hashCode()int
+ isValue(Object)boolean
+ keySet()java.util.Set<String>
+ new(String,String,String[],String[],javax.management.openmbean.OpenType<?>[])
+ toString()String
+class javax.management.openmbean.InvalidKeyException IllegalArgumentException
+ new()
+ new(String)
+class javax.management.openmbean.InvalidOpenTypeException IllegalArgumentException
+ new()
+ new(String)
+class javax.management.openmbean.KeyAlreadyExistsException IllegalArgumentException
+ new()
+ new(String)
+class javax.management.openmbean.OpenDataException javax.management.JMException
+ new()
+ new(String)
+interface javax.management.openmbean.OpenMBeanAttributeInfo javax.management.openmbean.OpenMBeanParameterInfo
+ abstract equals(Object)boolean
+ abstract hashCode()int
+ abstract isIs()boolean
+ abstract isReadable()boolean
+ abstract isWritable()boolean
+ abstract toString()String
+class javax.management.openmbean.OpenMBeanAttributeInfoSupport javax.management.MBeanAttributeInfo javax.management.openmbean.OpenMBeanAttributeInfo
+ equals(Object)boolean
+ getDefaultValue()Object
+ getLegalValues()java.util.Set<?>
+ getMaxValue()Comparable<?>
+ getMinValue()Comparable<?>
+ getOpenType()javax.management.openmbean.OpenType<?>
+ hasDefaultValue()boolean
+ hasLegalValues()boolean
+ hasMaxValue()boolean
+ hasMinValue()boolean
+ hashCode()int
+ isValue(Object)boolean
+ new(String,String,javax.management.openmbean.OpenType<?>,boolean,boolean,boolean)
+ new(String,String,javax.management.openmbean.OpenType<?>,boolean,boolean,boolean,javax.management.Descriptor)
+ new(String,String,javax.management.openmbean.OpenType<T>,boolean,boolean,boolean,T)
+ new(String,String,javax.management.openmbean.OpenType<T>,boolean,boolean,boolean,T,Comparable<T>,Comparable<T>)
+ new(String,String,javax.management.openmbean.OpenType<T>,boolean,boolean,boolean,T,T[])
+ toString()String
+interface javax.management.openmbean.OpenMBeanConstructorInfo
+ abstract equals(Object)boolean
+ abstract getDescription()String
+ abstract getName()String
+ abstract getSignature()javax.management.MBeanParameterInfo[]
+ abstract hashCode()int
+ abstract toString()String
+class javax.management.openmbean.OpenMBeanConstructorInfoSupport javax.management.MBeanConstructorInfo javax.management.openmbean.OpenMBeanConstructorInfo
+ equals(Object)boolean
+ hashCode()int
+ new(String,String,javax.management.openmbean.OpenMBeanParameterInfo[])
+ new(String,String,javax.management.openmbean.OpenMBeanParameterInfo[],javax.management.Descriptor)
+ toString()String
+interface javax.management.openmbean.OpenMBeanInfo
+ abstract equals(Object)boolean
+ abstract getAttributes()javax.management.MBeanAttributeInfo[]
+ abstract getClassName()String
+ abstract getConstructors()javax.management.MBeanConstructorInfo[]
+ abstract getDescription()String
+ abstract getNotifications()javax.management.MBeanNotificationInfo[]
+ abstract getOperations()javax.management.MBeanOperationInfo[]
+ abstract hashCode()int
+ abstract toString()String
+class javax.management.openmbean.OpenMBeanInfoSupport javax.management.MBeanInfo javax.management.openmbean.OpenMBeanInfo
+ equals(Object)boolean
+ hashCode()int
+ new(String,String,javax.management.openmbean.OpenMBeanAttributeInfo[],javax.management.openmbean.OpenMBeanConstructorInfo[],javax.management.openmbean.OpenMBeanOperationInfo[],javax.management.MBeanNotificationInfo[])
+ new(String,String,javax.management.openmbean.OpenMBeanAttributeInfo[],javax.management.openmbean.OpenMBeanConstructorInfo[],javax.management.openmbean.OpenMBeanOperationInfo[],javax.management.MBeanNotificationInfo[],javax.management.Descriptor)
+ toString()String
+interface javax.management.openmbean.OpenMBeanOperationInfo
+ abstract equals(Object)boolean
+ abstract getDescription()String
+ abstract getImpact()int
+ abstract getName()String
+ abstract getReturnOpenType()javax.management.openmbean.OpenType<?>
+ abstract getReturnType()String
+ abstract getSignature()javax.management.MBeanParameterInfo[]
+ abstract hashCode()int
+ abstract toString()String
+class javax.management.openmbean.OpenMBeanOperationInfoSupport javax.management.MBeanOperationInfo javax.management.openmbean.OpenMBeanOperationInfo
+ equals(Object)boolean
+ getReturnOpenType()javax.management.openmbean.OpenType<?>
+ hashCode()int
+ new(String,String,javax.management.openmbean.OpenMBeanParameterInfo[],javax.management.openmbean.OpenType<?>,int)
+ new(String,String,javax.management.openmbean.OpenMBeanParameterInfo[],javax.management.openmbean.OpenType<?>,int,javax.management.Descriptor)
+ toString()String
+interface javax.management.openmbean.OpenMBeanParameterInfo
+ abstract equals(Object)boolean
+ abstract getDefaultValue()Object
+ abstract getDescription()String
+ abstract getLegalValues()java.util.Set<?>
+ abstract getMaxValue()Comparable<?>
+ abstract getMinValue()Comparable<?>
+ abstract getName()String
+ abstract getOpenType()javax.management.openmbean.OpenType<?>
+ abstract hasDefaultValue()boolean
+ abstract hasLegalValues()boolean
+ abstract hasMaxValue()boolean
+ abstract hasMinValue()boolean
+ abstract hashCode()int
+ abstract isValue(Object)boolean
+ abstract toString()String
+class javax.management.openmbean.OpenMBeanParameterInfoSupport javax.management.MBeanParameterInfo javax.management.openmbean.OpenMBeanParameterInfo
+ equals(Object)boolean
+ getDefaultValue()Object
+ getLegalValues()java.util.Set<?>
+ getMaxValue()Comparable<?>
+ getMinValue()Comparable<?>
+ getOpenType()javax.management.openmbean.OpenType<?>
+ hasDefaultValue()boolean
+ hasLegalValues()boolean
+ hasMaxValue()boolean
+ hasMinValue()boolean
+ hashCode()int
+ isValue(Object)boolean
+ new(String,String,javax.management.openmbean.OpenType<?>)
+ new(String,String,javax.management.openmbean.OpenType<?>,javax.management.Descriptor)
+ new(String,String,javax.management.openmbean.OpenType<T>,T)
+ new(String,String,javax.management.openmbean.OpenType<T>,T,Comparable<T>,Comparable<T>)
+ new(String,String,javax.management.openmbean.OpenType<T>,T,T[])
+ toString()String
+abstract javax.management.openmbean.OpenType<T> java.io.Serializable
+ equals(Object)boolean
+ getClassName()String
+ getDescription()String
+ getTypeName()String
+ hashCode()int
+ isArray()boolean
+ isValue(Object)boolean
+ new(String,String,String)
+ static ALLOWED_CLASSNAMES String[]
+ static ALLOWED_CLASSNAMES_LIST java.util.List<String>
+ toString()String
+class javax.management.openmbean.SimpleType<T> javax.management.openmbean.OpenType<T>
+ equals(Object)boolean
+ hashCode()int
+ isValue(Object)boolean
+ readResolve()Object
+ static BIGDECIMAL javax.management.openmbean.SimpleType<java.math.BigDecimal>
+ static BIGINTEGER javax.management.openmbean.SimpleType<java.math.BigInteger>
+ static BOOLEAN javax.management.openmbean.SimpleType<Boolean>
+ static BYTE javax.management.openmbean.SimpleType<Byte>
+ static CHARACTER javax.management.openmbean.SimpleType<Character>
+ static DATE javax.management.openmbean.SimpleType<java.util.Date>
+ static DOUBLE javax.management.openmbean.SimpleType<Double>
+ static FLOAT javax.management.openmbean.SimpleType<Float>
+ static INTEGER javax.management.openmbean.SimpleType<Integer>
+ static LONG javax.management.openmbean.SimpleType<Long>
+ static OBJECTNAME javax.management.openmbean.SimpleType<javax.management.ObjectName>
+ static SHORT javax.management.openmbean.SimpleType<Short>
+ static STRING javax.management.openmbean.SimpleType<String>
+ static VOID javax.management.openmbean.SimpleType<Void>
+ toString()String
+interface javax.management.openmbean.TabularData
+ abstract calculateIndex(javax.management.openmbean.CompositeData)Object[]
+ abstract clear()void
+ abstract containsKey(Object[])boolean
+ abstract containsValue(javax.management.openmbean.CompositeData)boolean
+ abstract equals(Object)boolean
+ abstract get(Object[])javax.management.openmbean.CompositeData
+ abstract getTabularType()javax.management.openmbean.TabularType
+ abstract hashCode()int
+ abstract isEmpty()boolean
+ abstract keySet()java.util.Set<?>
+ abstract put(javax.management.openmbean.CompositeData)void
+ abstract putAll(javax.management.openmbean.CompositeData[])void
+ abstract remove(Object[])javax.management.openmbean.CompositeData
+ abstract size()int
+ abstract toString()String
+ abstract values()java.util.Collection<?>
+class javax.management.openmbean.TabularDataSupport javax.management.openmbean.TabularData java.util.Map<Object,Object> Cloneable java.io.Serializable
+ calculateIndex(javax.management.openmbean.CompositeData)Object[]
+ clear()void
+ clone()Object
+ containsKey(Object)boolean
+ containsKey(Object[])boolean
+ containsValue(Object)boolean
+ containsValue(javax.management.openmbean.CompositeData)boolean
+ entrySet()java.util.Set<java.util.Map.Entry<Object,Object>>
+ equals(Object)boolean
+ get(Object)Object
+ get(Object[])javax.management.openmbean.CompositeData
+ getTabularType()javax.management.openmbean.TabularType
+ hashCode()int
+ isEmpty()boolean
+ keySet()java.util.Set<Object>
+ new(javax.management.openmbean.TabularType)
+ new(javax.management.openmbean.TabularType,int,float)
+ put(Object,Object)Object
+ put(javax.management.openmbean.CompositeData)void
+ putAll(java.util.Map<?,?>)void
+ putAll(javax.management.openmbean.CompositeData[])void
+ remove(Object)Object
+ remove(Object[])javax.management.openmbean.CompositeData
+ size()int
+ toString()String
+ values()java.util.Collection<Object>
+class javax.management.openmbean.TabularType javax.management.openmbean.OpenType<javax.management.openmbean.TabularData>
+ equals(Object)boolean
+ getIndexNames()java.util.List<String>
+ getRowType()javax.management.openmbean.CompositeType
+ hashCode()int
+ isValue(Object)boolean
+ new(String,String,javax.management.openmbean.CompositeType,String[])
+ toString()String
+class javax.management.relation.InvalidRelationIdException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.InvalidRelationServiceException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.InvalidRelationTypeException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.InvalidRoleInfoException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.InvalidRoleValueException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.MBeanServerNotificationFilter javax.management.NotificationFilterSupport
+ disableAllObjectNames()void
+ disableObjectName(javax.management.ObjectName)void
+ enableAllObjectNames()void
+ enableObjectName(javax.management.ObjectName)void
+ getDisabledObjectNames()java.util.Vector<javax.management.ObjectName>
+ getEnabledObjectNames()java.util.Vector<javax.management.ObjectName>
+ isNotificationEnabled(javax.management.Notification)boolean
+ new()
+interface javax.management.relation.Relation
+ abstract getAllRoles()javax.management.relation.RoleResult
+ abstract getReferencedMBeans()java.util.Map<javax.management.ObjectName,java.util.List<String>>
+ abstract getRelationId()String
+ abstract getRelationServiceName()javax.management.ObjectName
+ abstract getRelationTypeName()String
+ abstract getRole(String)java.util.List<javax.management.ObjectName>
+ abstract getRoleCardinality(String)Integer
+ abstract getRoles(String[])javax.management.relation.RoleResult
+ abstract handleMBeanUnregistration(javax.management.ObjectName,String)void
+ abstract retrieveAllRoles()javax.management.relation.RoleList
+ abstract setRole(javax.management.relation.Role)void
+ abstract setRoles(javax.management.relation.RoleList)javax.management.relation.RoleResult
+class javax.management.relation.RelationException javax.management.JMException
+ new()
+ new(String)
+class javax.management.relation.RelationNotFoundException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.RelationNotification javax.management.Notification
+ getMBeansToUnregister()java.util.List<javax.management.ObjectName>
+ getNewRoleValue()java.util.List<javax.management.ObjectName>
+ getObjectName()javax.management.ObjectName
+ getOldRoleValue()java.util.List<javax.management.ObjectName>
+ getRelationId()String
+ getRelationTypeName()String
+ getRoleName()String
+ new(String,Object,long,long,String,String,String,javax.management.ObjectName,String,java.util.List<javax.management.ObjectName>,java.util.List<javax.management.ObjectName>)
+ new(String,Object,long,long,String,String,String,javax.management.ObjectName,java.util.List<javax.management.ObjectName>)
+ static RELATION_BASIC_CREATION String
+ static RELATION_BASIC_REMOVAL String
+ static RELATION_BASIC_UPDATE String
+ static RELATION_MBEAN_CREATION String
+ static RELATION_MBEAN_REMOVAL String
+ static RELATION_MBEAN_UPDATE String
+class javax.management.relation.RelationService javax.management.NotificationBroadcasterSupport javax.management.relation.RelationServiceMBean javax.management.MBeanRegistration javax.management.NotificationListener
+ addRelation(javax.management.ObjectName)void
+ addRelationType(javax.management.relation.RelationType)void
+ checkRoleReading(String,String)Integer
+ checkRoleWriting(javax.management.relation.Role,String,Boolean)Integer
+ createRelation(String,String,javax.management.relation.RoleList)void
+ createRelationType(String,javax.management.relation.RoleInfo[])void
+ findAssociatedMBeans(javax.management.ObjectName,String,String)java.util.Map<javax.management.ObjectName,java.util.List<String>>
+ findReferencingRelations(javax.management.ObjectName,String,String)java.util.Map<String,java.util.List<String>>
+ findRelationsOfType(String)java.util.List<String>
+ getAllRelationIds()java.util.List<String>
+ getAllRelationTypeNames()java.util.List<String>
+ getAllRoles(String)javax.management.relation.RoleResult
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ getPurgeFlag()boolean
+ getReferencedMBeans(String)java.util.Map<javax.management.ObjectName,java.util.List<String>>
+ getRelationTypeName(String)String
+ getRole(String,String)java.util.List<javax.management.ObjectName>
+ getRoleCardinality(String,String)Integer
+ getRoleInfo(String,String)javax.management.relation.RoleInfo
+ getRoleInfos(String)java.util.List<javax.management.relation.RoleInfo>
+ getRoles(String,String[])javax.management.relation.RoleResult
+ handleNotification(javax.management.Notification,Object)void
+ hasRelation(String)Boolean
+ isActive()void
+ isRelation(javax.management.ObjectName)String
+ isRelationMBean(String)javax.management.ObjectName
+ new(boolean)
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ purgeRelations()void
+ removeRelation(String)void
+ removeRelationType(String)void
+ sendRelationCreationNotification(String)void
+ sendRelationRemovalNotification(String,java.util.List<javax.management.ObjectName>)void
+ sendRoleUpdateNotification(String,javax.management.relation.Role,java.util.List<javax.management.ObjectName>)void
+ setPurgeFlag(boolean)void
+ setRole(String,javax.management.relation.Role)void
+ setRoles(String,javax.management.relation.RoleList)javax.management.relation.RoleResult
+ updateRoleMap(String,javax.management.relation.Role,java.util.List<javax.management.ObjectName>)void
+interface javax.management.relation.RelationServiceMBean
+ abstract addRelation(javax.management.ObjectName)void
+ abstract addRelationType(javax.management.relation.RelationType)void
+ abstract checkRoleReading(String,String)Integer
+ abstract checkRoleWriting(javax.management.relation.Role,String,Boolean)Integer
+ abstract createRelation(String,String,javax.management.relation.RoleList)void
+ abstract createRelationType(String,javax.management.relation.RoleInfo[])void
+ abstract findAssociatedMBeans(javax.management.ObjectName,String,String)java.util.Map<javax.management.ObjectName,java.util.List<String>>
+ abstract findReferencingRelations(javax.management.ObjectName,String,String)java.util.Map<String,java.util.List<String>>
+ abstract findRelationsOfType(String)java.util.List<String>
+ abstract getAllRelationIds()java.util.List<String>
+ abstract getAllRelationTypeNames()java.util.List<String>
+ abstract getAllRoles(String)javax.management.relation.RoleResult
+ abstract getPurgeFlag()boolean
+ abstract getReferencedMBeans(String)java.util.Map<javax.management.ObjectName,java.util.List<String>>
+ abstract getRelationTypeName(String)String
+ abstract getRole(String,String)java.util.List<javax.management.ObjectName>
+ abstract getRoleCardinality(String,String)Integer
+ abstract getRoleInfo(String,String)javax.management.relation.RoleInfo
+ abstract getRoleInfos(String)java.util.List<javax.management.relation.RoleInfo>
+ abstract getRoles(String,String[])javax.management.relation.RoleResult
+ abstract hasRelation(String)Boolean
+ abstract isActive()void
+ abstract isRelation(javax.management.ObjectName)String
+ abstract isRelationMBean(String)javax.management.ObjectName
+ abstract purgeRelations()void
+ abstract removeRelation(String)void
+ abstract removeRelationType(String)void
+ abstract sendRelationCreationNotification(String)void
+ abstract sendRelationRemovalNotification(String,java.util.List<javax.management.ObjectName>)void
+ abstract sendRoleUpdateNotification(String,javax.management.relation.Role,java.util.List<javax.management.ObjectName>)void
+ abstract setPurgeFlag(boolean)void
+ abstract setRole(String,javax.management.relation.Role)void
+ abstract setRoles(String,javax.management.relation.RoleList)javax.management.relation.RoleResult
+ abstract updateRoleMap(String,javax.management.relation.Role,java.util.List<javax.management.ObjectName>)void
+class javax.management.relation.RelationServiceNotRegisteredException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.RelationSupport javax.management.relation.RelationSupportMBean javax.management.MBeanRegistration
+ getAllRoles()javax.management.relation.RoleResult
+ getReferencedMBeans()java.util.Map<javax.management.ObjectName,java.util.List<String>>
+ getRelationId()String
+ getRelationServiceName()javax.management.ObjectName
+ getRelationTypeName()String
+ getRole(String)java.util.List<javax.management.ObjectName>
+ getRoleCardinality(String)Integer
+ getRoles(String[])javax.management.relation.RoleResult
+ handleMBeanUnregistration(javax.management.ObjectName,String)void
+ isInRelationService()Boolean
+ new(String,javax.management.ObjectName,String,javax.management.relation.RoleList)
+ new(String,javax.management.ObjectName,javax.management.MBeanServer,String,javax.management.relation.RoleList)
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ retrieveAllRoles()javax.management.relation.RoleList
+ setRelationServiceManagementFlag(Boolean)void
+ setRole(javax.management.relation.Role)void
+ setRoles(javax.management.relation.RoleList)javax.management.relation.RoleResult
+interface javax.management.relation.RelationSupportMBean javax.management.relation.Relation
+ abstract isInRelationService()Boolean
+ abstract setRelationServiceManagementFlag(Boolean)void
+interface javax.management.relation.RelationType java.io.Serializable
+ abstract getRelationTypeName()String
+ abstract getRoleInfo(String)javax.management.relation.RoleInfo
+ abstract getRoleInfos()java.util.List<javax.management.relation.RoleInfo>
+class javax.management.relation.RelationTypeNotFoundException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.RelationTypeSupport javax.management.relation.RelationType
+ addRoleInfo(javax.management.relation.RoleInfo)void
+ getRelationTypeName()String
+ getRoleInfo(String)javax.management.relation.RoleInfo
+ getRoleInfos()java.util.List<javax.management.relation.RoleInfo>
+ new(String)
+ new(String,javax.management.relation.RoleInfo[])
+class javax.management.relation.Role java.io.Serializable
+ clone()Object
+ getRoleName()String
+ getRoleValue()java.util.List<javax.management.ObjectName>
+ new(String,java.util.List<javax.management.ObjectName>)
+ setRoleName(String)void
+ setRoleValue(java.util.List<javax.management.ObjectName>)void
+ static roleValueToString(java.util.List<javax.management.ObjectName>)String
+ toString()String
+class javax.management.relation.RoleInfo java.io.Serializable
+ checkMaxDegree(int)boolean
+ checkMinDegree(int)boolean
+ getDescription()String
+ getMaxDegree()int
+ getMinDegree()int
+ getName()String
+ getRefMBeanClassName()String
+ isReadable()boolean
+ isWritable()boolean
+ new(String,String)
+ new(String,String,boolean,boolean)
+ new(String,String,boolean,boolean,int,int,String)
+ new(javax.management.relation.RoleInfo)
+ static ROLE_CARDINALITY_INFINITY int
+ toString()String
+class javax.management.relation.RoleInfoNotFoundException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.RoleList java.util.ArrayList<Object>
+ add(Object)boolean
+ add(int,Object)void
+ add(int,javax.management.relation.Role)void
+ add(javax.management.relation.Role)void
+ addAll(int,java.util.Collection<?>)boolean
+ addAll(int,javax.management.relation.RoleList)boolean
+ addAll(java.util.Collection<?>)boolean
+ addAll(javax.management.relation.RoleList)boolean
+ asList()java.util.List<javax.management.relation.Role>
+ new()
+ new(int)
+ new(java.util.List<javax.management.relation.Role>)
+ set(int,Object)Object
+ set(int,javax.management.relation.Role)void
+class javax.management.relation.RoleNotFoundException javax.management.relation.RelationException
+ new()
+ new(String)
+class javax.management.relation.RoleResult java.io.Serializable
+ getRoles()javax.management.relation.RoleList
+ getRolesUnresolved()javax.management.relation.RoleUnresolvedList
+ new(javax.management.relation.RoleList,javax.management.relation.RoleUnresolvedList)
+ setRoles(javax.management.relation.RoleList)void
+ setRolesUnresolved(javax.management.relation.RoleUnresolvedList)void
+class javax.management.relation.RoleStatus
+ new()
+ static LESS_THAN_MIN_ROLE_DEGREE int
+ static MORE_THAN_MAX_ROLE_DEGREE int
+ static NO_ROLE_WITH_NAME int
+ static REF_MBEAN_NOT_REGISTERED int
+ static REF_MBEAN_OF_INCORRECT_CLASS int
+ static ROLE_NOT_READABLE int
+ static ROLE_NOT_WRITABLE int
+ static isRoleStatus(int)boolean
+class javax.management.relation.RoleUnresolved java.io.Serializable
+ clone()Object
+ getProblemType()int
+ getRoleName()String
+ getRoleValue()java.util.List<javax.management.ObjectName>
+ new(String,java.util.List<javax.management.ObjectName>,int)
+ setProblemType(int)void
+ setRoleName(String)void
+ setRoleValue(java.util.List<javax.management.ObjectName>)void
+ toString()String
+class javax.management.relation.RoleUnresolvedList java.util.ArrayList<Object>
+ add(Object)boolean
+ add(int,Object)void
+ add(int,javax.management.relation.RoleUnresolved)void
+ add(javax.management.relation.RoleUnresolved)void
+ addAll(int,java.util.Collection<?>)boolean
+ addAll(int,javax.management.relation.RoleUnresolvedList)boolean
+ addAll(java.util.Collection<?>)boolean
+ addAll(javax.management.relation.RoleUnresolvedList)boolean
+ asList()java.util.List<javax.management.relation.RoleUnresolved>
+ new()
+ new(int)
+ new(java.util.List<javax.management.relation.RoleUnresolved>)
+ set(int,Object)Object
+ set(int,javax.management.relation.RoleUnresolved)void
+interface javax.management.remote.JMXAddressable
+ abstract getAddress()javax.management.remote.JMXServiceURL
+interface javax.management.remote.JMXAuthenticator
+ abstract authenticate(Object)javax.security.auth.Subject
+class javax.management.remote.JMXConnectionNotification javax.management.Notification
+ getConnectionId()String
+ new(String,Object,String,long,String,Object)
+ static CLOSED String
+ static FAILED String
+ static NOTIFS_LOST String
+ static OPENED String
+interface javax.management.remote.JMXConnector java.io.Closeable
+ abstract addConnectionNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ abstract close()void
+ abstract connect()void
+ abstract connect(java.util.Map<String,?>)void
+ abstract getConnectionId()String
+ abstract getMBeanServerConnection()javax.management.MBeanServerConnection
+ abstract removeConnectionNotificationListener(javax.management.NotificationListener)void
+ abstract removeConnectionNotificationListener(javax.management.NotificationListener,javax.management.NotificationFilter,Object)void
+ getMBeanServerConnection(javax.security.auth.Subject)javax.management.MBeanServerConnection
+ static CREDENTIALS String
+class javax.management.remote.JMXConnectorFactory
+ static DEFAULT_CLASS_LOADER String
+ static PROTOCOL_PROVIDER_CLASS_LOADER String
+ static PROTOCOL_PROVIDER_PACKAGES String
+ static connect(javax.management.remote.JMXServiceURL)javax.management.remote.JMXConnector
+ static connect(javax.management.remote.JMXServiceURL,java.util.Map<String,?>)javax.management.remote.JMXConnector
+ static newJMXConnector(javax.management.remote.JMXServiceURL,java.util.Map<String,?>)javax.management.remote.JMXConnector
+interface javax.management.remote.JMXConnectorProvider
+ abstract newJMXConnector(javax.management.remote.JMXServiceURL,java.util.Map<String,?>)javax.management.remote.JMXConnector
+abstract javax.management.remote.JMXConnectorServer javax.management.NotificationBroadcasterSupport javax.management.remote.JMXConnectorServerMBean javax.management.MBeanRegistration javax.management.remote.JMXAddressable
+ connectionClosed(String,String,Object)void
+ connectionFailed(String,String,Object)void
+ connectionOpened(String,String,Object)void
+ getConnectionIds()String[]
+ getMBeanServer()javax.management.MBeanServer
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ new()
+ new(javax.management.MBeanServer)
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ setMBeanServerForwarder(javax.management.remote.MBeanServerForwarder)void
+ static AUTHENTICATOR String
+ toJMXConnector(java.util.Map<String,?>)javax.management.remote.JMXConnector
+class javax.management.remote.JMXConnectorServerFactory
+ static DEFAULT_CLASS_LOADER String
+ static DEFAULT_CLASS_LOADER_NAME String
+ static PROTOCOL_PROVIDER_CLASS_LOADER String
+ static PROTOCOL_PROVIDER_PACKAGES String
+ static newJMXConnectorServer(javax.management.remote.JMXServiceURL,java.util.Map<String,?>,javax.management.MBeanServer)javax.management.remote.JMXConnectorServer
+interface javax.management.remote.JMXConnectorServerMBean
+ abstract getAddress()javax.management.remote.JMXServiceURL
+ abstract getAttributes()java.util.Map<String,?>
+ abstract getConnectionIds()String[]
+ abstract isActive()boolean
+ abstract setMBeanServerForwarder(javax.management.remote.MBeanServerForwarder)void
+ abstract start()void
+ abstract stop()void
+ abstract toJMXConnector(java.util.Map<String,?>)javax.management.remote.JMXConnector
+interface javax.management.remote.JMXConnectorServerProvider
+ abstract newJMXConnectorServer(javax.management.remote.JMXServiceURL,java.util.Map<String,?>,javax.management.MBeanServer)javax.management.remote.JMXConnectorServer
+class javax.management.remote.JMXPrincipal java.security.Principal java.io.Serializable
+ equals(Object)boolean
+ getName()String
+ hashCode()int
+ new(String)
+ toString()String
+class javax.management.remote.JMXProviderException java.io.IOException
+ getCause()Throwable
+ new()
+ new(String)
+ new(String,Throwable)
+class javax.management.remote.JMXServerErrorException java.io.IOException
+ getCause()Throwable
+ new(String,Error)
+class javax.management.remote.JMXServiceURL java.io.Serializable
+ equals(Object)boolean
+ getHost()String
+ getPort()int
+ getProtocol()String
+ getURLPath()String
+ hashCode()int
+ new(String)
+ new(String,String,int)
+ new(String,String,int,String)
+ toString()String
+interface javax.management.remote.MBeanServerForwarder javax.management.MBeanServer
+ abstract getMBeanServer()javax.management.MBeanServer
+ abstract setMBeanServer(javax.management.MBeanServer)void
+class javax.management.remote.NotificationResult java.io.Serializable
+ getEarliestSequenceNumber()long
+ getNextSequenceNumber()long
+ getTargetedNotifications()javax.management.remote.TargetedNotification[]
+ new(long,long,javax.management.remote.TargetedNotification[])
+ toString()String
+class javax.management.remote.SubjectDelegationPermission java.security.BasicPermission
+ new(String)
+ new(String,String)
+class javax.management.remote.TargetedNotification java.io.Serializable
+ getListenerID()Integer
+ getNotification()javax.management.Notification
+ new(javax.management.Notification,Integer)
+ toString()String
+class javax.management.timer.Timer javax.management.NotificationBroadcasterSupport javax.management.timer.TimerMBean javax.management.MBeanRegistration
+ addNotification(String,String,Object,java.util.Date)Integer
+ addNotification(String,String,Object,java.util.Date,long)Integer
+ addNotification(String,String,Object,java.util.Date,long,long)Integer
+ addNotification(String,String,Object,java.util.Date,long,long,boolean)Integer
+ getAllNotificationIDs()java.util.Vector<Integer>
+ getDate(Integer)java.util.Date
+ getFixedRate(Integer)Boolean
+ getNbNotifications()int
+ getNbOccurences(Integer)Long
+ getNotificationIDs(String)java.util.Vector<Integer>
+ getNotificationInfo()javax.management.MBeanNotificationInfo[]
+ getNotificationMessage(Integer)String
+ getNotificationType(Integer)String
+ getNotificationUserData(Integer)Object
+ getPeriod(Integer)Long
+ getSendPastNotifications()boolean
+ isActive()boolean
+ isEmpty()boolean
+ new()
+ postDeregister()void
+ postRegister(Boolean)void
+ preDeregister()void
+ preRegister(javax.management.MBeanServer,javax.management.ObjectName)javax.management.ObjectName
+ removeAllNotifications()void
+ removeNotification(Integer)void
+ removeNotifications(String)void
+ setSendPastNotifications(boolean)void
+ start()void
+ static ONE_DAY long
+ static ONE_HOUR long
+ static ONE_MINUTE long
+ static ONE_SECOND long
+ static ONE_WEEK long
+ stop()void
+interface javax.management.timer.TimerMBean
+ abstract addNotification(String,String,Object,java.util.Date)Integer
+ abstract addNotification(String,String,Object,java.util.Date,long)Integer
+ abstract addNotification(String,String,Object,java.util.Date,long,long)Integer
+ abstract addNotification(String,String,Object,java.util.Date,long,long,boolean)Integer
+ abstract getAllNotificationIDs()java.util.Vector<Integer>
+ abstract getDate(Integer)java.util.Date
+ abstract getFixedRate(Integer)Boolean
+ abstract getNbNotifications()int
+ abstract getNbOccurences(Integer)Long
+ abstract getNotificationIDs(String)java.util.Vector<Integer>
+ abstract getNotificationMessage(Integer)String
+ abstract getNotificationType(Integer)String
+ abstract getNotificationUserData(Integer)Object
+ abstract getPeriod(Integer)Long
+ abstract getSendPastNotifications()boolean
+ abstract isActive()boolean
+ abstract isEmpty()boolean
+ abstract removeAllNotifications()void
+ abstract removeNotification(Integer)void
+ abstract removeNotifications(String)void
+ abstract setSendPastNotifications(boolean)void
+ abstract start()void
+ abstract stop()void
+class javax.management.timer.TimerNotification javax.management.Notification
+ getNotificationID()Integer
+ new(String,Object,long,long,String,Integer)
+abstract javax.net.ServerSocketFactory
+ createServerSocket()java.net.ServerSocket
+ createServerSocket(int)java.net.ServerSocket
+ createServerSocket(int,int)java.net.ServerSocket
+ createServerSocket(int,int,java.net.InetAddress)java.net.ServerSocket
+ new()
+ static getDefault()javax.net.ServerSocketFactory
+abstract javax.net.SocketFactory
+ createSocket()java.net.Socket
+ createSocket(String,int)java.net.Socket
+ createSocket(String,int,java.net.InetAddress,int)java.net.Socket
+ createSocket(java.net.InetAddress,int)java.net.Socket
+ createSocket(java.net.InetAddress,int,java.net.InetAddress,int)java.net.Socket
+ new()
+ static getDefault()javax.net.SocketFactory
+class javax.net.ssl.CertPathTrustManagerParameters javax.net.ssl.ManagerFactoryParameters
+ getParameters()java.security.cert.CertPathParameters
+ new(java.security.cert.CertPathParameters)
+abstract javax.net.ssl.ExtendedSSLSession javax.net.ssl.SSLSession
+ exportKeyingMaterialData(String,byte[],int)byte[]
+ exportKeyingMaterialKey(String,String,byte[],int)javax.crypto.SecretKey
+ getLocalSupportedSignatureAlgorithms()String[]
+ getPeerSupportedSignatureAlgorithms()String[]
+ getRequestedServerNames()java.util.List<javax.net.ssl.SNIServerName>
+ getStatusResponses()java.util.List<byte[]>
+ new()
+class javax.net.ssl.HandshakeCompletedEvent java.util.EventObject
+ getCipherSuite()String
+ getLocalCertificates()java.security.cert.Certificate[]
+ getLocalPrincipal()java.security.Principal
+ getPeerCertificateChain()javax.security.cert.X509Certificate[]
+ getPeerCertificates()java.security.cert.Certificate[]
+ getPeerPrincipal()java.security.Principal
+ getSession()javax.net.ssl.SSLSession
+ getSocket()javax.net.ssl.SSLSocket
+ new(javax.net.ssl.SSLSocket,javax.net.ssl.SSLSession)
+interface javax.net.ssl.HandshakeCompletedListener java.util.EventListener
+ abstract handshakeCompleted(javax.net.ssl.HandshakeCompletedEvent)void
+interface javax.net.ssl.HostnameVerifier
+ abstract verify(String,javax.net.ssl.SSLSession)boolean
+abstract javax.net.ssl.HttpsURLConnection java.net.HttpURLConnection
+ getCipherSuite()String
+ getHostnameVerifier()javax.net.ssl.HostnameVerifier
+ getLocalCertificates()java.security.cert.Certificate[]
+ getLocalPrincipal()java.security.Principal
+ getPeerPrincipal()java.security.Principal
+ getSSLSession()java.util.Optional<javax.net.ssl.SSLSession>
+ getSSLSocketFactory()javax.net.ssl.SSLSocketFactory
+ getServerCertificates()java.security.cert.Certificate[]
+ hostnameVerifier javax.net.ssl.HostnameVerifier
+ new(java.net.URL)
+ setHostnameVerifier(javax.net.ssl.HostnameVerifier)void
+ setSSLSocketFactory(javax.net.ssl.SSLSocketFactory)void
+ static getDefaultHostnameVerifier()javax.net.ssl.HostnameVerifier
+ static getDefaultSSLSocketFactory()javax.net.ssl.SSLSocketFactory
+ static setDefaultHostnameVerifier(javax.net.ssl.HostnameVerifier)void
+ static setDefaultSSLSocketFactory(javax.net.ssl.SSLSocketFactory)void
+interface javax.net.ssl.KeyManager
+class javax.net.ssl.KeyManagerFactory
+ getAlgorithm()String
+ getKeyManagers()javax.net.ssl.KeyManager[]
+ getProvider()java.security.Provider
+ init(java.security.KeyStore,char[])void
+ init(javax.net.ssl.ManagerFactoryParameters)void
+ new(javax.net.ssl.KeyManagerFactorySpi,java.security.Provider,String)
+ static getDefaultAlgorithm()String
+ static getInstance(String)javax.net.ssl.KeyManagerFactory
+ static getInstance(String,String)javax.net.ssl.KeyManagerFactory
+ static getInstance(String,java.security.Provider)javax.net.ssl.KeyManagerFactory
+abstract javax.net.ssl.KeyManagerFactorySpi
+ engineGetKeyManagers()javax.net.ssl.KeyManager[]
+ engineInit(java.security.KeyStore,char[])void
+ engineInit(javax.net.ssl.ManagerFactoryParameters)void
+ new()
+class javax.net.ssl.KeyStoreBuilderParameters javax.net.ssl.ManagerFactoryParameters
+ getParameters()java.util.List<java.security.KeyStore.Builder>
+ new(java.security.KeyStore.Builder)
+ new(java.util.List<java.security.KeyStore.Builder>)
+interface javax.net.ssl.ManagerFactoryParameters
+class javax.net.ssl.SNIHostName javax.net.ssl.SNIServerName
+ equals(Object)boolean
+ getAsciiName()String
+ hashCode()int
+ new(String)
+ new(byte[])
+ static createSNIMatcher(String)javax.net.ssl.SNIMatcher
+ toString()String
+abstract javax.net.ssl.SNIMatcher
+ getType()int
+ matches(javax.net.ssl.SNIServerName)boolean
+ new(int)
+abstract javax.net.ssl.SNIServerName
+ equals(Object)boolean
+ getEncoded()byte[]
+ getType()int
+ hashCode()int
+ new(int,byte[])
+ toString()String
+class javax.net.ssl.SSLContext
+ createSSLEngine()javax.net.ssl.SSLEngine
+ createSSLEngine(String,int)javax.net.ssl.SSLEngine
+ getClientSessionContext()javax.net.ssl.SSLSessionContext
+ getDefaultSSLParameters()javax.net.ssl.SSLParameters
+ getProtocol()String
+ getProvider()java.security.Provider
+ getServerSessionContext()javax.net.ssl.SSLSessionContext
+ getServerSocketFactory()javax.net.ssl.SSLServerSocketFactory
+ getSocketFactory()javax.net.ssl.SSLSocketFactory
+ getSupportedSSLParameters()javax.net.ssl.SSLParameters
+ init(javax.net.ssl.KeyManager[],javax.net.ssl.TrustManager[],java.security.SecureRandom)void
+ new(javax.net.ssl.SSLContextSpi,java.security.Provider,String)
+ static getDefault()javax.net.ssl.SSLContext
+ static getInstance(String)javax.net.ssl.SSLContext
+ static getInstance(String,String)javax.net.ssl.SSLContext
+ static getInstance(String,java.security.Provider)javax.net.ssl.SSLContext
+ static setDefault(javax.net.ssl.SSLContext)void
+abstract javax.net.ssl.SSLContextSpi
+ engineCreateSSLEngine()javax.net.ssl.SSLEngine
+ engineCreateSSLEngine(String,int)javax.net.ssl.SSLEngine
+ engineGetClientSessionContext()javax.net.ssl.SSLSessionContext
+ engineGetDefaultSSLParameters()javax.net.ssl.SSLParameters
+ engineGetServerSessionContext()javax.net.ssl.SSLSessionContext
+ engineGetServerSocketFactory()javax.net.ssl.SSLServerSocketFactory
+ engineGetSocketFactory()javax.net.ssl.SSLSocketFactory
+ engineGetSupportedSSLParameters()javax.net.ssl.SSLParameters
+ engineInit(javax.net.ssl.KeyManager[],javax.net.ssl.TrustManager[],java.security.SecureRandom)void
+ new()
+abstract javax.net.ssl.SSLEngine
+ beginHandshake()void
+ closeInbound()void
+ closeOutbound()void
+ getApplicationProtocol()String
+ getDelegatedTask()Runnable
+ getEnableSessionCreation()boolean
+ getEnabledCipherSuites()String[]
+ getEnabledProtocols()String[]
+ getHandshakeApplicationProtocol()String
+ getHandshakeApplicationProtocolSelector()java.util.function.BiFunction<javax.net.ssl.SSLEngine,java.util.List<String>,String>
+ getHandshakeSession()javax.net.ssl.SSLSession
+ getHandshakeStatus()javax.net.ssl.SSLEngineResult.HandshakeStatus
+ getNeedClientAuth()boolean
+ getPeerHost()String
+ getPeerPort()int
+ getSSLParameters()javax.net.ssl.SSLParameters
+ getSession()javax.net.ssl.SSLSession
+ getSupportedCipherSuites()String[]
+ getSupportedProtocols()String[]
+ getUseClientMode()boolean
+ getWantClientAuth()boolean
+ isInboundDone()boolean
+ isOutboundDone()boolean
+ new()
+ new(String,int)
+ setEnableSessionCreation(boolean)void
+ setEnabledCipherSuites(String[])void
+ setEnabledProtocols(String[])void
+ setHandshakeApplicationProtocolSelector(java.util.function.BiFunction<javax.net.ssl.SSLEngine,java.util.List<String>,String>)void
+ setNeedClientAuth(boolean)void
+ setSSLParameters(javax.net.ssl.SSLParameters)void
+ setUseClientMode(boolean)void
+ setWantClientAuth(boolean)void
+ unwrap(java.nio.ByteBuffer,java.nio.ByteBuffer)javax.net.ssl.SSLEngineResult
+ unwrap(java.nio.ByteBuffer,java.nio.ByteBuffer[])javax.net.ssl.SSLEngineResult
+ unwrap(java.nio.ByteBuffer,java.nio.ByteBuffer[],int,int)javax.net.ssl.SSLEngineResult
+ wrap(java.nio.ByteBuffer,java.nio.ByteBuffer)javax.net.ssl.SSLEngineResult
+ wrap(java.nio.ByteBuffer[],int,int,java.nio.ByteBuffer)javax.net.ssl.SSLEngineResult
+ wrap(java.nio.ByteBuffer[],java.nio.ByteBuffer)javax.net.ssl.SSLEngineResult
+class javax.net.ssl.SSLEngineResult
+ bytesConsumed()int
+ bytesProduced()int
+ getHandshakeStatus()javax.net.ssl.SSLEngineResult.HandshakeStatus
+ getStatus()javax.net.ssl.SSLEngineResult.Status
+ new(javax.net.ssl.SSLEngineResult.Status,javax.net.ssl.SSLEngineResult.HandshakeStatus,int,int)
+ new(javax.net.ssl.SSLEngineResult.Status,javax.net.ssl.SSLEngineResult.HandshakeStatus,int,int,long)
+ sequenceNumber()long
+ toString()String
+enum javax.net.ssl.SSLEngineResult.HandshakeStatus Enum<javax.net.ssl.SSLEngineResult.HandshakeStatus>
+ static FINISHED javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static NEED_TASK javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static NEED_UNWRAP javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static NEED_UNWRAP_AGAIN javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static NEED_WRAP javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static NOT_HANDSHAKING javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static valueOf(String)javax.net.ssl.SSLEngineResult.HandshakeStatus
+ static values()javax.net.ssl.SSLEngineResult.HandshakeStatus[]
+enum javax.net.ssl.SSLEngineResult.Status Enum<javax.net.ssl.SSLEngineResult.Status>
+ static BUFFER_OVERFLOW javax.net.ssl.SSLEngineResult.Status
+ static BUFFER_UNDERFLOW javax.net.ssl.SSLEngineResult.Status
+ static CLOSED javax.net.ssl.SSLEngineResult.Status
+ static OK javax.net.ssl.SSLEngineResult.Status
+ static valueOf(String)javax.net.ssl.SSLEngineResult.Status
+ static values()javax.net.ssl.SSLEngineResult.Status[]
+class javax.net.ssl.SSLException java.io.IOException
+ new(String)
+ new(String,Throwable)
+ new(Throwable)
+class javax.net.ssl.SSLHandshakeException javax.net.ssl.SSLException
+ new(String)
+ new(String,Throwable)
+class javax.net.ssl.SSLKeyException javax.net.ssl.SSLException
+ new(String)
+ new(String,Throwable)
+class javax.net.ssl.SSLParameters
+ getAlgorithmConstraints()java.security.AlgorithmConstraints
+ getApplicationProtocols()String[]
+ getCipherSuites()String[]
+ getEnableRetransmissions()boolean
+ getEndpointIdentificationAlgorithm()String
+ getMaximumPacketSize()int
+ getNamedGroups()String[]
+ getNeedClientAuth()boolean
+ getProtocols()String[]
+ getSNIMatchers()java.util.Collection<javax.net.ssl.SNIMatcher>
+ getServerNames()java.util.List<javax.net.ssl.SNIServerName>
+ getSignatureSchemes()String[]
+ getUseCipherSuitesOrder()boolean
+ getWantClientAuth()boolean
+ new()
+ new(String[])
+ new(String[],String[])
+ setAlgorithmConstraints(java.security.AlgorithmConstraints)void
+ setApplicationProtocols(String[])void
+ setCipherSuites(String[])void
+ setEnableRetransmissions(boolean)void
+ setEndpointIdentificationAlgorithm(String)void
+ setMaximumPacketSize(int)void
+ setNamedGroups(String[])void
+ setNeedClientAuth(boolean)void
+ setProtocols(String[])void
+ setSNIMatchers(java.util.Collection<javax.net.ssl.SNIMatcher>)void
+ setServerNames(java.util.List<javax.net.ssl.SNIServerName>)void
+ setSignatureSchemes(String[])void
+ setUseCipherSuitesOrder(boolean)void
+ setWantClientAuth(boolean)void
+class javax.net.ssl.SSLPeerUnverifiedException javax.net.ssl.SSLException
+ new(String)
+ new(String,Throwable)
+class javax.net.ssl.SSLPermission java.security.BasicPermission
+ new(String)
+ new(String,String)
+class javax.net.ssl.SSLProtocolException javax.net.ssl.SSLException
+ new(String)
+ new(String,Throwable)
+abstract javax.net.ssl.SSLServerSocket java.net.ServerSocket
+ getEnableSessionCreation()boolean
+ getEnabledCipherSuites()String[]
+ getEnabledProtocols()String[]
+ getNeedClientAuth()boolean
+ getSSLParameters()javax.net.ssl.SSLParameters
+ getSupportedCipherSuites()String[]
+ getSupportedProtocols()String[]
+ getUseClientMode()boolean
+ getWantClientAuth()boolean
+ new()
+ new(int)
+ new(int,int)
+ new(int,int,java.net.InetAddress)
+ setEnableSessionCreation(boolean)void
+ setEnabledCipherSuites(String[])void
+ setEnabledProtocols(String[])void
+ setNeedClientAuth(boolean)void
+ setSSLParameters(javax.net.ssl.SSLParameters)void
+ setUseClientMode(boolean)void
+ setWantClientAuth(boolean)void
+abstract javax.net.ssl.SSLServerSocketFactory javax.net.ServerSocketFactory
+ getDefaultCipherSuites()String[]
+ getSupportedCipherSuites()String[]
+ new()
+ static getDefault()javax.net.ServerSocketFactory
+interface javax.net.ssl.SSLSession
+ abstract getApplicationBufferSize()int
+ abstract getCipherSuite()String
+ abstract getCreationTime()long
+ abstract getId()byte[]
+ abstract getLastAccessedTime()long
+ abstract getLocalCertificates()java.security.cert.Certificate[]
+ abstract getLocalPrincipal()java.security.Principal
+ abstract getPacketBufferSize()int
+ abstract getPeerCertificates()java.security.cert.Certificate[]
+ abstract getPeerHost()String
+ abstract getPeerPort()int
+ abstract getPeerPrincipal()java.security.Principal
+ abstract getProtocol()String
+ abstract getSessionContext()javax.net.ssl.SSLSessionContext
+ abstract getValue(String)Object
+ abstract getValueNames()String[]
+ abstract invalidate()void
+ abstract isValid()boolean
+ abstract putValue(String,Object)void
+ abstract removeValue(String)void
+ getPeerCertificateChain()javax.security.cert.X509Certificate[]
+class javax.net.ssl.SSLSessionBindingEvent java.util.EventObject
+ getName()String
+ getSession()javax.net.ssl.SSLSession
+ new(javax.net.ssl.SSLSession,String)
+interface javax.net.ssl.SSLSessionBindingListener java.util.EventListener
+ abstract valueBound(javax.net.ssl.SSLSessionBindingEvent)void
+ abstract valueUnbound(javax.net.ssl.SSLSessionBindingEvent)void
+interface javax.net.ssl.SSLSessionContext
+ abstract getIds()java.util.Enumeration<byte[]>
+ abstract getSession(byte[])javax.net.ssl.SSLSession
+ abstract getSessionCacheSize()int
+ abstract getSessionTimeout()int
+ abstract setSessionCacheSize(int)void
+ abstract setSessionTimeout(int)void
+abstract javax.net.ssl.SSLSocket java.net.Socket
+ addHandshakeCompletedListener(javax.net.ssl.HandshakeCompletedListener)void
+ getApplicationProtocol()String
+ getEnableSessionCreation()boolean
+ getEnabledCipherSuites()String[]
+ getEnabledProtocols()String[]
+ getHandshakeApplicationProtocol()String
+ getHandshakeApplicationProtocolSelector()java.util.function.BiFunction<javax.net.ssl.SSLSocket,java.util.List<String>,String>
+ getHandshakeSession()javax.net.ssl.SSLSession
+ getNeedClientAuth()boolean
+ getSSLParameters()javax.net.ssl.SSLParameters
+ getSession()javax.net.ssl.SSLSession
+ getSupportedCipherSuites()String[]
+ getSupportedProtocols()String[]
+ getUseClientMode()boolean
+ getWantClientAuth()boolean
+ new()
+ new(String,int)
+ new(String,int,java.net.InetAddress,int)
+ new(java.net.InetAddress,int)
+ new(java.net.InetAddress,int,java.net.InetAddress,int)
+ removeHandshakeCompletedListener(javax.net.ssl.HandshakeCompletedListener)void
+ setEnableSessionCreation(boolean)void
+ setEnabledCipherSuites(String[])void
+ setEnabledProtocols(String[])void
+ setHandshakeApplicationProtocolSelector(java.util.function.BiFunction<javax.net.ssl.SSLSocket,java.util.List<String>,String>)void
+ setNeedClientAuth(boolean)void
+ setSSLParameters(javax.net.ssl.SSLParameters)void
+ setUseClientMode(boolean)void
+ setWantClientAuth(boolean)void
+ startHandshake()void
+abstract javax.net.ssl.SSLSocketFactory javax.net.SocketFactory
+ createSocket(java.net.Socket,String,int,boolean)java.net.Socket
+ createSocket(java.net.Socket,java.io.InputStream,boolean)java.net.Socket
+ getDefaultCipherSuites()String[]
+ getSupportedCipherSuites()String[]
+ new()
+ static getDefault()javax.net.SocketFactory
+class javax.net.ssl.StandardConstants
+ static SNI_HOST_NAME int
+interface javax.net.ssl.TrustManager
+class javax.net.ssl.TrustManagerFactory
+ getAlgorithm()String
+ getProvider()java.security.Provider
+ getTrustManagers()javax.net.ssl.TrustManager[]
+ init(java.security.KeyStore)void
+ init(javax.net.ssl.ManagerFactoryParameters)void
+ new(javax.net.ssl.TrustManagerFactorySpi,java.security.Provider,String)
+ static getDefaultAlgorithm()String
+ static getInstance(String)javax.net.ssl.TrustManagerFactory
+ static getInstance(String,String)javax.net.ssl.TrustManagerFactory
+ static getInstance(String,java.security.Provider)javax.net.ssl.TrustManagerFactory
+abstract javax.net.ssl.TrustManagerFactorySpi
+ engineGetTrustManagers()javax.net.ssl.TrustManager[]
+ engineInit(java.security.KeyStore)void
+ engineInit(javax.net.ssl.ManagerFactoryParameters)void
+ new()
+abstract javax.net.ssl.X509ExtendedKeyManager javax.net.ssl.X509KeyManager
+ chooseEngineClientAlias(String[],java.security.Principal[],javax.net.ssl.SSLEngine)String
+ chooseEngineServerAlias(String,java.security.Principal[],javax.net.ssl.SSLEngine)String
+ new()
+abstract javax.net.ssl.X509ExtendedTrustManager javax.net.ssl.X509TrustManager
+ checkClientTrusted(java.security.cert.X509Certificate[],String,java.net.Socket)void
+ checkClientTrusted(java.security.cert.X509Certificate[],String,javax.net.ssl.SSLEngine)void
+ checkServerTrusted(java.security.cert.X509Certificate[],String,java.net.Socket)void
+ checkServerTrusted(java.security.cert.X509Certificate[],String,javax.net.ssl.SSLEngine)void
+ new()
+interface javax.net.ssl.X509KeyManager javax.net.ssl.KeyManager
+ abstract chooseClientAlias(String[],java.security.Principal[],java.net.Socket)String
+ abstract chooseServerAlias(String,java.security.Principal[],java.net.Socket)String
+ abstract getCertificateChain(String)java.security.cert.X509Certificate[]
+ abstract getClientAliases(String,java.security.Principal[])String[]
+ abstract getPrivateKey(String)java.security.PrivateKey
+ abstract getServerAliases(String,java.security.Principal[])String[]
+interface javax.net.ssl.X509TrustManager javax.net.ssl.TrustManager
+ abstract checkClientTrusted(java.security.cert.X509Certificate[],String)void
+ abstract checkServerTrusted(java.security.cert.X509Certificate[],String)void
+ abstract getAcceptedIssuers()java.security.cert.X509Certificate[]
+class javax.security.auth.AuthPermission java.security.BasicPermission
+ new(String)
+ new(String,String)
+class javax.security.auth.DestroyFailedException Exception
+ new()
+ new(String)
+interface javax.security.auth.Destroyable
+ destroy()void
+ isDestroyed()boolean
+class javax.security.auth.PrivateCredentialPermission java.security.Permission
+ equals(Object)boolean
+ getActions()String
+ getCredentialClass()String
+ getPrincipals()String[][]
+ hashCode()int
+ implies(java.security.Permission)boolean
+ new(String,String)
+ newPermissionCollection()java.security.PermissionCollection
+class javax.security.auth.RefreshFailedException Exception
+ new()
+ new(String)
+interface javax.security.auth.Refreshable
+ abstract isCurrent()boolean
+ abstract refresh()void
+class javax.security.auth.Subject java.io.Serializable
+ <T:java.security.Principal>getPrincipals(Class<T>)java.util.Set<T>
+ <T>getPrivateCredentials(Class<T>)java.util.Set<T>
+ <T>getPublicCredentials(Class<T>)java.util.Set<T>
+ equals(Object)boolean
+ getPrincipals()java.util.Set<java.security.Principal>
+ getPrivateCredentials()java.util.Set<Object>
+ getPublicCredentials()java.util.Set<Object>
+ hashCode()int
+ isReadOnly()boolean
+ new()
+ new(boolean,java.util.Set<+java.security.Principal>,java.util.Set<?>,java.util.Set<?>)
+ setReadOnly()void
+ static <T>callAs(javax.security.auth.Subject,java.util.concurrent.Callable<T>)T
+ static <T>doAs(javax.security.auth.Subject,java.security.PrivilegedAction<T>)T
+ static <T>doAs(javax.security.auth.Subject,java.security.PrivilegedExceptionAction<T>)T
+ static <T>doAsPrivileged(javax.security.auth.Subject,java.security.PrivilegedAction<T>,java.security.AccessControlContext)T
+ static <T>doAsPrivileged(javax.security.auth.Subject,java.security.PrivilegedExceptionAction<T>,java.security.AccessControlContext)T
+ static current()javax.security.auth.Subject
+ static getSubject(java.security.AccessControlContext)javax.security.auth.Subject
+ toString()String
+class javax.security.auth.SubjectDomainCombiner java.security.DomainCombiner
+ combine(java.security.ProtectionDomain[],java.security.ProtectionDomain[])java.security.ProtectionDomain[]
+ getSubject()javax.security.auth.Subject
+ new(javax.security.auth.Subject)
+interface javax.security.auth.callback.Callback
+interface javax.security.auth.callback.CallbackHandler
+ abstract handle(javax.security.auth.callback.Callback[])void
+class javax.security.auth.callback.ChoiceCallback javax.security.auth.callback.Callback java.io.Serializable
+ allowMultipleSelections()boolean
+ getChoices()String[]
+ getDefaultChoice()int
+ getPrompt()String
+ getSelectedIndexes()int[]
+ new(String,String[],int,boolean)
+ setSelectedIndex(int)void
+ setSelectedIndexes(int[])void
+class javax.security.auth.callback.ConfirmationCallback javax.security.auth.callback.Callback java.io.Serializable
+ getDefaultOption()int
+ getMessageType()int
+ getOptionType()int
+ getOptions()String[]
+ getPrompt()String
+ getSelectedIndex()int
+ new(String,int,String[],int)
+ new(String,int,int,int)
+ new(int,String[],int)
+ new(int,int,int)
+ setSelectedIndex(int)void
+ static CANCEL int
+ static ERROR int
+ static INFORMATION int
+ static NO int
+ static OK int
+ static OK_CANCEL_OPTION int
+ static UNSPECIFIED_OPTION int
+ static WARNING int
+ static YES int
+ static YES_NO_CANCEL_OPTION int
+ static YES_NO_OPTION int
+class javax.security.auth.callback.LanguageCallback javax.security.auth.callback.Callback java.io.Serializable
+ getLocale()java.util.Locale
+ new()
+ setLocale(java.util.Locale)void
+class javax.security.auth.callback.NameCallback javax.security.auth.callback.Callback java.io.Serializable
+ getDefaultName()String
+ getName()String
+ getPrompt()String
+ new(String)
+ new(String,String)
+ setName(String)void
+class javax.security.auth.callback.PasswordCallback javax.security.auth.callback.Callback java.io.Serializable
+ clearPassword()void
+ getPassword()char[]
+ getPrompt()String
+ isEchoOn()boolean
+ new(String,boolean)
+ setPassword(char[])void
+class javax.security.auth.callback.TextInputCallback javax.security.auth.callback.Callback java.io.Serializable
+ getDefaultText()String
+ getPrompt()String
+ getText()String
+ new(String)
+ new(String,String)
+ setText(String)void
+class javax.security.auth.callback.TextOutputCallback javax.security.auth.callback.Callback java.io.Serializable
+ getMessage()String
+ getMessageType()int
+ new(int,String)
+ static ERROR int
+ static INFORMATION int
+ static WARNING int
+class javax.security.auth.callback.UnsupportedCallbackException Exception
+ getCallback()javax.security.auth.callback.Callback
+ new(javax.security.auth.callback.Callback)
+ new(javax.security.auth.callback.Callback,String)
+class javax.security.auth.login.AccountException javax.security.auth.login.LoginException
+ new()
+ new(String)
+class javax.security.auth.login.AccountExpiredException javax.security.auth.login.AccountException
+ new()
+ new(String)
+class javax.security.auth.login.AccountLockedException javax.security.auth.login.AccountException
+ new()
+ new(String)
+class javax.security.auth.login.AccountNotFoundException javax.security.auth.login.AccountException
+ new()
+ new(String)
+class javax.security.auth.login.AppConfigurationEntry
+ getControlFlag()javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag
+ getLoginModuleName()String
+ getOptions()java.util.Map<String,?>
+ new(String,javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag,java.util.Map<String,?>)
+class javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag
+ static OPTIONAL javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag
+ static REQUIRED javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag
+ static REQUISITE javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag
+ static SUFFICIENT javax.security.auth.login.AppConfigurationEntry.LoginModuleControlFlag
+ toString()String
+abstract javax.security.auth.login.Configuration
+ getAppConfigurationEntry(String)javax.security.auth.login.AppConfigurationEntry[]
+ getParameters()javax.security.auth.login.Configuration.Parameters
+ getProvider()java.security.Provider
+ getType()String
+ new()
+ refresh()void
+ static getConfiguration()javax.security.auth.login.Configuration
+ static getInstance(String,javax.security.auth.login.Configuration.Parameters)javax.security.auth.login.Configuration
+ static getInstance(String,javax.security.auth.login.Configuration.Parameters,String)javax.security.auth.login.Configuration
+ static getInstance(String,javax.security.auth.login.Configuration.Parameters,java.security.Provider)javax.security.auth.login.Configuration
+ static setConfiguration(javax.security.auth.login.Configuration)void
+interface javax.security.auth.login.Configuration.Parameters
+abstract javax.security.auth.login.ConfigurationSpi
+ engineGetAppConfigurationEntry(String)javax.security.auth.login.AppConfigurationEntry[]
+ engineRefresh()void
+ new()
+class javax.security.auth.login.CredentialException javax.security.auth.login.LoginException
+ new()
+ new(String)
+class javax.security.auth.login.CredentialExpiredException javax.security.auth.login.CredentialException
+ new()
+ new(String)
+class javax.security.auth.login.CredentialNotFoundException javax.security.auth.login.CredentialException
+ new()
+ new(String)
+class javax.security.auth.login.FailedLoginException javax.security.auth.login.LoginException
+ new()
+ new(String)
+class javax.security.auth.login.LoginContext
+ getSubject()javax.security.auth.Subject
+ login()void
+ logout()void
+ new(String)
+ new(String,javax.security.auth.Subject)
+ new(String,javax.security.auth.Subject,javax.security.auth.callback.CallbackHandler)
+ new(String,javax.security.auth.Subject,javax.security.auth.callback.CallbackHandler,javax.security.auth.login.Configuration)
+ new(String,javax.security.auth.callback.CallbackHandler)
+class javax.security.auth.login.LoginException java.security.GeneralSecurityException
+ new()
+ new(String)
+interface javax.security.auth.spi.LoginModule
+ abstract abort()boolean
+ abstract commit()boolean
+ abstract initialize(javax.security.auth.Subject,javax.security.auth.callback.CallbackHandler,java.util.Map<String,?>,java.util.Map<String,?>)void
+ abstract login()boolean
+ abstract logout()boolean
+class javax.security.auth.x500.X500Principal java.security.Principal java.io.Serializable
+ equals(Object)boolean
+ getEncoded()byte[]
+ getName()String
+ getName(String)String
+ getName(String,java.util.Map<String,String>)String
+ hashCode()int
+ new(String)
+ new(String,java.util.Map<String,String>)
+ new(byte[])
+ new(java.io.InputStream)
+ static CANONICAL String
+ static RFC1779 String
+ static RFC2253 String
+ toString()String
+class javax.security.auth.x500.X500PrivateCredential javax.security.auth.Destroyable
+ destroy()void
+ getAlias()String
+ getCertificate()java.security.cert.X509Certificate
+ getPrivateKey()java.security.PrivateKey
+ isDestroyed()boolean
+ new(java.security.cert.X509Certificate,java.security.PrivateKey)
+ new(java.security.cert.X509Certificate,java.security.PrivateKey,String)
+abstract javax.security.cert.Certificate
+ equals(Object)boolean
+ getEncoded()byte[]
+ getPublicKey()java.security.PublicKey
+ hashCode()int
+ new()
+ toString()String
+ verify(java.security.PublicKey)void
+ verify(java.security.PublicKey,String)void
+class javax.security.cert.CertificateEncodingException javax.security.cert.CertificateException
+ new()
+ new(String)
+class javax.security.cert.CertificateException Exception
+ new()
+ new(String)
+class javax.security.cert.CertificateExpiredException javax.security.cert.CertificateException
+ new()
+ new(String)
+class javax.security.cert.CertificateNotYetValidException javax.security.cert.CertificateException
+ new()
+ new(String)
+class javax.security.cert.CertificateParsingException javax.security.cert.CertificateException
+ new()
+ new(String)
+abstract javax.security.cert.X509Certificate javax.security.cert.Certificate
+ checkValidity()void
+ checkValidity(java.util.Date)void
+ getIssuerDN()java.security.Principal
+ getNotAfter()java.util.Date
+ getNotBefore()java.util.Date
+ getSerialNumber()java.math.BigInteger
+ getSigAlgName()String
+ getSigAlgOID()String
+ getSigAlgParams()byte[]
+ getSubjectDN()java.security.Principal
+ getVersion()int
+ new()
+ static getInstance(byte[])javax.security.cert.X509Certificate
+ static getInstance(java.io.InputStream)javax.security.cert.X509Certificate
+interface javax.sql.CommonDataSource
+ abstract getLogWriter()java.io.PrintWriter
+ abstract getLoginTimeout()int
+ abstract getParentLogger()java.util.logging.Logger
+ abstract setLogWriter(java.io.PrintWriter)void
+ abstract setLoginTimeout(int)void
+ createShardingKeyBuilder()java.sql.ShardingKeyBuilder
+class javax.sql.ConnectionEvent java.util.EventObject
+ getSQLException()java.sql.SQLException
+ new(javax.sql.PooledConnection)
+ new(javax.sql.PooledConnection,java.sql.SQLException)
+interface javax.sql.ConnectionEventListener java.util.EventListener
+ abstract connectionClosed(javax.sql.ConnectionEvent)void
+ abstract connectionErrorOccurred(javax.sql.ConnectionEvent)void
+interface javax.sql.ConnectionPoolDataSource javax.sql.CommonDataSource
+ abstract getLogWriter()java.io.PrintWriter
+ abstract getLoginTimeout()int
+ abstract getPooledConnection()javax.sql.PooledConnection
+ abstract getPooledConnection(String,String)javax.sql.PooledConnection
+ abstract setLogWriter(java.io.PrintWriter)void
+ abstract setLoginTimeout(int)void
+ createPooledConnectionBuilder()javax.sql.PooledConnectionBuilder
+interface javax.sql.DataSource javax.sql.CommonDataSource java.sql.Wrapper
+ abstract getConnection()java.sql.Connection
+ abstract getConnection(String,String)java.sql.Connection
+ abstract getLogWriter()java.io.PrintWriter
+ abstract getLoginTimeout()int
+ abstract setLogWriter(java.io.PrintWriter)void
+ abstract setLoginTimeout(int)void
+ createConnectionBuilder()java.sql.ConnectionBuilder
+interface javax.sql.PooledConnection
+ abstract addConnectionEventListener(javax.sql.ConnectionEventListener)void
+ abstract addStatementEventListener(javax.sql.StatementEventListener)void
+ abstract close()void
+ abstract getConnection()java.sql.Connection
+ abstract removeConnectionEventListener(javax.sql.ConnectionEventListener)void
+ abstract removeStatementEventListener(javax.sql.StatementEventListener)void
+interface javax.sql.PooledConnectionBuilder
+ abstract build()javax.sql.PooledConnection
+ abstract password(String)javax.sql.PooledConnectionBuilder
+ abstract shardingKey(java.sql.ShardingKey)javax.sql.PooledConnectionBuilder
+ abstract superShardingKey(java.sql.ShardingKey)javax.sql.PooledConnectionBuilder
+ abstract user(String)javax.sql.PooledConnectionBuilder
+interface javax.sql.RowSet java.sql.ResultSet
+ abstract addRowSetListener(javax.sql.RowSetListener)void
+ abstract clearParameters()void
+ abstract execute()void
+ abstract getCommand()String
+ abstract getDataSourceName()String
+ abstract getEscapeProcessing()boolean
+ abstract getMaxFieldSize()int
+ abstract getMaxRows()int
+ abstract getPassword()String
+ abstract getQueryTimeout()int
+ abstract getTransactionIsolation()int
+ abstract getTypeMap()java.util.Map<String,Class<?>>
+ abstract getUrl()String
+ abstract getUsername()String
+ abstract isReadOnly()boolean
+ abstract removeRowSetListener(javax.sql.RowSetListener)void
+ abstract setArray(int,java.sql.Array)void
+ abstract setAsciiStream(String,java.io.InputStream)void
+ abstract setAsciiStream(String,java.io.InputStream,int)void
+ abstract setAsciiStream(int,java.io.InputStream)void
+ abstract setAsciiStream(int,java.io.InputStream,int)void
+ abstract setBigDecimal(String,java.math.BigDecimal)void
+ abstract setBigDecimal(int,java.math.BigDecimal)void
+ abstract setBinaryStream(String,java.io.InputStream)void
+ abstract setBinaryStream(String,java.io.InputStream,int)void
+ abstract setBinaryStream(int,java.io.InputStream)void
+ abstract setBinaryStream(int,java.io.InputStream,int)void
+ abstract setBlob(String,java.io.InputStream)void
+ abstract setBlob(String,java.io.InputStream,long)void
+ abstract setBlob(String,java.sql.Blob)void
+ abstract setBlob(int,java.io.InputStream)void
+ abstract setBlob(int,java.io.InputStream,long)void
+ abstract setBlob(int,java.sql.Blob)void
+ abstract setBoolean(String,boolean)void
+ abstract setBoolean(int,boolean)void
+ abstract setByte(String,byte)void
+ abstract setByte(int,byte)void
+ abstract setBytes(String,byte[])void
+ abstract setBytes(int,byte[])void
+ abstract setCharacterStream(String,java.io.Reader)void
+ abstract setCharacterStream(String,java.io.Reader,int)void
+ abstract setCharacterStream(int,java.io.Reader)void
+ abstract setCharacterStream(int,java.io.Reader,int)void
+ abstract setClob(String,java.io.Reader)void
+ abstract setClob(String,java.io.Reader,long)void
+ abstract setClob(String,java.sql.Clob)void
+ abstract setClob(int,java.io.Reader)void
+ abstract setClob(int,java.io.Reader,long)void
+ abstract setClob(int,java.sql.Clob)void
+ abstract setCommand(String)void
+ abstract setConcurrency(int)void
+ abstract setDataSourceName(String)void
+ abstract setDate(String,java.sql.Date)void
+ abstract setDate(String,java.sql.Date,java.util.Calendar)void
+ abstract setDate(int,java.sql.Date)void
+ abstract setDate(int,java.sql.Date,java.util.Calendar)void
+ abstract setDouble(String,double)void
+ abstract setDouble(int,double)void
+ abstract setEscapeProcessing(boolean)void
+ abstract setFloat(String,float)void
+ abstract setFloat(int,float)void
+ abstract setInt(String,int)void
+ abstract setInt(int,int)void
+ abstract setLong(String,long)void
+ abstract setLong(int,long)void
+ abstract setMaxFieldSize(int)void
+ abstract setMaxRows(int)void
+ abstract setNCharacterStream(String,java.io.Reader)void
+ abstract setNCharacterStream(String,java.io.Reader,long)void
+ abstract setNCharacterStream(int,java.io.Reader)void
+ abstract setNCharacterStream(int,java.io.Reader,long)void
+ abstract setNClob(String,java.io.Reader)void
+ abstract setNClob(String,java.io.Reader,long)void
+ abstract setNClob(String,java.sql.NClob)void
+ abstract setNClob(int,java.io.Reader)void
+ abstract setNClob(int,java.io.Reader,long)void
+ abstract setNClob(int,java.sql.NClob)void
+ abstract setNString(String,String)void
+ abstract setNString(int,String)void
+ abstract setNull(String,int)void
+ abstract setNull(String,int,String)void
+ abstract setNull(int,int)void
+ abstract setNull(int,int,String)void
+ abstract setObject(String,Object)void
+ abstract setObject(String,Object,int)void
+ abstract setObject(String,Object,int,int)void
+ abstract setObject(int,Object)void
+ abstract setObject(int,Object,int)void
+ abstract setObject(int,Object,int,int)void
+ abstract setPassword(String)void
+ abstract setQueryTimeout(int)void
+ abstract setReadOnly(boolean)void
+ abstract setRef(int,java.sql.Ref)void
+ abstract setRowId(String,java.sql.RowId)void
+ abstract setRowId(int,java.sql.RowId)void
+ abstract setSQLXML(String,java.sql.SQLXML)void
+ abstract setSQLXML(int,java.sql.SQLXML)void
+ abstract setShort(String,short)void
+ abstract setShort(int,short)void
+ abstract setString(String,String)void
+ abstract setString(int,String)void
+ abstract setTime(String,java.sql.Time)void
+ abstract setTime(String,java.sql.Time,java.util.Calendar)void
+ abstract setTime(int,java.sql.Time)void
+ abstract setTime(int,java.sql.Time,java.util.Calendar)void
+ abstract setTimestamp(String,java.sql.Timestamp)void
+ abstract setTimestamp(String,java.sql.Timestamp,java.util.Calendar)void
+ abstract setTimestamp(int,java.sql.Timestamp)void
+ abstract setTimestamp(int,java.sql.Timestamp,java.util.Calendar)void
+ abstract setTransactionIsolation(int)void
+ abstract setType(int)void
+ abstract setTypeMap(java.util.Map<String,Class<?>>)void
+ abstract setURL(int,java.net.URL)void
+ abstract setUrl(String)void
+ abstract setUsername(String)void
+class javax.sql.RowSetEvent java.util.EventObject
+ new(javax.sql.RowSet)
+interface javax.sql.RowSetInternal
+ abstract getConnection()java.sql.Connection
+ abstract getOriginal()java.sql.ResultSet
+ abstract getOriginalRow()java.sql.ResultSet
+ abstract getParams()Object[]
+ abstract setMetaData(javax.sql.RowSetMetaData)void
+interface javax.sql.RowSetListener java.util.EventListener
+ abstract cursorMoved(javax.sql.RowSetEvent)void
+ abstract rowChanged(javax.sql.RowSetEvent)void
+ abstract rowSetChanged(javax.sql.RowSetEvent)void
+interface javax.sql.RowSetMetaData java.sql.ResultSetMetaData
+ abstract setAutoIncrement(int,boolean)void
+ abstract setCaseSensitive(int,boolean)void
+ abstract setCatalogName(int,String)void
+ abstract setColumnCount(int)void
+ abstract setColumnDisplaySize(int,int)void
+ abstract setColumnLabel(int,String)void
+ abstract setColumnName(int,String)void
+ abstract setColumnType(int,int)void
+ abstract setColumnTypeName(int,String)void
+ abstract setCurrency(int,boolean)void
+ abstract setNullable(int,int)void
+ abstract setPrecision(int,int)void
+ abstract setScale(int,int)void
+ abstract setSchemaName(int,String)void
+ abstract setSearchable(int,boolean)void
+ abstract setSigned(int,boolean)void
+ abstract setTableName(int,String)void
+interface javax.sql.RowSetReader
+ abstract readData(javax.sql.RowSetInternal)void
+interface javax.sql.RowSetWriter
+ abstract writeData(javax.sql.RowSetInternal)boolean
+class javax.sql.StatementEvent java.util.EventObject
+ getSQLException()java.sql.SQLException
+ getStatement()java.sql.PreparedStatement
+ new(javax.sql.PooledConnection,java.sql.PreparedStatement)
+ new(javax.sql.PooledConnection,java.sql.PreparedStatement,java.sql.SQLException)
+interface javax.sql.StatementEventListener java.util.EventListener
+ abstract statementClosed(javax.sql.StatementEvent)void
+ abstract statementErrorOccurred(javax.sql.StatementEvent)void
+interface javax.sql.XAConnection javax.sql.PooledConnection
+ abstract getXAResource()javax.transaction.xa.XAResource
+interface javax.sql.XAConnectionBuilder
+ abstract build()javax.sql.XAConnection
+ abstract password(String)javax.sql.XAConnectionBuilder
+ abstract shardingKey(java.sql.ShardingKey)javax.sql.XAConnectionBuilder
+ abstract superShardingKey(java.sql.ShardingKey)javax.sql.XAConnectionBuilder
+ abstract user(String)javax.sql.XAConnectionBuilder
+interface javax.sql.XADataSource javax.sql.CommonDataSource
+ abstract getLogWriter()java.io.PrintWriter
+ abstract getLoginTimeout()int
+ abstract getXAConnection()javax.sql.XAConnection
+ abstract getXAConnection(String,String)javax.sql.XAConnection
+ abstract setLogWriter(java.io.PrintWriter)void
+ abstract setLoginTimeout(int)void
+ createXAConnectionBuilder()javax.sql.XAConnectionBuilder

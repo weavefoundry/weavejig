@@ -243,8 +243,8 @@ impl Types {
     pub(super) fn common(&self, a: &Type, b: &Type) -> Type {
         match (a, b) {
             (Type::Null, other) | (other, Type::Null) => other.clone(),
-            _ if self.is_subtype(a, b) == Some(true) => b.clone(),
-            _ if self.is_subtype(b, a) == Some(true) => a.clone(),
+            _ if self.is_subtype(a, b) == Some(true) => self.with_common_args(b, a),
+            _ if self.is_subtype(b, a) == Some(true) => self.with_common_args(a, b),
             _ => Type::Unknown,
         }
     }

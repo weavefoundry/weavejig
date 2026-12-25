@@ -167,7 +167,7 @@ fn is_jupiter_test(method: &SyntaxNode, root: &SyntaxNode) -> bool {
 
 /// Whether a declaration has one of the annotations `known`, written in
 /// full or imported by name or with `*`.
-fn has_annotation_of(node: &SyntaxNode, root: &SyntaxNode, known: &[&str]) -> bool {
+pub(super) fn has_annotation_of(node: &SyntaxNode, root: &SyntaxNode, known: &[&str]) -> bool {
     ast::annotations(node).iter().any(|annotation| {
         known
             .iter()
@@ -178,7 +178,7 @@ fn has_annotation_of(node: &SyntaxNode, root: &SyntaxNode, known: &[&str]) -> bo
 /// Whether a method is a test: annotated as one, or a JUnit 3 test, public,
 /// returning nothing and named `test…` in a concrete class that extends
 /// `TestCase`.
-fn is_test(method: &SyntaxNode, root: &SyntaxNode) -> bool {
+pub(super) fn is_test(method: &SyntaxNode, root: &SyntaxNode) -> bool {
     if method.kind() != METHOD_DECL
         || ast::has_modifier(method, STATIC_KW)
         || ast::has_modifier(method, PRIVATE_KW)
@@ -481,7 +481,7 @@ impl Rule for JUnitSpelling {
 
 /// Whether a method is one without parameters of a concrete JUnit 3
 /// `TestCase`.
-fn is_test_case_method(node: &SyntaxNode, root: &SyntaxNode) -> bool {
+pub(super) fn is_test_case_method(node: &SyntaxNode, root: &SyntaxNode) -> bool {
     node.kind() == METHOD_DECL
         && ast::params(node).is_empty()
         && ast::owner(node).is_some_and(|class| {
@@ -738,7 +738,7 @@ impl Rule for TestClassWithoutTestCases {
 /// Whether a class is a JUnit 3 test class: a top-level class that extends
 /// `TestCase`, itself or through superclasses declared in this file, and
 /// not a class of that name in this file.
-fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+pub(super) fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode) -> bool {
     let top_level = class
         .parent()
         .is_some_and(|parent| parent.kind() == COMPILATION_UNIT);
