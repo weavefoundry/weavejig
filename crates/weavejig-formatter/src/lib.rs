@@ -19,7 +19,7 @@
 //! there are (only unused ones may go), how string literals joined by `+`
 //! are split, the indentation of text blocks ([`textblock`]), which is not
 //! part of their value, and whether the tokens that do nothing are there. If
-//! any other token or comment would be added, dropped or changed, [`format`]
+//! any other token or comment would be added, dropped or changed, [`format()`]
 //! returns an error instead of the text, so a formatter bug cannot silently
 //! damage code.
 
