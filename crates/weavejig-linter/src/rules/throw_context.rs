@@ -206,6 +206,9 @@ fn names_in(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
 /// What is at hand in a `catch` clause.
 struct AtHand {
     clause: TextRange,
+    /// The name of the caught exception, which hides a variable outside
+    /// that is called the same.
+    caught: String,
     around: Vec<Rc<Variables>>,
     /// The variables of the block itself that are made from others at hand.
     made: HashSet<String>,
@@ -215,6 +218,9 @@ impl AtHand {
     fn of(catch: &SyntaxNode, declarations: &mut Declarations) -> AtHand {
         let mut at_hand = AtHand {
             clause: catch.text_range(),
+            caught: child_node(catch, PARAM)
+                .map(|param| ast::name_text(&param))
+                .unwrap_or_default(),
             around: declarations.around(catch),
             made: HashSet::new(),
         };
@@ -244,11 +250,13 @@ impl AtHand {
 
     fn is_used_in(&self, node: &SyntaxNode) -> bool {
         names_in(node).any(|name| {
-            self.made.contains(name.text())
-                || self
-                    .around
+            let name = name.text();
+            let is_outside = || {
+                self.around
                     .iter()
-                    .any(|variables| variables.has_outside(name.text(), self.clause))
+                    .any(|variables| variables.has_outside(name, self.clause))
+            };
+            name != self.caught && (self.made.contains(name) || is_outside())
         })
     }
 }

@@ -827,6 +827,8 @@ fn exception_throw_should_use_context() {
     assert_eq!(catch("void m() {", "throw new E(e);"), []);
     assert_eq!(catch("int a; static void m() {", "throw new E(e);"), []);
     assert_eq!(catch("void n(int a) { } void m() {", "throw new E(e);"), []);
+    // The caught exception hides what else has its name.
+    assert_eq!(catch("int e; void m() {", "throw new E(e);"), [3]);
     // The block's own variables are as good as what they are made from.
     let own = "int b = 1; throw new E(b);";
     assert_eq!(catch("void m(int a) {", own), [3]);
