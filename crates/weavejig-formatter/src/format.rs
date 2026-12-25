@@ -16,8 +16,9 @@ use weavejig_syntax::{
 use crate::FormatOptions;
 use crate::comments::{Comment, Comments, TokenTrivia};
 use crate::doc::{
-    Doc, Lambda, Tag, comment_indent, comment_indent_unless, comment_line, concat, fill_break,
-    group, group_if, indent, indent_if, lambda, space, tagged_group, tagged_group_if, text,
+    Doc, Lambda, Tag, align, comment_indent, comment_indent_unless, comment_line, concat,
+    fill_break, group, group_if, indent, indent_if, lambda, space, tagged_group, tagged_group_if,
+    text,
 };
 use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
@@ -156,7 +157,7 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
             docs.push(text(line.get(shared..).unwrap_or(line.trim_start())));
         }
     }
-    concat(docs)
+    Doc::BlockComment(comment.text.clone(), Box::new(align(concat(docs))))
 }
 
 /// The name in `/* name= */` or `/* name...= */`, however it is spaced.
@@ -253,16 +254,6 @@ impl<'a> Formatter<'a> {
         };
         let mut docs = Vec::new();
         if self.skip_leading.get() != Some(token.text_range().start()) {
-            // One of several lines is set off from the code before it.
-            if trivia
-                .leading
-                .first()
-                .is_some_and(|comment| comment.newlines_before == 0 && comment.text.contains('\n'))
-                && weavejig_syntax::prev_significant_token(token)
-                    .is_some_and(|previous| !is_open_bracket(&previous))
-            {
-                docs.push(space());
-            }
             self.leading_comments_spaced(trivia, Some(token.kind()), true, &mut docs);
         }
         if trivia.leading.is_empty() && trivia.newlines_before >= 2 {
@@ -277,7 +268,16 @@ impl<'a> Formatter<'a> {
         }
         for comment in &trivia.trailing {
             docs.push(space());
-            docs.push(comment_doc(comment, true));
+            let doc = comment_doc(comment, true);
+            // One at the end of a statement or a method's header is not part
+            // of what may be broken there.
+            let ends_header = token.kind() == R_PAREN
+                && token.parent().is_some_and(|list| list.kind() == PARAM_LIST);
+            docs.push(if token.kind() == SEMI || ends_header {
+                group(doc)
+            } else {
+                doc
+            });
             if comment.is_line {
                 docs.push(Doc::CommentBreak);
             }
@@ -364,10 +364,7 @@ impl<'a> Formatter<'a> {
                 docs.push(line());
             } else if newlines_after >= 1 || comment.is_line || comment.is_javadoc() {
                 docs.push(line());
-            } else if comment.newlines_before > 0
-                || !comment.text.contains('\n')
-                || !matches!(before, Some(COMMA | SEMI))
-            {
+            } else {
                 docs.push(space());
             }
         }
@@ -2283,15 +2280,6 @@ impl<'a> Formatter<'a> {
             );
         }
 
-        // `f(x).length` may wrap before its dot; `a.length` may not.
-        if let [link] = links.as_slice()
-            && base_kind == NAME_EXPR
-            && !is_class_name(base.node.to_string().trim())
-            && link.is_plain_name()
-            && link.name().is_some_and(|name| !is_class_name(&name))
-        {
-            return self.continued(concat(vec![base_doc, self.link(link)]));
-        }
         // Unless the chain has such a head, there is no line break to take
         // after `this` or a short name.
         let glued = names == 1
@@ -2393,7 +2381,9 @@ impl<'a> Formatter<'a> {
                     None => usize::from(width(&names[0]) <= 4),
                 }
             }
-            // `this.x`, but not `Outer.this.x`.
+            // `this.x` in `this.x.y`, but not in `Outer.this.x.y`. On its own
+            // it may wrap.
+            THIS_EXPR | SUPER_EXPR if links.len() == 1 && links[0].is_plain_name() => 0,
             THIS_EXPR | SUPER_EXPR => usize::from(significant_children(base).count() == 1),
             _ => 0,
         };

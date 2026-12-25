@@ -4,7 +4,7 @@
 //! with tokens: a comment on the line of a token trails that token, and one on
 //! a line of its own leads the next token. Some comments that have code on both
 //! sides lead as well: after an opening bracket, one that names a parameter
-//! (`/* name= */ value`), one of several lines, and Javadoc.
+//! (`/* name= */ value`), and Javadoc.
 
 use std::collections::HashMap;
 
@@ -172,7 +172,7 @@ fn note_comments_before_code(trivia: &mut TokenTrivia) {
         return;
     }
     for comment in trivia.leading.iter_mut().rev() {
-        if comment.is_line || comment.is_javadoc() || comment.text.contains('\n') {
+        if comment.is_line || comment.is_javadoc() {
             break;
         }
         comment.before_code = comment.newlines_before > 0;
@@ -200,7 +200,7 @@ fn count_trailing(previous: SyntaxKind, pending: &[Comment], newlines_after: u32
     } else {
         pending
             .iter()
-            .take_while(|c| !c.is_javadoc() && !c.names_argument() && !c.text.contains('\n'))
+            .take_while(|c| !c.is_javadoc() && !c.names_argument())
             .count()
     }
 }

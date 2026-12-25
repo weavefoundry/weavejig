@@ -47,6 +47,8 @@ pub(crate) enum Doc {
     Concat(Vec<Doc>, bool),
     /// Indents line breaks inside the document by a number of columns.
     Indent(u16, Box<Doc>, bool),
+    /// Indents line breaks inside the document to the column it starts in.
+    Align(Box<Doc>, bool),
     /// Indents, by a number of columns, the lines that comments start inside
     /// the document, but no others. The
     /// largest of several counts, and an `Indent` inside it takes over. With
@@ -80,6 +82,10 @@ pub(crate) enum Doc {
     LineComment(String),
     /// A `/** ... */` comment, which is reflowed for the column it lands on.
     Javadoc(String),
+    /// A `/* ... */` comment of several lines. Where all around it is flat it
+    /// stays as it is in the source, and only its first line counts as wide.
+    /// Otherwise its lines are lined up by the document.
+    BlockComment(String, Box<Doc>),
     /// A text block, whose lines are indented like the line that its
     /// opening delimiter lands on.
     TextBlock(String),
@@ -122,8 +128,9 @@ impl Doc {
             | Doc::IndentIf(_, _, _, forced)
             | Doc::GroupIf(_, _, _, forced)
             | Doc::FillBreak(_, forced)
+            | Doc::Align(_, forced)
             | Doc::Lambda(_, _, _, forced) => *forced,
-            Doc::LineComment(_) => false,
+            Doc::LineComment(_) | Doc::BlockComment(..) => false,
             Doc::Javadoc(text) => text.contains('\n'),
             Doc::TextBlock(_) => true,
         }
@@ -137,6 +144,7 @@ impl Doc {
         match self {
             Doc::Text(text) | Doc::Javadoc(text) => width(text),
             Doc::Suffix(text) | Doc::LineComment(text) => comment_width(text),
+            Doc::BlockComment(text, _) => width(text.lines().next().unwrap_or_default()) + 1,
             // Only the opening delimiter is on the line.
             Doc::TextBlock(_) => 3,
             Doc::Space | Doc::Line => 1,
@@ -155,6 +163,7 @@ impl Doc {
             | Doc::TaggedGroup(_, doc, _)
             | Doc::IndentIf(_, _, doc, _)
             | Doc::GroupIf(_, _, doc, _)
+            | Doc::Align(doc, _)
             | Doc::Lambda(_, _, doc, _) => doc.flat_width(),
             Doc::FillBreak(doc, _) => 1 + doc.flat_width(),
         }
@@ -184,6 +193,11 @@ pub(crate) fn concat(docs: Vec<Doc>) -> Doc {
 pub(crate) fn indent(columns: u16, doc: Doc) -> Doc {
     let forced = doc.forces_break();
     Doc::Indent(columns, Box::new(doc), forced)
+}
+
+pub(crate) fn align(doc: Doc) -> Doc {
+    let forced = doc.forces_break();
+    Doc::Align(Box::new(doc), forced)
 }
 
 pub(crate) fn comment_line() -> Doc {
@@ -303,6 +317,7 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         | Doc::IndentIf(_, _, inner, forced)
         | Doc::GroupIf(_, _, inner, forced)
         | Doc::FillBreak(inner, forced)
+        | Doc::Align(inner, forced)
         | Doc::Lambda(_, _, inner, forced) => {
             let ends = hoist_comment_break(inner, columns);
             *forced = inner.forces_break();
@@ -319,6 +334,7 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         | Doc::ForgetBlank
         | Doc::LineComment(_)
         | Doc::Javadoc(_)
+        | Doc::BlockComment(..)
         | Doc::TextBlock(_) => false,
     }
 }
@@ -353,6 +369,7 @@ impl Doc {
             | Doc::IndentIf(_, _, inner, _)
             | Doc::GroupIf(_, _, inner, _)
             | Doc::FillBreak(inner, _)
+            | Doc::Align(inner, _)
             | Doc::Lambda(_, _, inner, _) => inner.has_comment_break(),
             _ => false,
         }
