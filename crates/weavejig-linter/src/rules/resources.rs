@@ -289,11 +289,8 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a use of a variable is where it is closed for certain, or
-    /// handed to the caller.
+    /// where it, or a part of it, may be handed to the caller.
     fn is_taken_care_of(&self, declaration: &SyntaxNode, opened: bool, usage: &SyntaxNode) -> bool {
-        if carried_to(usage).is_some_and(|end| end.kind() == RETURN_STMT) {
-            return true;
-        }
         // A `finally` closes what was opened before its `try`, not in it.
         let reaches = |statement: &SyntaxNode| {
             declaration.text_range().end() <= statement.text_range().start()
@@ -304,6 +301,13 @@ impl Checker<'_, '_> {
                 .ancestors()
                 .take_while(|node| !matches!(node.kind(), LAMBDA_EXPR | CLASS_BODY))
         };
+        // The result of a method called on it is not the resource.
+        let is_called_on = usage
+            .parent()
+            .is_some_and(|parent| parent.kind() == METHOD_CALL);
+        if !is_called_on && within().any(|node| node.kind() == RETURN_STMT) {
+            return true;
+        }
         let is_in_header = within().any(|node| {
             node.kind() == RESOURCE_LIST
                 && node.parent().is_some_and(|statement| reaches(&statement))
@@ -333,6 +337,9 @@ impl Checker<'_, '_> {
             let is_after_other = opened_in
                 .as_ref()
                 .is_some_and(|block| usage.ancestors().any(|node| node == *block));
+            if is_for_none(&statement, usage) {
+                continue;
+            }
             if (is_open || is_after_other) && keeps_it.is_empty() {
                 return Some(statement);
             }
@@ -422,6 +429,29 @@ fn assignment_to(usage: &SyntaxNode) -> Option<SyntaxNode> {
     assignment
         .parent()
         .filter(|statement| is_target && statement.kind() == EXPR_STMT)
+}
+
+/// Whether an assignment is for when there is no resource yet:
+/// `if (in == null) { in = open(); }`.
+fn is_for_none(statement: &SyntaxNode, usage: &SyntaxNode) -> bool {
+    let block = statement.parent().filter(|parent| parent.kind() == BLOCK);
+    let branch = block.unwrap_or_else(|| statement.clone());
+    let Some(around) = branch.parent().filter(|node| node.kind() == IF_STMT) else {
+        return false;
+    };
+    let mut parts = around.children();
+    let (Some(condition), Some(then)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let condition = ast::unparenthesized(&condition);
+    let name = ast::name_text(usage);
+    then == branch
+        && condition.kind() == BINARY_EXPR
+        && ast::operator(&condition) == "=="
+        && condition.children().any(|side| Types::is_null(&side))
+        && condition
+            .children()
+            .any(|side| side.kind() == NAME_EXPR && ast::name_text(&side) == name)
 }
 
 /// Whether nothing but whether there is a resource decides over a call that

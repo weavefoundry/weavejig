@@ -608,10 +608,12 @@ class C {
   boolean c(List<String> l, Map<Long, String> m) { return l.contains(1) || m.get(1) == null; }
   boolean d(List<String> l, Map<Long, String> m) { return l.contains(\"\") || m.get(1L) == null; }
   boolean e(List<Unknown> l, List r) { return l.contains(1) || r.contains(1); }
+  <S, T extends S> boolean f(Set<S> s, T t) { return s.contains(t); }
+  <S> List<S> g(S... s) { a(s); return Arrays.<S>asList(s); }
 }
 ";
     let rule = "confusing-argument-to-varargs-method";
-    assert_eq!(lines(rule, text), [4]);
+    assert_eq!(lines(rule, text), [4, 9]);
     assert_eq!(lines("collection-type-mismatch", text), [5, 5]);
 }
 
@@ -633,6 +635,7 @@ class C {
   Function<String, String> k = s -> other().own(s);
   Function<String, String> l = s -> unknown(s);
   C other;
+  void m() { unknown(s -> own(s)); }
   C other() { return this; }
   String own(String s) { return s; }
 }
@@ -793,6 +796,7 @@ class C {
   void c() { long x = System.nanoTime(); b(); b(); b(); use(x); }
   void d() { int x = 1; int y = 1; int z = 1; int w = 1; use(x); }
   void e() { int x = 1; b(); b(); b(); x = 2; }
+  void f() { int x = 1; int y = 1; int z = 1; b(); b(); use(x + y + z); }
   void use(long x) { }
 }
 ";
@@ -820,15 +824,19 @@ class C {
   void j(HttpServletRequest r) throws IOException { Reader in = r.getReader(); }
   void k() { Unknown u = new Unknown(); }
   void l() { InputStream in = mine(); }
+  int m() throws IOException { InputStream in = open(); return in == null ? 0 : in.read(); }
+  int n() throws IOException { InputStream in = open(); return in.read(); }
+  InputStream o() { InputStream in = open(); if (in == null) { in = mine(); } return in; }
+  void p() throws IOException { try { n(); } finally { InputStream in = open(); in.close(); } }
   InputStream open() { return null; }
   InputStream mine() { return null; }
 }
 ";
     let rule = "close-resource";
-    assert_eq!(lines(rule, text), [4, 10, 11, 12, 15]);
+    assert_eq!(lines(rule, text), [4, 10, 11, 12, 15, 17, 19]);
     let options = [
         ("close-targets", list(&["IOUtils.closeQuietly"])),
         ("allowed-resource-method-patterns", list(&["C#mine()"])),
     ];
-    assert_eq!(lines_with(rule, &options, text), [4, 10, 11, 13]);
+    assert_eq!(lines_with(rule, &options, text), [4, 10, 11, 13, 17, 19]);
 }
