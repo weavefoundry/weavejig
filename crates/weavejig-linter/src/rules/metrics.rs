@@ -38,7 +38,7 @@ fn kind_name(node: &SyntaxNode) -> &'static str {
 
 /// The methods and constructors of a type, as PMD measures them: with or
 /// without a body, but not the compact constructor of a record.
-fn operations(ty: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn operations(ty: &SyntaxNode) -> Vec<SyntaxNode> {
     ast::members(ty)
         .into_iter()
         .filter(|member| match member.kind() {
@@ -152,7 +152,7 @@ impl Rule for CyclomaticComplexityPmd {
 
 /// Where a type is reported, and what it is called in a message: a named
 /// type at its name, an anonymous class at its `new`.
-fn type_label(node: &SyntaxNode) -> Option<(TextRange, String)> {
+pub(super) fn type_label(node: &SyntaxNode) -> Option<(TextRange, String)> {
     if node.kind() == NEW_EXPR {
         let new = child_token(node, NEW_KW)?;
         return Some((new.text_range(), "the anonymous class".to_string()));
@@ -166,7 +166,7 @@ fn type_label(node: &SyntaxNode) -> Option<(TextRange, String)> {
 }
 
 /// Whether a node is an anonymous class or an enum constant with a body.
-fn is_anonymous(node: &SyntaxNode) -> bool {
+pub(super) fn is_anonymous(node: &SyntaxNode) -> bool {
     matches!(node.kind(), NEW_EXPR | ENUM_CONSTANT) && child_node(node, CLASS_BODY).is_some()
 }
 
@@ -372,12 +372,12 @@ impl Rule for NPathComplexity {
 // --- Counting members and imports -----------------------------------------------
 
 /// Reads a non-negative limit from an option.
-fn limit(ctx: &Context<'_>, option: &str) -> usize {
+pub(super) fn limit(ctx: &Context<'_>, option: &str) -> usize {
     usize::try_from(ctx.options.int(option)).unwrap_or(0)
 }
 
 /// Where a class is reported: at its name.
-fn report_at_name(
+pub(super) fn report_at_name(
     meta: &'static RuleMeta,
     node: &SyntaxNode,
     message: String,
@@ -399,7 +399,7 @@ fn is_accessor(method: &SyntaxNode) -> bool {
 }
 
 /// Whether a member is public, written so or implied by an interface.
-fn is_public(member: &SyntaxNode) -> bool {
+pub(super) fn is_public(member: &SyntaxNode) -> bool {
     ast::has_modifier(member, PUBLIC_KW)
         || member.kind() == ENUM_CONSTANT
         || (ast::owner(member).is_some_and(|owner| ast::is_interface(&owner))

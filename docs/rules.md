@@ -101,11 +101,13 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`constant-name`](#constant-name) | Checkstyle ConstantName |  |  |
 | [`constants-in-interface`](#constants-in-interface) | PMD ConstantsInInterface |  |  |
 | [`constructors-declaration-grouping`](#constructors-declaration-grouping) | Checkstyle ConstructorsDeclarationGrouping |  |  |
+| [`coupling-between-objects`](#coupling-between-objects) | PMD CouplingBetweenObjects |  |  |
 | [`covariant-equals`](#covariant-equals) | Checkstyle CovariantEquals | yes |  |
 | [`custom-import-order`](#custom-import-order) | Checkstyle CustomImportOrder |  | yes |
 | [`cyclomatic-complexity`](#cyclomatic-complexity) | Checkstyle CyclomaticComplexity |  |  |
 | [`cyclomatic-complexity-pmd`](#cyclomatic-complexity-pmd) | PMD CyclomaticComplexity |  |  |
 | [`dangling-javadoc`](#dangling-javadoc) | PMD DanglingJavadoc |  |  |
+| [`data-class`](#data-class) | PMD DataClass |  |  |
 | [`declaration-order`](#declaration-order) | Checkstyle DeclarationOrder |  |  |
 | [`default-comes-last`](#default-comes-last) | Checkstyle DefaultComesLast, PMD DefaultLabelNotLastInSwitch | yes |  |
 | [`design-for-extension`](#design-for-extension) | Checkstyle DesignForExtension |  |  |
@@ -157,6 +159,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`for-loop-variable-count`](#for-loop-variable-count) | PMD ForLoopVariableCount |  |  |
 | [`formal-parameter-naming-conventions`](#formal-parameter-naming-conventions) | PMD FormalParameterNamingConventions |  |  |
 | [`generic-whitespace`](#generic-whitespace) | Checkstyle GenericWhitespace |  | yes |
+| [`god-class`](#god-class) | PMD GodClass |  |  |
 | [`google-method-name`](#google-method-name) | Checkstyle GoogleMethodName |  |  |
 | [`google-non-constant-field-name`](#google-non-constant-field-name) | Checkstyle GoogleNonConstantFieldName |  |  |
 | [`google-right-curly`](#google-right-curly) | Checkstyle GoogleRightCurly |  | yes |
@@ -1042,6 +1045,14 @@ Constructors should be declared next to each other.
 |---|---|---|
 | `order-by-increasing-parameter-count` | `false` | whether each should also have at least as many parameters as the one before it |
 
+### coupling-between-objects
+
+A class should not use too many other types.
+
+| Option | Default | |
+|---|---|---|
+| `threshold` | `20` | the most types that the fields, local variables, parameters and return types of a class may have, not counting primitive types and those of `java.lang` |
+
 ### covariant-equals
 
 Classes that define `equals` for their own type should also override `equals(Object)`.
@@ -1082,6 +1093,10 @@ Methods should not have too many branches, nor the methods of a class together.
 ### dangling-javadoc
 
 A Javadoc comment should document a declaration.
+
+### data-class
+
+A class should do something with the data it holds.
 
 ### declaration-order
 
@@ -1406,6 +1421,10 @@ Parameters of methods and lambdas should be named in camel case.
 ### generic-whitespace
 
 The angle brackets of generics should be spaced the conventional way.
+
+### god-class
+
+A class should not do the work of others besides much of its own.
 
 ### google-method-name
 

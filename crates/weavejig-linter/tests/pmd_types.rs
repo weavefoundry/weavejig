@@ -392,3 +392,63 @@ class C {
     assert_eq!(lines("accessor-method-generation", text), [2, 5]);
     assert_eq!(lines("accessor-class-generation", text), [7]);
 }
+
+#[test]
+fn classes_that_do_too_much() {
+    let branches = "if (a > 1 && a < 9) {} ".repeat(23);
+    let text = format!(
+        "\
+class God {{
+  int a, b;
+  Other o;
+  void m() {{ {branches} }}
+  void n() {{ o.x = 1; o.x++; o.getX(); o.setX(o.x); }}
+  int o() {{ return o.y; }}
+  void p() {{}}
+}}
+class Other {{ int x; static int y; int getX() {{ return x; }} void setX(int x) {{}} }}
+"
+    );
+    let rule = "god-class";
+    // `y` is no part of an object.
+    assert_eq!(lines(rule, &text), []);
+    let foreign = text.replace("static int y", "int y");
+    assert_eq!(lines(rule, &foreign), [1]);
+    // Now a third of the pairs of methods share a field.
+    let connected = foreign.replace("{ o.x = 1;", "{ a = 1; o.x = 1;");
+    assert_eq!(lines(rule, &connected), []);
+}
+
+#[test]
+fn classes_that_do_nothing() {
+    let text = "\
+class C {
+  public int a, b;
+  private int _c;
+  int getC() { return _c; }
+  void setC(int c) { _c = c; }
+}
+";
+    let rule = "data-class";
+    assert_eq!(lines(rule, text), [1]);
+    let working = text.replace("  private int _c;", "  private int _c; void work() {}");
+    assert_eq!(lines(rule, &working), []);
+}
+
+#[test]
+fn classes_with_many_types() {
+    let text = "\
+class C {
+  A a; B[] b; java.util.List<A> c; String d; int e; C f;
+  A m(A a) { B b; try { } catch (E e) { } }
+  class D { X x; Y y; Z z; V v; }
+}
+";
+    let rule = "coupling-between-objects";
+    let with_threshold = |threshold| {
+        let rules = rules(rule, &[("threshold", RawValue::Int(threshold))]);
+        lint(text, &rules).len()
+    };
+    assert_eq!(with_threshold(3), 2);
+    assert_eq!(with_threshold(4), 0);
+}

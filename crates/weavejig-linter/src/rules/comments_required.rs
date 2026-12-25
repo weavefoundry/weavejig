@@ -100,54 +100,13 @@ fn is_serial(field: &SyntaxNode, name: &str, ty: &str) -> bool {
         })
 }
 
-/// The names of the fields a class declares, or of a record's components.
-fn field_names(class: &SyntaxNode) -> Vec<String> {
-    let components = match class.kind() {
-        RECORD_DECL => ast::params(class),
-        _ => Vec::new(),
-    };
-    ast::members(class)
-        .iter()
-        .filter(|member| member.kind() == FIELD_DECL)
-        .flat_map(SyntaxNode::children)
-        .filter(|child| child.kind() == VARIABLE_DECLARATOR)
-        .chain(components)
-        .map(|variable| ast::name_text(&variable))
-        .collect()
-}
-
-/// Whether a method is the getter or setter of a field of its class, going
-/// by their names: `getSize()`, `isEmpty()` and `setSize(…)`, or plainly
-/// `size()`.
-fn is_accessor(method: &SyntaxNode) -> bool {
-    let is_void = ast::declared_type(method).is_none_or(|ty| ast::compact(&ty) == "void");
-    let returned = ast::declared_type(method).map(|ty| ast::compact(&ty));
-    let name = ast::name_text(method);
-    let prefixes: &[&str] = match ast::params(method).len() {
-        0 if returned.as_deref() == Some("boolean") => &["get", "is"],
-        0 if !is_void => &["get"],
-        1 if is_void => &["set"],
-        _ => return false,
-    };
-    let Some(class) = ast::owner(method) else {
-        return false;
-    };
-    let property = prefixes
-        .iter()
-        .find_map(|prefix| name.strip_prefix(prefix))
-        .filter(|rest| rest.starts_with(|first: char| !first.is_lowercase()));
-    let property = property.unwrap_or(&name).to_lowercase();
-    let fields = field_names(&class);
-    (fields.iter()).any(|field| property == field.trim_start_matches('_').to_lowercase())
-}
-
 /// The name of a method or constructor, and the option about it.
 fn method_requirement(ctx: &Context<'_>, method: &SyntaxNode) -> Option<&'static str> {
     if method.kind() == METHOD_DECL {
         if ast::has_annotation(method, "Override") || ctx.types().overrides(method) {
             return Some(OVERRIDES);
         }
-        if is_accessor(method) {
+        if ast::is_field_accessor(method) {
             return Some(ACCESSORS);
         }
     }
