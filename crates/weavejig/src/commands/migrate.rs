@@ -1,7 +1,7 @@
 //! `weavejig migrate`.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Args;
@@ -31,6 +31,16 @@ pub struct MigrateArgs {
 pub fn run(args: MigrateArgs) -> Result<u8> {
     let mut inputs = Vec::with_capacity(args.files.len());
     for path in &args.files {
+        if !path.exists()
+            && let Some((name, jar)) = bundled(path)
+        {
+            anyhow::bail!(
+                "there is no file `{}`; it comes inside {jar}, so take it out of there first:\n  \
+                 unzip -p {jar} {name} > {}",
+                path.display(),
+                name.rsplit('/').next().unwrap_or(name),
+            );
+        }
         inputs.push((path.clone(), super::read(path)?));
     }
     let mut properties = Vec::with_capacity(args.properties.len());
@@ -58,4 +68,16 @@ pub fn run(args: MigrateArgs) -> Result<u8> {
         eprintln!("note: {note}");
     }
     Ok(EXIT_OK)
+}
+
+/// The name in its jar, and the jar, of a configuration that comes with
+/// Checkstyle or PMD: builds refer to it without having such a file.
+fn bundled(path: &Path) -> Option<(&str, &'static str)> {
+    let name = path.to_str()?.trim_start_matches('/');
+    let is_pmd = name.starts_with("rulesets/java/") || name.starts_with("category/java/");
+    match name {
+        "google_checks.xml" | "sun_checks.xml" => Some((name, "checkstyle-<version>.jar")),
+        _ if is_pmd => Some((name, "pmd-java-<version>.jar")),
+        _ => None,
+    }
 }

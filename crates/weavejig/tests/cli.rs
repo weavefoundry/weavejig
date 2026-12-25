@@ -454,6 +454,16 @@ fn rules_are_selected_by_group() {
 }
 
 #[test]
+fn a_configuration_inside_a_jar_is_pointed_out() {
+    let dir = project("bundled", &[]);
+    let output = weavejig(&dir, &["migrate", "/google_checks.xml"]);
+    assert_eq!(output.status.code(), Some(2));
+    let error = stderr(&output);
+    let command = "unzip -p checkstyle-<version>.jar google_checks.xml > google_checks.xml";
+    assert!(error.contains(command), "{error}");
+}
+
+#[test]
 fn rules_list_says_what_can_be_configured() {
     let dir = project("rules_list", &[]);
     let output = weavejig(&dir, &["rules", "--output-format", "json"]);
