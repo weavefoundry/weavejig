@@ -58,6 +58,11 @@ would be wrong for a project that has them:
   `public-member-in-non-public-type` give the superclass the benefit of
   the doubt.
 
+And a few of WeaveJig's have no match, because PMD needs the classes to
+report anything at all: `use-correct-exception-logging` in
+`pmd/ExceptionLogging.java`. PMD reports the same lines of that file once it
+is given Commons Logging's `Log` with `--aux-classpath`.
+
 `diagnostics.txt` lists what WeaveJig reports for these files, with every
 rule switched on. The linter's tests check that it still does, so a change in
 behaviour shows up without a JDK at hand. After an intended change, score the
