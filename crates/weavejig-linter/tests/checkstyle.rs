@@ -1085,3 +1085,36 @@ class A { }
     let text = "import module a;\nimport java.util.List;\nclass A { }\n";
     assert_eq!(lines_with(id, &[separated], text), [2]);
 }
+
+#[test]
+fn whitespace_after_annotations_and_slashes() {
+    let id = "whitespace-after";
+    let tokens = |name: &str| ("tokens", RawValue::List(vec![name.into()]));
+    // The first annotation of a type or a constant, and none of those that
+    // are among modifiers.
+    let text = "class A {
+  @A()int a;
+  List<@A()String> b;
+  List<@A() @B()String> c;
+  enum E { @A()X }
+}
+";
+    assert_eq!(lines_with(id, &[tokens("annotations")], text), [3, 5]);
+    let text = "class A { //
+  int a; //a
+  int b; // b
+  /// c
+}
+";
+    let slashes = tokens("single-line-comment");
+    assert_eq!(lines_with(id, &[slashes], text), [2, 4]);
+}
+
+#[test]
+fn indentation_of_the_paren_of_a_method_without_a_body() {
+    let method = |rest: &str| {
+        format!("abstract class A {{\n    void m(\n        int a\n      ){rest}\n}}\n")
+    };
+    assert_eq!(lines("indentation", &method(";")), []);
+    assert_eq!(lines("indentation", &method(" {\n    }")), [4]);
+}
