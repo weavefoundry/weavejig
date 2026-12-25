@@ -12,6 +12,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`abstract-class-name`](#abstract-class-name) | Checkstyle AbstractClassName |  |  |
 | [`abstract-class-without-abstract-method`](#abstract-class-without-abstract-method) | PMD AbstractClassWithoutAbstractMethod |  |  |
 | [`abstract-class-without-any-method`](#abstract-class-without-any-method) | PMD AbstractClassWithoutAnyMethod |  |  |
+| [`accessor-class-generation`](#accessor-class-generation) | PMD AccessorClassGeneration |  |  |
+| [`accessor-method-generation`](#accessor-method-generation) | PMD AccessorMethodGeneration |  |  |
 | [`add-empty-string`](#add-empty-string) | PMD AddEmptyString |  |  |
 | [`annotation-location`](#annotation-location) | Checkstyle AnnotationLocation |  | yes |
 | [`annotation-use-style`](#annotation-use-style) | Checkstyle AnnotationUseStyle |  |  |
@@ -468,6 +470,14 @@ An abstract class should have an abstract method.
 ### abstract-class-without-any-method
 
 An abstract class should have methods.
+
+### accessor-class-generation
+
+A constructor that another class of the file calls should not be private (Java 10 and older).
+
+### accessor-method-generation
+
+A member that another class of the file uses should not be private (Java 10 and older).
 
 ### add-empty-string
 

@@ -155,7 +155,7 @@ impl Types {
                     name: name.into(),
                     owner: "java.lang.Object".into(),
                     is_static: false,
-                    is_private: false,
+                    node: None,
                     is_abstract: false,
                     is_varargs: false,
                     vars: Vec::new(),
@@ -229,7 +229,7 @@ impl Types {
             name: name.into(),
             owner: owner.clone(),
             is_static,
-            is_private: false,
+            node: None,
             is_abstract: false,
             is_varargs: false,
             vars: Vec::new(),
@@ -263,7 +263,7 @@ impl Types {
             methods.push(Method {
                 owner: owner.clone(),
                 is_static: ast::has_modifier(&member, STATIC_KW),
-                is_private: ast::has_modifier(&member, PRIVATE_KW),
+                node: Some(member.clone()),
                 is_abstract: ast::has_modifier(&member, ABSTRACT_KW)
                     || is_interface && ast::body(&member).is_none(),
                 is_varargs: params
@@ -345,7 +345,8 @@ impl Types {
             .flat_map(|ty| self.own_methods(ty, Some(&name)))
             .any(|other| {
                 !other.is_static
-                    && !other.is_private
+                    && !(other.node.as_ref())
+                        .is_some_and(|node| ast::has_modifier(node, PRIVATE_KW))
                     && other
                         .params
                         .iter()

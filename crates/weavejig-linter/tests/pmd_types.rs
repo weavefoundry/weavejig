@@ -373,3 +373,22 @@ class D { void onCreate(Bundle b) { foo(); } }
     assert_eq!(lines("call-super-first", text), [3]);
     assert_eq!(lines("call-super-last", text), [5]);
 }
+
+#[test]
+fn private_members_used_by_other_classes() {
+    let text = "\
+class C {
+  private int used;
+  private int own;
+  private static final int CONSTANT = 1;
+  private void call() { own = 1; }
+  private C() {}
+  private C(int i) { this(); }
+  class Inner {
+    int a() { call(); new C(1); return used + CONSTANT; }
+  }
+}
+";
+    assert_eq!(lines("accessor-method-generation", text), [2, 5]);
+    assert_eq!(lines("accessor-class-generation", text), [7]);
+}
