@@ -159,6 +159,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`hide-utility-class-constructor`](#hide-utility-class-constructor) | Checkstyle HideUtilityClassConstructor | yes |  |
 | [`idempotent-operations`](#idempotent-operations) | PMD IdempotentOperations |  |  |
 | [`identical-catch-branches`](#identical-catch-branches) | PMD IdenticalCatchBranches |  |  |
+| [`illegal-block-tag`](#illegal-block-tag) | Checkstyle IllegalBlockTag |  |  |
 | [`illegal-catch`](#illegal-catch) | Checkstyle IllegalCatch |  |  |
 | [`illegal-identifier-name`](#illegal-identifier-name) | Checkstyle IllegalIdentifierName |  |  |
 | [`illegal-import`](#illegal-import) | Checkstyle IllegalImport | yes |  |
@@ -170,6 +171,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`illegal-type`](#illegal-type) | Checkstyle IllegalType |  |  |
 | [`import-control`](#import-control) | Checkstyle ImportControl, once configured |  |  |
 | [`import-order`](#import-order) | Checkstyle ImportOrder |  | yes |
+| [`inappropriate-javadoc-block-tags-on-field`](#inappropriate-javadoc-block-tags-on-field) | Checkstyle InappropriateJavadocBlockTagsOnField |  |  |
+| [`inappropriate-javadoc-block-tags-on-package`](#inappropriate-javadoc-block-tags-on-package) | Checkstyle InappropriateJavadocBlockTagsOnPackage |  |  |
+| [`inappropriate-javadoc-block-tags-on-type`](#inappropriate-javadoc-block-tags-on-type) | Checkstyle InappropriateJavadocBlockTagsOnType |  |  |
 | [`indentation`](#indentation) | Checkstyle Indentation |  | yes |
 | [`inefficient-empty-string-check`](#inefficient-empty-string-check) | PMD InefficientEmptyStringCheck |  |  |
 | [`inefficient-string-buffering`](#inefficient-string-buffering) | PMD InefficientStringBuffering |  |  |
@@ -190,9 +194,13 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`javadoc-method`](#javadoc-method) | Checkstyle JavadocMethod |  |  |
 | [`javadoc-missing-leading-asterisk`](#javadoc-missing-leading-asterisk) | Checkstyle JavadocMissingLeadingAsterisk |  | yes |
 | [`javadoc-missing-whitespace-after-asterisk`](#javadoc-missing-whitespace-after-asterisk) | Checkstyle JavadocMissingWhitespaceAfterAsterisk |  | yes |
+| [`javadoc-no-error-in-throws-tag`](#javadoc-no-error-in-throws-tag) | Checkstyle JavadocNoErrorInThrowsTag |  |  |
 | [`javadoc-package`](#javadoc-package) | Checkstyle JavadocPackage |  |  |
 | [`javadoc-paragraph`](#javadoc-paragraph) | Checkstyle JavadocParagraph |  | yes |
+| [`javadoc-param-order`](#javadoc-param-order) | Checkstyle JavadocParamOrder |  |  |
+| [`javadoc-see-tag-order`](#javadoc-see-tag-order) | Checkstyle JavadocSeeTagOrder |  |  |
 | [`javadoc-tag-continuation-indentation`](#javadoc-tag-continuation-indentation) | Checkstyle JavadocTagContinuationIndentation |  |  |
+| [`javadoc-throws-order`](#javadoc-throws-order) | Checkstyle JavadocThrowsOrder |  |  |
 | [`javadoc-type`](#javadoc-type) | Checkstyle JavadocType |  |  |
 | [`javadoc-variable`](#javadoc-variable) | Checkstyle JavadocVariable |  |  |
 | [`jumbled-incrementer`](#jumbled-incrementer) | PMD JumbledIncrementer |  |  |
@@ -420,6 +428,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`whitespace-after`](#whitespace-after) | Checkstyle WhitespaceAfter |  | yes |
 | [`whitespace-around`](#whitespace-around) | Checkstyle WhitespaceAround |  | yes |
 | [`whitespace-before-empty-body`](#whitespace-before-empty-body) | Checkstyle WhitespaceBeforeEmptyBody |  | yes |
+| [`write-tag`](#write-tag) | Checkstyle WriteTag |  |  |
 | [`wrong-test-annotation`](#wrong-test-annotation) | PMD WrongTestAnnotation |  |  |
 
 ### abbreviation-as-word-in-name
@@ -1404,6 +1413,16 @@ A variable should not be assigned to itself.
 
 `catch` clauses that do the same should be one multi-catch.
 
+### illegal-block-tag
+
+Javadoc comments should not have a tag of the project's choice.
+
+| Option | Default | |
+|---|---|---|
+| `tag` | `""` | the tag, with its `@` |
+| `tag-text-pattern` | `"^$"` | a tag whose text matches this is allowed |
+| `tokens` | `["interface", "class", "enum", "annotation", "method", "constructor", "enum-constant", "annotation-field", "record", "compact-constructor"]` | the kinds of declarations to check |
+
 ### illegal-catch
 
 The broadest exception types should not be caught.
@@ -1515,6 +1534,18 @@ Imports should be in the configured groups, in order within each group.
 | `static-groups` | `[]` | the groups of static imports in order, when they are at the top or the bottom |
 | `sort-static-imports-alphabetically` | `false` | whether static imports at the top or the bottom must be in order within their group |
 | `use-container-ordering-for-static` | `false` | whether static imports are ordered by the class they import from first, and then by the member |
+
+### inappropriate-javadoc-block-tags-on-field
+
+The Javadoc of a field should have no tags for methods or types.
+
+### inappropriate-javadoc-block-tags-on-package
+
+The Javadoc of a package should have no tags for methods or modules.
+
+### inappropriate-javadoc-block-tags-on-type
+
+The Javadoc of a type should have no `@return` or `@throws`.
 
 ### indentation
 
@@ -1654,6 +1685,10 @@ Each line of a Javadoc comment should start with an asterisk.
 
 The asterisk that starts a Javadoc line should be followed by a space.
 
+### javadoc-no-error-in-throws-tag
+
+`@throws` should not document errors.
+
 ### javadoc-package
 
 Each package should have a `package-info.java` file.
@@ -1670,6 +1705,14 @@ Javadoc paragraphs should be separated by an empty line and start with `<p>`.
 |---|---|---|
 | `allow-newline-paragraph` | `true` | whether `<p>` may be on a line of its own, before the paragraph's text |
 
+### javadoc-param-order
+
+`@param` tags should be in the order of the parameters.
+
+### javadoc-see-tag-order
+
+`@see` tags should go from near to far.
+
 ### javadoc-tag-continuation-indentation
 
 Continuation lines of Javadoc block tags should be indented.
@@ -1677,6 +1720,10 @@ Continuation lines of Javadoc block tags should be indented.
 | Option | Default | |
 |---|---|---|
 | `offset` | `4` | how many spaces a continuation line is indented by, at least |
+
+### javadoc-throws-order
+
+`@throws` tags should be in alphabetical order.
 
 ### javadoc-type
 
@@ -3211,6 +3258,16 @@ The `{` of an empty body should be preceded by whitespace.
 | Option | Default | |
 |---|---|---|
 | `tokens` | `["method-def", "ctor-def", "compact-ctor-def", "class-def", "interface-def", "record-def", "enum-def", "annotation-def", "literal-new", "literal-do", "literal-while", "literal-for", "literal-if", "literal-else", "static-init", "literal-try", "literal-catch", "literal-finally", "literal-synchronized", "literal-switch", "lambda"]` | whose bodies to check, by Checkstyle's names in lower case |
+
+### write-tag
+
+Javadoc comments should have a tag of the project's choice.
+
+| Option | Default | |
+|---|---|---|
+| `tag` | `""` | the tag, with its `@` |
+| `tag-format` | `""` | what the text of the tag should match |
+| `tokens` | `["interface", "class", "enum", "annotation", "record"]` | the kinds of declarations to check; `annotation-field`, `compact-constructor`, `constructor`, `enum-constant` and `method` can be added |
 
 ### wrong-test-annotation
 

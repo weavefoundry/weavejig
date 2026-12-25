@@ -17,9 +17,10 @@ fn probes_dir() -> PathBuf {
 /// be thousands of lines long, the rule does nothing until configured, or
 /// what it reports does not compile. They are tested in `rules.rs` and
 /// `takeover.rs`.
-const NOT_PROBED: [&str; 12] = [
+const NOT_PROBED: [&str; 14] = [
     "file-length",
     "header",
+    "illegal-block-tag",
     "illegal-instantiation",
     "illegal-token-text",
     "import-control",
@@ -30,6 +31,7 @@ const NOT_PROBED: [&str; 12] = [
     "regexp-on-filename",
     "regexp-singleline",
     "regexp-singleline-java",
+    "write-tag",
 ];
 
 /// The Java files in `dir` and the directories under it.

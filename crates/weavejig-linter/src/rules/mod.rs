@@ -57,6 +57,8 @@ mod javadoc_asterisks;
 mod javadoc_method;
 mod javadoc_package;
 mod javadoc_paragraph;
+mod javadoc_tag_order;
+mod javadoc_tag_use;
 mod javadoc_tags;
 mod javadoc_type;
 mod jdk_usage;
@@ -291,6 +293,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &hide_utility_class_constructor::HideUtilityClassConstructor,
     &operators::IdempotentOperations,
     &exceptions::IdenticalCatchBranches,
+    &javadoc_tag_use::IllegalBlockTag,
     &statements_extra::IllegalCatch,
     &naming::IllegalIdentifierName,
     &illegal_import::IllegalImport,
@@ -302,6 +305,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &illegal_type::IllegalType,
     &import_control::ImportControl,
     &import_order::ImportOrder,
+    &javadoc_tag_use::InappropriateJavadocBlockTagsOnField,
+    &javadoc_tag_use::InappropriateJavadocBlockTagsOnPackage,
+    &javadoc_tag_use::InappropriateJavadocBlockTagsOnType,
     &indentation::Indentation,
     &strings::InefficientEmptyStringCheck,
     &strings::InefficientStringBuffering,
@@ -322,9 +328,13 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &javadoc_method::JavadocMethod,
     &javadoc_asterisks::JavadocMissingLeadingAsterisk,
     &javadoc_asterisks::JavadocMissingWhitespaceAfterAsterisk,
+    &javadoc_tag_use::JavadocNoErrorInThrowsTag,
     &javadoc_package::JavadocPackage,
     &javadoc_paragraph::JavadocParagraph,
+    &javadoc_tag_order::JavadocParamOrder,
+    &javadoc_tag_order::JavadocSeeTagOrder,
     &javadoc_tags::JavadocTagContinuationIndentation,
+    &javadoc_tag_order::JavadocThrowsOrder,
     &javadoc_type::JavadocType,
     &missing_javadoc::JavadocVariable,
     &operators::JumbledIncrementer,
@@ -552,6 +562,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &whitespace::WhitespaceAfter,
     &whitespace::WhitespaceAround,
     &whitespace::WhitespaceBeforeEmptyBody,
+    &javadoc_tag_use::WriteTag,
     &junit::WrongTestAnnotation,
 ];
 

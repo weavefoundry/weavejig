@@ -481,3 +481,158 @@ fn line_ending() {
     let crlf = [("line-ending", RawValue::Str("crlf".into()))];
     assert_eq!(lines_with("line-ending", &crlf, text), [2, 3, 4]);
 }
+
+#[test]
+fn javadoc_param_order() {
+    let text = "class C {
+  /**
+   * @param b b
+   * @param a a
+   * @param x x
+   * @param <T> t
+   */
+  <T> void m(int a, int b) { }
+  /**
+   * @param y y
+   * @param x x
+   */
+  record R(int x, int y) {
+    /**
+     * @param x x
+     * @param y y
+     */
+    R { }
+  }
+}
+";
+    assert_eq!(lines("javadoc-param-order", text), [4, 6, 11]);
+}
+
+#[test]
+fn javadoc_throws_order() {
+    let text = "class C {
+  /**
+   * @throws B b
+   * @exception A a
+   * @throws a.B b
+   * @throws C c
+   */
+  void m() { }
+}
+";
+    assert_eq!(lines("javadoc-throws-order", text), [4, 6]);
+}
+
+/// The numbers of the `@see` tags that are reported, counted from 1.
+fn misplaced(tags: &[&str]) -> Vec<u32> {
+    let tags: String = tags
+        .iter()
+        .map(|tag| format!("   * @see {tag}\n"))
+        .collect();
+    let text = format!("class C {{\n  /**\n{tags}   */\n  void m() {{ }}\n}}\n");
+    let lines = lines("javadoc-see-tag-order", &text);
+    lines.into_iter().map(|line| line - 2).collect()
+}
+
+#[test]
+fn javadoc_see_tag_order() {
+    let ordered = [
+        "#field", "#C(int)", "#m()", "A", "A#field", "A#A()", "A#m()", "p.A", "p.A#m()", "p.q",
+    ];
+    assert_eq!(misplaced(&ordered), []);
+    let last_first: Vec<&str> = ordered.into_iter().rev().collect();
+    assert_eq!(misplaced(&last_first), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    // What is no reference is not in the way.
+    let others = ["A", "\"A book\"", "<a href=\"x\">y</a>", "A.b", "A", "#f"];
+    assert_eq!(misplaced(&others), [6]);
+    // Overloads stay together, the shortest first.
+    assert_eq!(misplaced(&["#a(int)", "#a()", "#b()", "#a(int)"]), [2, 4]);
+    assert_eq!(misplaced(&["A#a()", "B#a()", "A#a()"]), []);
+}
+
+#[test]
+fn javadoc_no_error_in_throws_tag() {
+    let text = "class C {
+  /**
+   * @throws AssertionError a
+   * @throws java.lang.LinkageError b
+   * @throws ErrorReport c
+   * @exception OtherError d
+   */
+  void m() {
+    if (x) { throw new LinkageError(); }
+    run(() -> { throw new OtherError(); });
+  }
+}
+";
+    assert_eq!(lines("javadoc-no-error-in-throws-tag", text), [3, 6]);
+}
+
+#[test]
+fn inappropriate_javadoc_block_tags() {
+    let text = "/** @return a\n * @author b */
+package p;
+/** @return a\n * @author b */
+class C {
+  /** @return a\n * @author b */
+  int c;
+  /** @return a\n * @author b */
+  int m() { }
+}
+";
+    let on = |what: &str| lines(&format!("inappropriate-javadoc-block-tags-on-{what}"), text);
+    assert_eq!(on("package"), [3]);
+    assert_eq!(on("type"), [6]);
+    assert_eq!(on("field"), [9, 9]);
+}
+
+#[test]
+fn write_tag() {
+    let text = "/** a */
+class A { }
+/** @since 1 */
+class B {
+  /** b */
+  void m() { }
+}
+class C { }
+";
+    assert_eq!(lines("write-tag", text), []);
+    let since = ("tag", RawValue::Str("@since".into()));
+    assert_eq!(
+        lines_with("write-tag", std::slice::from_ref(&since), text),
+        [2]
+    );
+    let methods = [
+        since.clone(),
+        ("tokens", RawValue::List(vec!["method".into()])),
+    ];
+    assert_eq!(lines_with("write-tag", &methods, text), [6]);
+    let format = [since, ("tag-format", RawValue::Str(r"^\d+\.\d+$".into()))];
+    assert_eq!(lines_with("write-tag", &format, text), [2, 3]);
+}
+
+#[test]
+fn illegal_block_tag() {
+    let text = "/** @author */
+class A { }
+/** @author me */
+class B {
+  /** @author you */
+  void m() { }
+}
+";
+    assert_eq!(lines("illegal-block-tag", text), []);
+    let author = ("tag", RawValue::Str("@author".into()));
+    assert_eq!(
+        lines_with("illegal-block-tag", std::slice::from_ref(&author), text),
+        [3, 5]
+    );
+    let methods = [
+        author.clone(),
+        ("tokens", RawValue::List(vec!["method".into()])),
+    ];
+    assert_eq!(lines_with("illegal-block-tag", &methods, text), [5]);
+    let pattern = [author, ("tag-text-pattern", RawValue::Str("^me".into()))];
+    assert_eq!(lines_with("illegal-block-tag", &pattern, text), [1, 5]);
+}

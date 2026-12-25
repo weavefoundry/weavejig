@@ -242,6 +242,15 @@ pub const CHECKSTYLE: &[Variant] = &[
             "SuppressWarnings,Deprecated,GwtCompatible",
         )],
     ),
+    ("IllegalBlockTag", &[("tag", "@author")]),
+    (
+        "IllegalBlockTag",
+        &[("tag", "@since"), ("tagTextPattern", "^[0-9.]+$")],
+    ),
+    (
+        "IllegalBlockTag",
+        &[("tag", "@return"), ("tokens", "METHOD_DEF")],
+    ),
     (
         "IllegalImport",
         &[(
@@ -1416,4 +1425,19 @@ pub const CHECKSTYLE: &[Variant] = &[
     // makes of the check with nothing set is here instead.
     ("UnusedLocalVariable", &[]),
     ("UnusedLocalVariable", &[("allowUnnamedVariables", "false")]),
+    ("WriteTag", &[("tag", "@author")]),
+    (
+        "WriteTag",
+        &[("tag", "@author"), ("tagFormat", "^\\S+ \\S+$")],
+    ),
+    (
+        "WriteTag",
+        &[
+            ("tag", "@since"),
+            (
+                "tokens",
+                "METHOD_DEF,CTOR_DEF,COMPACT_CTOR_DEF,ENUM_CONSTANT_DEF,ANNOTATION_FIELD_DEF",
+            ),
+        ],
+    ),
 ];
