@@ -624,7 +624,7 @@ impl<'a> Formatter<'a> {
 
             NAMED_TYPE => self.named_type(node),
 
-            INTERSECTION_TYPE => self.intersection_type(node),
+            INTERSECTION_TYPE => self.intersection(&Vec::from_iter(significant_children(node))),
             _ => None,
         };
         // A rule returns `None` for a shape it does not expect, which the
@@ -682,6 +682,10 @@ impl<'a> Formatter<'a> {
         let first = imports.first().and_then(|import| first_token(import));
         if let Some(trivia) = first.as_ref().and_then(|first| self.trivia(first)) {
             self.leading_comments(trivia, &mut docs);
+            // One on the line of the import is set apart from it.
+            if !trivia.leading.is_empty() && trivia.newlines_before == 0 {
+                docs.push(Doc::BlankLine);
+            }
         }
         self.skip_leading
             .set(first.map(|first| first.text_range().start()));
@@ -762,7 +766,7 @@ impl<'a> Formatter<'a> {
                 .is_some_and(|node| self.has_leading_comments(node));
             body.push(match (&previous, directive.as_node()) {
                 (Some(previous), _) if Some(previous) != kind.as_ref() => Doc::BlankLine,
-                (Some(_), Some(node)) if commented => self.separator(node),
+                (_, Some(node)) if commented => self.separator(node),
                 _ => Doc::HardLine,
             });
             body.push(self.with_comments(directive));
@@ -3433,15 +3437,19 @@ impl<'a> Formatter<'a> {
         Some(group(concat(docs)))
     }
 
-    /// `A & B`: wraps before each `&` whose type does not fit on the line.
-    fn intersection_type(&self, node: &SyntaxNode) -> Option<Doc> {
-        let elements: Vec<SyntaxElement> = significant_children(node).collect();
-        let (first, others) = elements.split_first()?;
-        let others = others.chunks(2).map(|other| fill_break(self.spaced(other)));
-        Some(concat(vec![
-            self.element(first),
-            indent(self.continuation_indent(), concat(others.collect())),
-        ]))
+    /// `A & B`: wraps before each `&` whose type does not fit on the line,
+    /// or that comes after a type that has wrapped.
+    fn intersection(&self, types: &[SyntaxElement]) -> Option<Doc> {
+        let (first, others) = types.split_first()?;
+        let mut previous = self.tag();
+        let mut docs = vec![tagged_group(previous, self.element(first))];
+        for other in others.chunks(2) {
+            let tag = self.tag();
+            let other = tagged_group(tag, self.spaced(other));
+            docs.push(fill_break_after(previous, other));
+            previous = tag;
+        }
+        Some(indent(self.continuation_indent(), concat(docs)))
     }
 
     /// `T extends Bound`: the bound moves to the next line if it does not
@@ -3452,19 +3460,14 @@ impl<'a> Formatter<'a> {
         let bound = bound.as_node().filter(|bound| bound.kind() == TYPE_BOUND)?;
         let parts: Vec<SyntaxElement> = significant_children(bound).collect();
         let (keyword, types) = parts.split_first()?;
-        let (first, others) = types.split_first()?;
-        let mut bounds = vec![self.element(first)];
-        bounds.extend(others.chunks(2).map(|other| fill_break(self.spaced(other))));
+
         Some(concat(vec![
             self.spaced(name),
             space(),
             self.element(keyword),
             group(indent(
                 self.continuation_indent(),
-                concat(vec![
-                    Doc::Line,
-                    indent(self.continuation_indent(), concat(bounds)),
-                ]),
+                concat(vec![Doc::Line, self.intersection(types)?]),
             )),
         ]))
     }
