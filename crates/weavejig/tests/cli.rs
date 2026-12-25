@@ -955,7 +955,9 @@ fn language_server() {
         "server",
         &[("weavejig.toml", "[lint]\nselect = [\"upper-ell\"]\n")],
     );
-    let uri = format!("file://{}/A.java", dir.display());
+    // `/dir` on Unix, `C:\\dir` on Windows.
+    let dir_name = dir.display().to_string().replace('\\', "/");
+    let uri = format!("file:///{}/A.java", dir_name.trim_start_matches('/'));
     let document = serde_json::json!({ "uri": uri });
     let all = serde_json::json!({
         "start": { "line": 0, "character": 0 },

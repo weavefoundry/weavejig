@@ -5,8 +5,8 @@
 //! `NoLineWrap`.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_token, first_token, last_token,
-    next_significant_token, prev_significant_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_token, first_token,
+    last_token, next_significant_token, prev_significant_token,
 };
 
 use crate::layout::{Cs, blank_after, blank_before, cs, operator_range, space_after, space_before};
@@ -370,6 +370,10 @@ fn wrap_kind(node: &SyntaxNode) -> Option<(Cs, &'static str)> {
 impl Rule for NoLineWrap {
     fn meta(&self) -> &'static RuleMeta {
         &NO_WRAP_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

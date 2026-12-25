@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, last_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, last_token};
 
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast, classes};
 
@@ -31,6 +31,10 @@ fn is_found_by_itself(ctx: &Context<'_>, permitted: &SyntaxNode, sealed: &str) -
 impl Rule for UnnecessaryPermitsClause {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

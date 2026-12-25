@@ -5,7 +5,7 @@
 //!
 //! A pattern must match the whole name, so the defaults are anchored.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_token};
 
 use crate::ast;
 use crate::classes;
@@ -99,6 +99,10 @@ impl Rule for ClassNamingConventions {
         &CLASS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let (what, option) = match node.kind() {
             INTERFACE_DECL => ("interface", "interface-pattern"),
@@ -175,6 +179,10 @@ static FIELD_META: RuleMeta = RuleMeta::new(
 impl Rule for FieldNamingConventions {
     fn meta(&self) -> &'static RuleMeta {
         &FIELD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -262,8 +270,12 @@ impl Rule for FormalParameterNamingConventions {
         &PARAMETER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PARAM]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PARAM || child_token(node, THIS_KW).is_some() {
+        if child_token(node, THIS_KW).is_some() {
             return;
         }
         let Some(parent) = node.parent() else {
@@ -336,6 +348,10 @@ impl Rule for LocalVariableNamingConventions {
         &LOCAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let by_finality = |declaration: &SyntaxNode| {
             if ast::has_modifier(declaration, FINAL_KW) {
@@ -401,10 +417,11 @@ impl Rule for TypeParameterNamingConventions {
         &TYPE_PARAMETER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TYPE_PARAM]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TYPE_PARAM {
-            return;
-        }
         if let Some(name) = ast::name(node) {
             check(
                 &TYPE_PARAMETER_META,
@@ -481,8 +498,12 @@ impl Rule for MethodNamingConventions {
         &METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::has_annotation(node, "Override") {
+        if ast::has_annotation(node, "Override") {
             return;
         }
         let Some(name) = ast::name(node) else {

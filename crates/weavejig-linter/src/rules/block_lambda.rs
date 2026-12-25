@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token};
 
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
 
@@ -28,10 +28,11 @@ impl Rule for ExpressionOverBlockLambda {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LAMBDA_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LAMBDA_EXPR {
-            return;
-        }
         let (Some(arrow), Some(block)) = (child_token(node, ARROW), child_node(node, BLOCK)) else {
             return;
         };

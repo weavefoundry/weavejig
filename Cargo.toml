@@ -22,6 +22,7 @@ clap_complete = "4"
 fancy-regex = "0.21"
 globset = "0.4"
 ignore = "0.4"
+mimalloc = { version = "3.7.3", default-features = false }
 rayon = "1"
 regex = "1"
 rowan = "0.16"

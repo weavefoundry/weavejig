@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use weavejig_syntax::{
-    Direction, NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_node,
+    Direction, NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange,
+    TextSize, child_node,
 };
 
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
@@ -97,10 +98,11 @@ impl Rule for UnnecessaryNullCheckWithInstanceOf {
         &NULL_CHECK_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INSTANCEOF_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != INSTANCEOF_EXPR {
-            return;
-        }
         let Some(name) = node.children().next().and_then(|expr| variable(&expr)) else {
             return;
         };
@@ -164,10 +166,11 @@ impl Rule for UnnecessaryTypeArgumentsWithRecordPattern {
         &TYPE_ARGUMENTS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RECORD_PATTERN]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RECORD_PATTERN {
-            return;
-        }
         let Some(ty) = child_node(node, NAMED_TYPE) else {
             return;
         };

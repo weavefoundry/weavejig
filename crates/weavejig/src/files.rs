@@ -22,6 +22,17 @@ pub(crate) fn absolute(path: &Path) -> std::io::Result<PathBuf> {
     Ok(out)
 }
 
+/// How reports write a path: with `/` between its parts on every system, as
+/// configurations do.
+pub fn name(path: &Path) -> String {
+    let name = path.display().to_string();
+    if cfg!(windows) {
+        name.replace('\\', "/")
+    } else {
+        name
+    }
+}
+
 /// The path of a `file:` URI.
 pub fn from_uri(uri: &str) -> Option<PathBuf> {
     let path = uri.strip_prefix("file://")?;
