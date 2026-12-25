@@ -163,7 +163,13 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 }
                 None => out.write(token),
             },
-            Doc::BlockComment(comment, _) if flat => out.write(comment),
+            // On a line where nothing could have wrapped, its lines line up.
+            Doc::BlockComment(comment, _)
+                if flat
+                    && (out.held_blank.at_unused_break || out.held_blank.after_unused_break) =>
+            {
+                out.write(comment)
+            }
             Doc::BlockComment(_, doc) => stack.push((indent, false, doc)),
             Doc::Javadoc(comment) => {
                 let column = out.next_column();

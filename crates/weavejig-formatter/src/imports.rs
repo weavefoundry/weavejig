@@ -532,6 +532,9 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
     let rest_start = section_end + TextSize::of(&after[..after.len() - rest.len()]);
     if !out.is_empty() {
         out.push_str(if rest.is_empty() { "\n" } else { "\n\n" });
+    } else if line_breaks(&after[..after.len() - rest.len()]) > 1 {
+        // What comes before the imports stays apart from what comes after.
+        out.push('\n');
     }
     let range = TextRange::new(start, rest_start);
     if text[range] == out {
