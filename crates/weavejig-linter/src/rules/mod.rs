@@ -4,6 +4,7 @@
 //! To add a rule: create a module with a unit struct implementing
 //! [`Rule`](crate::Rule) and a `static META`, then list it in [`ALL`].
 
+mod accessors;
 mod annotation_location;
 mod annotation_style;
 mod array_type_style;
@@ -138,6 +139,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::AbstractClassName,
     &class_design::AbstractClassWithoutAbstractMethod,
     &class_design::AbstractClassWithoutAnyMethod,
+    &accessors::AccessorClassGeneration,
+    &accessors::AccessorMethodGeneration,
     &operators::AddEmptyString,
     &annotation_location::AnnotationLocation,
     &annotation_style::AnnotationUseStyle,

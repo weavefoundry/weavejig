@@ -237,7 +237,8 @@ pub(crate) struct Method {
     /// The full name of the class that declares it.
     pub(crate) owner: Rc<str>,
     pub(crate) is_static: bool,
-    is_private: bool,
+    /// The method or constructor in the file, if it is there.
+    pub(crate) node: Option<SyntaxNode>,
     pub(crate) is_abstract: bool,
     pub(crate) is_varargs: bool,
     /// Its own type parameters, with their bounds.
