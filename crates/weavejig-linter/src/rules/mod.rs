@@ -61,6 +61,7 @@ mod junit;
 mod line_length;
 mod literal_use;
 mod literals;
+mod logging;
 mod loops;
 mod magic_number;
 mod member_grouping;
@@ -265,6 +266,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &google_naming::GoogleMethodName,
     &google_naming::GoogleNonConstantFieldName,
     &braces::GoogleRightCurly,
+    &logging::GuardLogStatement,
     &literal_use::HardCodedCryptoKey,
     &regexp::Header,
     &declarations_extra::HexLiteralCase,
@@ -295,6 +297,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::InterfaceMemberImpliedModifier,
     &naming::INTERFACE_TYPE_PARAMETER_NAME,
     &invalid_javadoc_position::InvalidJavadocPosition,
+    &logging::InvalidLogMessageFormat,
     &metrics::JavaNcss,
     &javadoc_asterisks::JavadocBlockTagLocation,
     &javadoc_asterisks::JavadocContentLocation,
@@ -348,6 +351,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &missing_switch_default::MissingSwitchDefault,
     &statements_extra::ModifiedControlVariable,
     &modifier_order::ModifierOrder,
+    &logging::MoreThanOneLogger,
     &javadoc_asterisks::MultilineCommentLeadingAsteriskPresence,
     &multiple_string_literals::MultipleStringLiterals,
     &multiple_variable_declarations::MultipleVariableDeclarations,
@@ -396,8 +400,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &padding::ParenPad,
     &unused::PatternVariableAssignment,
     &naming::PATTERN_VARIABLE_NAME,
+    &exceptions::PreserveStackTrace,
     &jdk_usage::PrimitiveWrapperInstantiation,
     &clone_finalize::ProperCloneImplementation,
+    &logging::ProperLogger,
     &class_design::ProtectedMemberInFinalClass,
     &class_design::PublicMemberInNonPublicType,
     &naming::RECORD_COMPONENT_NAME,
@@ -496,6 +502,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &upper_ell::UpperEll,
     &loops::UseArraysAsList,
     &jdk_usage::UseConcurrentHashMap,
+    &logging::UseCorrectExceptionLogging,
     &strings::UseEqualsToCompareStrings,
     &strings::UseIndexOfChar,
     &jdk_usage::UseProperClassLoader,

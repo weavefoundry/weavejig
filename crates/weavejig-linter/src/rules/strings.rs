@@ -30,7 +30,7 @@ fn normalised(ty: String) -> String {
 
 /// The type of an expression, as far as the file and the methods of
 /// `String` and the builders show it; `None` where they do not.
-fn expr_type(expr: &SyntaxNode) -> Option<String> {
+pub(super) fn expr_type(expr: &SyntaxNode) -> Option<String> {
     typed(expr, 0)
 }
 
@@ -78,7 +78,7 @@ fn typed(expr: &SyntaxNode, depth: usize) -> Option<String> {
 }
 
 /// The declaration a name, or `this.name`, refers to.
-fn variable(expr: &SyntaxNode) -> Option<scope::Declared> {
+pub(super) fn variable(expr: &SyntaxNode) -> Option<scope::Declared> {
     let expr = ast::unparenthesized(expr);
     match expr.kind() {
         NAME_EXPR => scope::resolve(&expr, ast::name(&expr)?.text()),
@@ -106,7 +106,7 @@ fn variable_type(declared: &scope::Declared, depth: usize) -> Option<String> {
 }
 
 /// What a variable declarator is initialized with.
-fn initializer(declarator: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn initializer(declarator: &SyntaxNode) -> Option<SyntaxNode> {
     declarator.children().next()
 }
 
@@ -996,7 +996,7 @@ static BUFFERING_META: RuleMeta = RuleMeta::new(
 
 /// Whether an expression is a constant as the compiler sees it, as far as
 /// the file shows: a literal, or a `final` variable initialized with one.
-fn is_constant(expr: &SyntaxNode, depth: usize) -> bool {
+pub(super) fn is_constant(expr: &SyntaxNode, depth: usize) -> bool {
     let expr = ast::unparenthesized(expr);
     match expr.kind() {
         LITERAL => !ast::is_literal(&expr, NULL_KW),

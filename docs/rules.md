@@ -149,6 +149,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`google-method-name`](#google-method-name) | Checkstyle GoogleMethodName |  |  |
 | [`google-non-constant-field-name`](#google-non-constant-field-name) | Checkstyle GoogleNonConstantFieldName |  |  |
 | [`google-right-curly`](#google-right-curly) | Checkstyle GoogleRightCurly |  | yes |
+| [`guard-log-statement`](#guard-log-statement) | PMD GuardLogStatement |  |  |
 | [`hard-coded-crypto-key`](#hard-coded-crypto-key) | PMD HardCodedCryptoKey |  |  |
 | [`header`](#header) | Checkstyle Header | yes |  |
 | [`hex-literal-case`](#hex-literal-case) | Checkstyle HexLiteralCase |  |  |
@@ -179,6 +180,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`interface-member-implied-modifier`](#interface-member-implied-modifier) | Checkstyle InterfaceMemberImpliedModifier |  |  |
 | [`interface-type-parameter-name`](#interface-type-parameter-name) | Checkstyle InterfaceTypeParameterName |  |  |
 | [`invalid-javadoc-position`](#invalid-javadoc-position) | Checkstyle InvalidJavadocPosition | yes |  |
+| [`invalid-log-message-format`](#invalid-log-message-format) | PMD InvalidLogMessageFormat |  |  |
 | [`java-ncss`](#java-ncss) | Checkstyle JavaNCSS |  |  |
 | [`javadoc-block-tag-location`](#javadoc-block-tag-location) | Checkstyle JavadocBlockTagLocation |  |  |
 | [`javadoc-content-location`](#javadoc-content-location) | Checkstyle JavadocContentLocation |  |  |
@@ -232,6 +234,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`missing-switch-default`](#missing-switch-default) | Checkstyle MissingSwitchDefault | yes |  |
 | [`modified-control-variable`](#modified-control-variable) | Checkstyle ModifiedControlVariable |  |  |
 | [`modifier-order`](#modifier-order) | Checkstyle ModifierOrder | yes | yes |
+| [`more-than-one-logger`](#more-than-one-logger) | PMD MoreThanOneLogger |  |  |
 | [`multiline-comment-leading-asterisk-presence`](#multiline-comment-leading-asterisk-presence) | Checkstyle MultilineCommentLeadingAsteriskPresence |  |  |
 | [`multiple-string-literals`](#multiple-string-literals) | Checkstyle MultipleStringLiterals |  |  |
 | [`multiple-variable-declarations`](#multiple-variable-declarations) | Checkstyle MultipleVariableDeclarations | yes |  |
@@ -280,8 +283,10 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`paren-pad`](#paren-pad) | Checkstyle ParenPad |  | yes |
 | [`pattern-variable-assignment`](#pattern-variable-assignment) | Checkstyle PatternVariableAssignment |  |  |
 | [`pattern-variable-name`](#pattern-variable-name) | Checkstyle PatternVariableName | yes |  |
+| [`preserve-stack-trace`](#preserve-stack-trace) | PMD PreserveStackTrace |  |  |
 | [`primitive-wrapper-instantiation`](#primitive-wrapper-instantiation) | PMD PrimitiveWrapperInstantiation |  |  |
 | [`proper-clone-implementation`](#proper-clone-implementation) | PMD ProperCloneImplementation |  |  |
+| [`proper-logger`](#proper-logger) | PMD ProperLogger |  |  |
 | [`protected-member-in-final-class`](#protected-member-in-final-class) | PMD ProtectedMemberInFinalClass |  |  |
 | [`public-member-in-non-public-type`](#public-member-in-non-public-type) | PMD PublicMemberInNonPublicType |  |  |
 | [`record-component-name`](#record-component-name) | Checkstyle RecordComponentName | yes |  |
@@ -380,6 +385,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`upper-ell`](#upper-ell) | Checkstyle UpperEll | yes | yes |
 | [`use-arrays-as-list`](#use-arrays-as-list) | PMD UseArraysAsList |  |  |
 | [`use-concurrent-hash-map`](#use-concurrent-hash-map) | PMD UseConcurrentHashMap |  |  |
+| [`use-correct-exception-logging`](#use-correct-exception-logging) | PMD UseCorrectExceptionLogging |  |  |
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
 | [`use-index-of-char`](#use-index-of-char) | PMD UseIndexOfChar |  |  |
 | [`use-proper-class-loader`](#use-proper-class-loader) | PMD UseProperClassLoader |  |  |
@@ -1321,6 +1327,15 @@ Non-constant field names should be lower camel case, as the Google Java Style Gu
 
 A closing brace should be where the Google Java Style Guide puts it.
 
+### guard-log-statement
+
+Log messages should only be built when their level is on.
+
+| Option | Default | |
+|---|---|---|
+| `log-levels` | `["trace", "debug", "info", "warn", "error", "log", "finest", "finer", "fine", "info", "warning", "severe"]` | the methods that log, by name |
+| `guards-methods` | `["isTraceEnabled", "isDebugEnabled", "isInfoEnabled", "isWarnEnabled", "isErrorEnabled", "isLoggable"]` | the methods that tell whether a level is on, each for the level at the same place in `log-levels`; the last one is for the levels after it too |
+
 ### hard-coded-crypto-key
 
 Encryption keys should not be written into the code.
@@ -1550,6 +1565,10 @@ Type parameters of interfaces should be a single capital letter.
 ### invalid-javadoc-position
 
 Javadoc comments should be placed where Javadoc reads them.
+
+### invalid-log-message-format
+
+Log messages should have as many placeholders as arguments.
 
 ### java-ncss
 
@@ -1981,6 +2000,10 @@ Modifiers should follow the order suggested by the JLS.
 |---|---|---|
 | `modifiers-order` | `["public", "protected", "private", "abstract", "default", "static", "sealed", "non-sealed", "final", "transient", "volatile", "synchronized", "native", "strictfp"]` | the order modifiers should be written in |
 
+### more-than-one-logger
+
+A class should have one logger.
+
 ### multiline-comment-leading-asterisk-presence
 
 Each line of a multi-line block comment should start with an asterisk.
@@ -2299,6 +2322,10 @@ Pattern variables should be named in camel case.
 |---|---|---|
 | `format` | `"^([a-z][a-zA-Z0-9]*\|_)$"` | what the name must match |
 
+### preserve-stack-trace
+
+An exception thrown from a `catch` should have the caught one as its cause.
+
 ### primitive-wrapper-instantiation
 
 Use `valueOf`, not the constructor of a primitive wrapper.
@@ -2306,6 +2333,16 @@ Use `valueOf`, not the constructor of a primitive wrapper.
 ### proper-clone-implementation
 
 `clone()` should make its copy with `super.clone()`, not `new`.
+
+### proper-logger
+
+Loggers should be `private static final` and made for the class they are in.
+
+| Option | Default | |
+|---|---|---|
+| `logger-class` | `"org.apache.commons.logging.Log"` | the class of the loggers to check, by qualified name |
+| `static-logger-name` | `"LOG"` | what a static logger should be called |
+| `logger-name` | `"log"` | what a logger that is given to the constructor should be called |
 
 ### protected-member-in-final-class
 
@@ -2946,6 +2983,10 @@ Use `Arrays.asList`, not a loop, to make a list of an array.
 ### use-concurrent-hash-map
 
 A `Map` that threads share should be a `ConcurrentHashMap`.
+
+### use-correct-exception-logging
+
+Exceptions should be logged as the second argument, not as the message.
 
 ### use-equals-to-compare-strings
 
