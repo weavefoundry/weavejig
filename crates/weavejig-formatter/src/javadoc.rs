@@ -730,8 +730,13 @@ impl Writer {
                 // An empty line between two runs of text starts a paragraph.
                 if starts_paragraph && self.last == Last::Text {
                     self.request(Gap::BlankLine);
-                    self.write("<p>", indent);
-                    self.glued = true;
+                    // In a `{@code ...}` tags are only text, and the mark may
+                    // be there from the last time. google-java-format would
+                    // add another each time.
+                    if !word.starts_with("<p>") {
+                        self.write("<p>", indent);
+                        self.glued = true;
+                    }
                 }
                 self.write(word, indent);
                 self.last = Last::Text;
