@@ -31,6 +31,7 @@ mod javadoc;
 mod modifiers;
 mod printer;
 mod redundant;
+mod references;
 mod spacing;
 mod strings;
 mod textblock;

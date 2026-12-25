@@ -32,7 +32,7 @@ use weavejig_syntax::{
     prev_significant_token, significant_children,
 };
 
-use crate::Edit;
+use crate::{Edit, references};
 
 /// Nodes whose own identifiers are names they declare, not references.
 const DECLARES_NAMES: [SyntaxKind; 15] = [
@@ -176,7 +176,7 @@ fn javadoc_names(root: &SyntaxNode, names: &mut HashSet<String>) {
         let mut found = false;
         while let Some(trivia) = token.filter(|token| token.kind().is_trivia()) {
             if trivia.kind() == BLOCK_COMMENT && is_javadoc(trivia.text()) {
-                references(trivia.text(), names);
+                references::collect(trivia.text(), names);
                 found = true;
             } else if trivia.kind() == LINE_COMMENT && trivia.text().starts_with("///") {
                 markdown.push(trivia.clone());
@@ -185,7 +185,7 @@ fn javadoc_names(root: &SyntaxNode, names: &mut HashSet<String>) {
                 && !(trivia.kind() == WHITESPACE && trivia.text().matches('\n').count() < 2);
             if run_ends && !markdown.is_empty() {
                 if !found {
-                    markdown_references(&markdown, names);
+                    references::collect_markdown(&joined(&markdown), names);
                 }
                 found = true;
                 markdown.clear();
@@ -193,259 +193,15 @@ fn javadoc_names(root: &SyntaxNode, names: &mut HashSet<String>) {
             token = trivia.prev_token();
         }
         if !found && !markdown.is_empty() {
-            markdown_references(&markdown, names);
+            references::collect_markdown(&joined(&markdown), names);
         }
     }
 }
 
-/// Adds the names a Javadoc comment's references start with: those of
-/// `{@link}`, `{@linkplain}`, `{@value}`, `@see`, `@throws` and
-/// `@exception`, and the parameter types of a referenced method.
-fn references(comment: &str, names: &mut HashSet<String>) {
-    let body = comment
-        .strip_prefix("/**")
-        .and_then(|body| body.strip_suffix("*/"))
-        .unwrap_or(comment);
-    let lines: Vec<&str> = body
-        .lines()
-        .map(|line| {
-            let line = line.trim_start();
-            line.strip_prefix('*').unwrap_or(line).trim_start()
-        })
-        .collect();
-    for line in &lines {
-        for tag in ["@see", "@throws", "@exception", "@uses", "@provides"] {
-            if let Some(rest) = line.strip_prefix(tag)
-                && rest.starts_with(char::is_whitespace)
-            {
-                reference(rest, names);
-            }
-        }
-        // `@serialField name Type`.
-        if let Some(rest) = line.strip_prefix("@serialField ")
-            && let Some((_, ty)) = rest.trim_start().split_once(char::is_whitespace)
-        {
-            reference(ty, names);
-        }
-    }
-    let text = lines.join("\n");
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find("{@") {
-        rest = &rest[at + 2..];
-        let tag_end = rest
-            .find(|c: char| !c.is_ascii_alphabetic())
-            .unwrap_or(rest.len());
-        let (tag, after) = rest.split_at(tag_end);
-        if matches!(tag, "link" | "linkplain" | "value" | "inheritDoc")
-            && after.starts_with(char::is_whitespace)
-        {
-            reference(after, names);
-        }
-    }
-}
-
-/// Adds the names that a comment of `///` lines, given last to first, refers
-/// to: like in other Javadoc, and in links such as `[Foo#bar(Baz)]`,
-/// `[text][Foo]` and `[Foo][]`.
-fn markdown_references(lines: &[SyntaxToken], names: &mut HashSet<String>) {
-    let text: Vec<&str> = lines
-        .iter()
-        .rev()
-        .map(|line| line.text().trim_start_matches('/'))
-        .collect();
-    let text = text.join("\n");
-    references(&text, names);
-
-    let mut in_fence = false;
-    let mut prose = String::new();
-    for line in text.lines() {
-        let is_fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
-        if !is_fence && !in_fence {
-            prose.push_str(line);
-        }
-        prose.push('\n');
-        in_fence ^= is_fence;
-    }
-    // Where each `[` that is open is; `None` for the one of an image.
-    let mut open: Vec<Option<usize>> = Vec::new();
-    let mut at = 0;
-    while let Some(c) = prose[at..].chars().next() {
-        let rest = &prose[at..];
-        at += c.len_utf8();
-        match c {
-            '\\' => at += prose[at..].chars().next().map_or(0, char::len_utf8),
-            '`' => {
-                let marks = rest.len() - rest.trim_start_matches('`').len();
-                at += marks - 1;
-                at += crate::javadoc::code_span(rest).map_or(0, |end| end - marks);
-            }
-            '{' if rest.starts_with("{@") => at += rest.find('}').unwrap_or(0),
-            '[' => open.push((!prose[..at - 1].ends_with('!')).then_some(at)),
-            ']' => {
-                let Some(Some(start)) = open.pop() else {
-                    continue;
-                };
-                let after = &prose[at..];
-                // `[text](target)`, or `[text][reference]`: the brackets
-                // after it are the ones that count.
-                let has_target = after
-                    .strip_prefix('(')
-                    .and_then(|after| after.split_once(')'))
-                    .is_some_and(|(target, _)| is_link_target(target))
-                    || after.starts_with('[') && !after.starts_with("[]");
-                let target = prose[start..at - 1].trim();
-                let is_name = !target.contains(|c: char| c.is_whitespace() || c == '`')
-                    || target.contains('(');
-                if !has_target && is_name && !after.starts_with(':') {
-                    reference(&target.replace('\\', ""), names);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Whether this is what goes between the parentheses of a Markdown link: an
-/// address, and perhaps a title.
-fn is_link_target(text: &str) -> bool {
-    let text = text.trim();
-    text.starts_with('<')
-        || text
-            .split_once(char::is_whitespace)
-            .is_none_or(|(_, title)| title.trim_start().starts_with(['"', '\'', '(']))
-}
-
-/// Adds the names that a Javadoc reference such as `Foo.Bar#baz(Qux, int)`
-/// at the start of `text` begins with. One that is not written right refers
-/// to nothing.
-fn reference(text: &str, names: &mut HashSet<String>) {
-    let mut reader = Reference {
-        rest: text.trim_start(),
-        names: Vec::new(),
-    };
-    let ends = |rest: &str| rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n', '}']);
-    if reader.member().is_some() && ends(reader.rest) {
-        names.extend(reader.names);
-    }
-}
-
-/// Reads a reference. Each method returns `None` if what is next is not what
-/// it reads.
-struct Reference<'a> {
-    rest: &'a str,
-    /// The names it starts with, and those that the types in it do.
-    names: Vec<String>,
-}
-
-impl Reference<'_> {
-    fn eat(&mut self, expected: char) -> Option<()> {
-        self.rest = self.rest.strip_prefix(expected)?;
-        Some(())
-    }
-
-    fn name(&mut self) -> Option<String> {
-        let rest = self
-            .rest
-            .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
-        let name = &self.rest[..self.rest.len() - rest.len()];
-        self.rest = rest;
-        (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()))
-            .then(|| name.to_string())
-    }
-
-    fn space(&mut self) {
-        self.rest = self.rest.trim_start();
-    }
-
-    /// `module/Type#name(Type, Type)`, `Type`, `#name` or `Type##anchor`.
-    fn member(&mut self) -> Option<()> {
-        if let Some((module, rest)) = self.rest.split_once('/')
-            && module
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '$'))
-        {
-            self.rest = rest;
-        }
-        if !self.rest.starts_with('#') {
-            self.ty()?;
-        }
-        if self.eat('#').is_none() {
-            return Some(());
-        }
-        if self.eat('#').is_some() {
-            self.rest = self
-                .rest
-                .trim_start_matches(|c: char| !c.is_whitespace() && c != '}');
-            return Some(());
-        }
-        self.name()?;
-        if self.eat('(').is_none() {
-            return Some(());
-        }
-        self.space();
-        if self.eat(')').is_some() {
-            return Some(());
-        }
-        loop {
-            self.space();
-            self.ty()?;
-            if let Some(rest) = self.rest.strip_prefix("...") {
-                self.rest = rest;
-            }
-            self.space();
-            // Parameters may have names.
-            if self
-                .rest
-                .starts_with(|c: char| c.is_alphabetic() || c == '_')
-            {
-                self.name()?;
-                self.space();
-            }
-            if self.eat(')').is_some() {
-                return Some(());
-            }
-            self.eat(',')?;
-        }
-    }
-
-    /// `a.b.C<D, ? extends E>[]`
-    fn ty(&mut self) -> Option<()> {
-        let first = self.name()?;
-        self.names.push(first);
-        loop {
-            if self.eat('<').is_some() {
-                loop {
-                    self.space();
-                    if self.eat('?').is_some() {
-                        self.space();
-                        let bound = ["extends ", "super "]
-                            .iter()
-                            .find_map(|word| self.rest.strip_prefix(word));
-                        if let Some(rest) = bound {
-                            self.rest = rest.trim_start();
-                            self.ty()?;
-                        }
-                    } else {
-                        self.ty()?;
-                    }
-                    self.space();
-                    if self.eat('>').is_some() {
-                        break;
-                    }
-                    self.eat(',')?;
-                }
-            }
-            if self.rest.starts_with("..") || self.eat('.').is_none() {
-                break;
-            }
-            self.name()?;
-        }
-        while self.eat('[').is_some() {
-            self.space();
-            self.eat(']')?;
-        }
-        Some(())
-    }
+/// The text of the comments in `lines`, which are given last to first.
+fn joined(lines: &[SyntaxToken]) -> String {
+    let lines: Vec<&str> = lines.iter().rev().map(SyntaxToken::text).collect();
+    lines.join("\n")
 }
 
 /// An import declaration and the comments that travel with it.

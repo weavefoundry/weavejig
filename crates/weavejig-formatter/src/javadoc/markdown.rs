@@ -60,7 +60,7 @@ fn as_written(line: &str) -> String {
 
 /// The lines of a comment without their slashes and the indentation they
 /// share. Tabs in front of a line become spaces.
-fn content(comment: &str) -> Vec<String> {
+pub(crate) fn content(comment: &str) -> Vec<String> {
     let lines: Vec<String> = comment
         .lines()
         .map(|line| {
@@ -154,11 +154,29 @@ fn parse(lines: &[String], out: &mut Vec<Block>, top: bool, depth: usize) -> Opt
             return None;
         }
         if let Some(fence) = Fence::opening(body) {
-            let length = lines[i + 1..].iter().position(|line| fence.closes(line))? + 2;
-            let code = lines[i..i + length]
+            let end = lines[i + 1..].iter().position(|line| fence.closes(line));
+            let length = end.map_or(lines.len() - i, |end| end + 2);
+            let mut code: Vec<String> = lines[i..i + length]
                 .iter()
-                .map(|line| line[indentation(line).min(indent)..].to_string());
-            out.push(Block::Verbatim(code.collect()));
+                .map(|line| line[indentation(line).min(indent)..].to_string())
+                .collect();
+            let marks = |line: &str| {
+                fence
+                    .mark
+                    .to_string()
+                    .repeat(fence_length(line, fence.mark))
+            };
+            code[0] = marks(&code[0]) + code[0].trim_start_matches(fence.mark).trim_start();
+            if end.is_some() {
+                let last = code.len() - 1;
+                code[last] = marks(&code[last]);
+            } else {
+                while code.last().is_some_and(String::is_empty) {
+                    code.pop();
+                }
+                code.push(marks(body));
+            }
+            out.push(Block::Verbatim(code));
             i += length;
         } else if let Some((marks, text)) = heading(body) {
             out.push(Block::Heading(marks.to_string(), text.to_string()));
@@ -284,7 +302,7 @@ fn paragraph(lines: &[String], out: &mut Vec<Block>, top: bool) -> Option<usize>
 
 /// Whether `line` starts HTML that no other block is looked for in: with an
 /// element that is a block of its own.
-fn is_html(line: &str) -> bool {
+pub(crate) fn is_html(line: &str) -> bool {
     const BLOCKS: &[&str] = &[
         "address",
         "article",
@@ -504,6 +522,12 @@ struct Fence {
     length: usize,
 }
 
+/// How many `mark`s are in a line that starts or ends fenced code.
+fn fence_length(line: &str, mark: char) -> usize {
+    let line = line.trim_start_matches(' ');
+    line.len() - line.trim_start_matches(mark).len()
+}
+
 impl Fence {
     fn opening(body: &str) -> Option<Fence> {
         let mark = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
@@ -645,18 +669,20 @@ impl Writer {
                     " "
                 };
                 let indent = self.indent();
+                let is_first = !self.wrote_anything;
                 self.request(Gap::Newline);
                 self.write(marker, indent);
                 self.current.push_str(space);
-                self.open(indent + marker.len() + 1);
+                self.open(indent + marker.len() + 1, is_first);
             }
             Block::QuoteStart => {
                 let indent = self.indent();
+                let is_first = !self.wrote_anything;
                 self.glued = true;
                 self.write(">", indent);
                 self.current.push(' ');
                 self.quotes.push(indent);
-                self.open(indent + 2);
+                self.open(indent + 2, is_first);
             }
             Block::ItemEnd | Block::QuoteEnd => {
                 // Lists in HTML end with what they are in.
@@ -677,7 +703,7 @@ impl Writer {
 
     /// Starts an item or a quote, the lines of which are indented by
     /// `indent`.
-    fn open(&mut self, indent: usize) {
+    fn open(&mut self, indent: usize, is_first: bool) {
         self.lists.push(ListLevel {
             base: indent,
             in_item: false,
@@ -685,7 +711,8 @@ impl Writer {
             markdown: true,
         });
         self.glued = true;
-        self.opened = true;
+        // Code that is the first thing in the comment is set apart even so.
+        self.opened = !is_first;
     }
 }
 

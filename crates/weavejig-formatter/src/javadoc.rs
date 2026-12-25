@@ -9,7 +9,7 @@
 //! The rules were worked out from what google-java-format prints for small
 //! inputs; `tests/fixtures/reference/javadoc*.java` records those.
 
-mod markdown;
+pub(crate) mod markdown;
 
 use std::borrow::Cow;
 
@@ -19,6 +19,12 @@ use crate::width::width;
 /// part of the word it is in, as in google-java-format.
 fn is_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0B' | '\x0C' | '\r')
+}
+
+/// A line of output without the whitespace at its end, which here includes
+/// no-break spaces.
+fn trim_line(line: &str) -> &str {
+    line.trim_end_matches(|c: char| c.is_whitespace() || ('\x1C'..='\x1F').contains(&c))
 }
 
 /// Reflows a Javadoc comment that will be printed starting at `column`.
@@ -50,7 +56,7 @@ pub(crate) fn format(comment: &str, column: usize, line_width: usize) -> Vec<Str
         return vec!["/** */".to_string()];
     }
     if let [only] = lines.as_slice()
-        && !writer.has_block_tag
+        && !only.starts_with('@')
         && column + 4 + width(only) + 3 <= line_width
     {
         return vec![format!("/** {only} */")];
@@ -101,49 +107,47 @@ fn skip_chars(line: &str, count: usize) -> &str {
 /// Among lines with a `*`, one without keeps its place relative to them.
 fn strip_stars(body: &str) -> String {
     let is_blank = |line: &str| line.trim_matches(is_space).is_empty();
-    let star = |line: &str| line.trim_start_matches(is_space).starts_with('*');
+    let after_star = |line: &'_ str| {
+        let text = line.trim_start_matches(is_space).strip_prefix('*')?;
+        Some(line.len() - text.len())
+    };
+    let has_stars = body.lines().skip(1).any(|line| after_star(line).is_some());
     let margin = body
         .lines()
         .skip(1)
-        .filter(|line| !is_blank(line))
-        .map(|line| indentation(line) + usize::from(star(line)))
+        .filter(|line| has_stars && !is_blank(line))
+        .map(|line| match after_star(line) {
+            Some(at) => {
+                let columns = line[..at].chars().count();
+                columns + usize::from(line[at..].starts_with(is_space))
+            }
+            None => indentation(line),
+        })
         .min()
         .unwrap_or(0);
     let lines: Vec<&str> = body
         .lines()
         .enumerate()
         .map(|(i, line)| {
-            let line = if i > 0 && !star(line) {
-                skip_chars(line, margin)
-            } else {
-                let line = if i > 0 {
-                    line.trim_start_matches(is_space)
-                } else {
-                    line
-                };
-                let line = line.strip_prefix('*').filter(|_| i > 0).unwrap_or(line);
-                line.strip_prefix(' ').unwrap_or(line)
+            let line = match after_star(line) {
+                _ if i == 0 => line,
+                Some(at) => line[at..].strip_prefix(is_space).unwrap_or(&line[at..]),
+                None => skip_chars(line, margin),
             };
             line.trim_end_matches(is_space)
         })
         .collect();
     let shared = lines
         .iter()
-        .skip(1)
         .filter(|line| !line.is_empty())
         .map(|line| indentation(line))
         .min()
         .unwrap_or(0);
-    let mut out = String::with_capacity(body.len());
-    for (i, line) in lines.into_iter().enumerate() {
-        if i > 0 {
-            out.push('\n');
-            out.push_str(skip_chars(line, shared));
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
+    let lines: Vec<&str> = lines
+        .into_iter()
+        .map(|line| skip_chars(line, shared))
+        .collect();
+    lines.join("\n")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +186,9 @@ enum Token<'a> {
     },
     /// `</pre>` or `</table>` that closes nothing.
     PreClose(&'a str),
+    /// `</code>` that closes nothing.
+    CodeClose(&'a str),
+
     /// `<pre>{@code` on one line, the code, then `}</pre>`. If something
     /// comes between the `}` and `</pre>`, both are part of the code.
     PreCode {
@@ -198,8 +205,30 @@ enum Token<'a> {
     HeadingClose(&'a str),
     QuoteOpen(&'a str),
     QuoteClose(&'a str),
-    LineBreak,
+    /// `<br>`, or the tag as written if it has attributes.
+    LineBreak(&'a str),
+
     HtmlComment(&'a str),
+}
+
+/// The end of the inline tag that `text` starts with. There is none if a
+/// block tag comes first.
+fn inline_tag_end(text: &str, markdown: bool) -> Option<usize> {
+    let end = matching_brace(text)?;
+    (markdown || !has_block_tag(&text[..end])).then_some(end)
+}
+
+/// Whether there is a block tag on a line after the first of `text`.
+fn has_block_tag(text: &str) -> bool {
+    text.lines()
+        .skip(1)
+        .any(|line| starts_block_tag(line.trim_start_matches(is_space)))
+}
+
+/// Whether `text`, at the start of a line, starts with a block tag.
+fn starts_block_tag(text: &str) -> bool {
+    text.strip_prefix('@')
+        .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_lowercase()))
 }
 
 /// The index just past the `}` matching the `{` that `text` starts with.
@@ -218,6 +247,12 @@ fn matching_brace(text: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// Whether the name of an HTML tag ends where `text`, which comes after it,
+/// starts.
+fn ends_name(text: &str) -> bool {
+    !text.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Finds what closes the element that `text` starts with: the range of the
@@ -245,16 +280,21 @@ fn closing_tag(text: &str, name: &str) -> Option<std::ops::Range<usize>> {
             .get(..name.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(name));
         let after = rest.get(name.len()..).unwrap_or_default();
-        if named && after.starts_with(|c: char| c == '>' || is_space(c)) {
-            if !closing {
-                depth += 1;
-            } else {
+        if named
+            && ends_name(after)
+            && let Some(tag_end) = after.find('>')
+        {
+            let end = text.len() - after.len() + tag_end + 1;
+            if closing {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
-                    let end = text.len() - after.len() + after.find('>')? + 1;
                     return Some(at..end);
                 }
+            } else {
+                depth += 1;
             }
+            at = end;
+            continue;
         }
         at += 1;
     }
@@ -302,7 +342,8 @@ struct Unclosed;
 /// `text`, and its length.
 fn special(text: &str) -> Result<Option<(Token<'_>, usize)>, Unclosed> {
     if text.starts_with("{@snippet") {
-        let end = matching_brace(text).ok_or(Unclosed)?;
+        let end = inline_tag_end(text, false).ok_or(Unclosed)?;
+
         let content = "{@snippet".len()..end - 1;
         let token = Token::Pre {
             open: &text[..content.start],
@@ -315,6 +356,10 @@ fn special(text: &str) -> Result<Option<(Token<'_>, usize)>, Unclosed> {
         return Ok(tag(text));
     };
     let close = closing_tag(text, name).ok_or(Unclosed)?;
+    if has_block_tag(&text[..close.start]) {
+        return Err(Unclosed);
+    }
+
     let (open, content) = (&text[..tag_len], &text[tag_len..close.start]);
     let end = close.end;
     let close = &text[close];
@@ -345,7 +390,7 @@ fn opening_tag(text: &str) -> Option<(&str, usize)> {
             .filter(|start| start.eq_ignore_ascii_case(name))
     })?;
     let after_name = &rest[name.len()..];
-    if !after_name.starts_with(|c: char| c == '>' || is_space(c)) {
+    if !ends_name(after_name) {
         return None;
     }
     Some((
@@ -356,8 +401,9 @@ fn opening_tag(text: &str) -> Option<(&str, usize)> {
 
 /// Any other tag, or HTML comment, that `text` starts with, and its length.
 fn tag(text: &str) -> Option<(Token<'_>, usize)> {
-    if text.starts_with("<!--") {
-        let end = text.find("-->")? + 3;
+    if let Some(comment) = text.strip_prefix("<!--") {
+        // `<!-->` is not one.
+        let end = "<!--".len() + comment.find("-->")? + "-->".len();
         return Some((Token::HtmlComment(&text[..end]), end));
     }
     let rest = text.strip_prefix('<')?;
@@ -373,20 +419,23 @@ fn tag(text: &str) -> Option<(Token<'_>, usize)> {
     }
     let name = rest[..name_len].to_ascii_lowercase();
     let after_name = &rest[name_len..];
-    // Attributes may follow the name, but must be set off from it.
-    if !after_name.starts_with(|c: char| c == '>' || c == '/' || is_space(c)) {
+    if !ends_name(after_name) {
         return None;
     }
     let tag_len = text.len() - after_name.len() + after_name.find('>')? + 1;
     let tag = &text[..tag_len];
+    // Whether the tag has no attributes.
+    let attributes = after_name.trim_start_matches(is_space);
+    let is_plain = attributes
+        .strip_prefix('/')
+        .unwrap_or(attributes)
+        .trim_start_matches(is_space)
+        .starts_with('>');
     let token = match (name.as_str(), closing) {
-        ("p", false) => {
-            let plain = after_name.starts_with('>')
-                || after_name.trim_start_matches(is_space).starts_with("/>");
-            Token::ParagraphOpen((!plain).then_some(tag))
-        }
+        ("p", false) => Token::ParagraphOpen((!is_plain).then_some(tag)),
         ("p", true) => Token::ParagraphClose,
         ("pre" | "table", true) => Token::PreClose(tag),
+        ("code", true) => Token::CodeClose(tag),
         ("ul" | "ol" | "dl", false) => Token::ListOpen(tag),
         ("ul" | "ol" | "dl", true) => Token::ListClose(tag),
         ("li" | "dt" | "dd", false) => Token::ItemOpen(tag),
@@ -395,7 +444,7 @@ fn tag(text: &str) -> Option<(Token<'_>, usize)> {
         ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", true) => Token::HeadingClose(tag),
         ("blockquote", false) => Token::QuoteOpen(tag),
         ("blockquote", true) => Token::QuoteClose(tag),
-        ("br", false) => Token::LineBreak,
+        ("br", false) => Token::LineBreak(if is_plain { "<br>" } else { tag }),
         _ => return None,
     };
     Some((token, tag_len))
@@ -417,6 +466,10 @@ fn type_parameter(text: &str) -> Option<&str> {
 /// word, broken at a hyphen.
 fn is_hyphenated(word: &str, next_line: &str) -> bool {
     let is_letter = |c: char| c.is_alphanumeric() || c == '_';
+    // `left- or right-hand`: there is a space after that hyphen.
+    if matches!(next_line.split(is_space).next(), Some("and" | "or")) {
+        return false;
+    }
     word.strip_suffix('-')
         .is_some_and(|start| start.ends_with(is_letter))
         && next_line.starts_with(is_letter)
@@ -467,12 +520,7 @@ fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
             at += blank;
             continue;
         }
-        if line_start
-            && !inline
-            && !markdown
-            && rest.starts_with('@')
-            && rest[1..].starts_with(|c: char| c.is_ascii_lowercase())
-        {
+        if line_start && !inline && !markdown && starts_block_tag(rest) {
             let mut len = rest.find(is_space).unwrap_or(rest.len());
             if &rest[..len] == "@param" {
                 len += type_parameter(&rest[len..]).map_or(0, str::len);
@@ -512,7 +560,7 @@ fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
                 }
             }
             if at + len >= inline_end && tail.starts_with("{@") && !tail.starts_with("{@snippet") {
-                inline_end = at + len + matching_brace(tail)?;
+                inline_end = at + len + inline_tag_end(tail, markdown)?;
             }
             if tail.starts_with(is_space) {
                 break;
@@ -541,9 +589,14 @@ fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
         } else {
             Cow::Owned(std::mem::take(&mut hyphenated) + word)
         };
-        // `see @Test`: no line breaks before a word that starts with `@`.
+        // `see @Test`: no line breaks before a word that starts with `@`, nor
+        // does it start a paragraph.
         if word.starts_with('@')
-            && let [.., Token::Word(previous), Token::Space] = tokens.as_mut_slice()
+            && let [
+                ..,
+                Token::Word(previous),
+                Token::Space | Token::ParagraphBreak,
+            ] = tokens.as_mut_slice()
         {
             let joined = format!("{previous} {word}");
             tokens.pop();
@@ -568,11 +621,7 @@ fn tokenize(input: &str, markdown: bool) -> Option<Vec<Token<'_>>> {
 
 /// Whether a word is the `href="...">` that ends an `<a>` tag.
 fn ends_link_tag(word: &str) -> bool {
-    word.find('>') == Some(word.len() - 1)
-        && word
-            .as_bytes()
-            .get(..5)
-            .is_some_and(|start| start.eq_ignore_ascii_case(b"href="))
+    word.find('>') == Some(word.len() - 1) && word.starts_with("href=")
 }
 
 /// Whitespace owed before the next thing written. Requests accumulate and
@@ -699,7 +748,7 @@ impl Writer {
 
     fn new_line(&mut self, indent: usize) {
         let line = std::mem::take(&mut self.current);
-        self.lines.push(line.trim_end_matches(is_space).to_string());
+        self.lines.push(trim_line(&line).to_string());
         self.uncounted = 0;
         self.current = self.margin(indent);
     }
@@ -885,6 +934,10 @@ impl Writer {
                 self.request(Gap::BlankLine);
                 self.last = Last::Block;
             }
+            Token::CodeClose(tag) => {
+                self.write(tag, indent);
+                self.last = Last::Block;
+            }
             Token::PreClose(tag) => {
                 self.write(tag, indent);
                 self.request(Gap::BlankLine);
@@ -943,9 +996,14 @@ impl Writer {
                     .lists
                     .pop_if(|level| !level.implicit && !level.markdown);
                 // The closing tag follows what the list holds directly.
-                if !self.markdown {
+                if level.is_some() && !self.markdown {
                     self.gap = Gap::Newline;
                 }
+                self.request(if self.markdown {
+                    Gap::Soft
+                } else {
+                    Gap::Newline
+                });
                 self.write(tag, level.map_or(indent, |level| level.base));
                 if !self.markdown {
                     self.request(Gap::BlankLine);
@@ -997,8 +1055,8 @@ impl Writer {
                 self.request(Gap::BlankLine);
                 self.last = Last::Block;
             }
-            Token::LineBreak => {
-                self.write("<br>", indent);
+            Token::LineBreak(tag) => {
+                self.write(tag, indent);
                 self.request(Gap::Newline);
                 self.last = Last::Block;
             }
@@ -1020,7 +1078,7 @@ impl Writer {
     fn finish(&mut self) -> Vec<String> {
         if self.wrote_anything {
             let line = std::mem::take(&mut self.current);
-            self.lines.push(line.trim_end_matches(is_space).to_string());
+            self.lines.push(trim_line(&line).to_string());
         }
         while self.lines.last().is_some_and(|line| line.is_empty()) {
             self.lines.pop();
