@@ -55,6 +55,7 @@ mod interface_is_type;
 mod invalid_javadoc_position;
 mod javadoc_asterisks;
 mod javadoc_inline_tags;
+mod javadoc_line_width;
 mod javadoc_links;
 mod javadoc_method;
 mod javadoc_package;
@@ -343,6 +344,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &javadoc_tags::JavadocTagContinuationIndentation,
     &javadoc_tag_order::JavadocThrowsOrder,
     &javadoc_type::JavadocType,
+    &javadoc_line_width::JavadocUtilizingTrailingSpace,
     &missing_javadoc::JavadocVariable,
     &operators::JumbledIncrementer,
     &junit::JUnitJupiterTestNoPrivateModifier,

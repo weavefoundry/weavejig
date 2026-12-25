@@ -206,6 +206,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`javadoc-tag-continuation-indentation`](#javadoc-tag-continuation-indentation) | Checkstyle JavadocTagContinuationIndentation |  |  |
 | [`javadoc-throws-order`](#javadoc-throws-order) | Checkstyle JavadocThrowsOrder |  |  |
 | [`javadoc-type`](#javadoc-type) | Checkstyle JavadocType |  |  |
+| [`javadoc-utilizing-trailing-space`](#javadoc-utilizing-trailing-space) | Checkstyle JavadocUtilizingTrailingSpace |  |  |
 | [`javadoc-variable`](#javadoc-variable) | Checkstyle JavadocVariable |  |  |
 | [`jumbled-incrementer`](#jumbled-incrementer) | PMD JumbledIncrementer |  |  |
 | [`junit-jupiter-test-no-private-modifier`](#junit-jupiter-test-no-private-modifier) | PMD JUnitJupiterTestNoPrivateModifier |  |  |
@@ -1772,6 +1773,17 @@ The Javadoc tags of a type should match its type parameters and be known tags.
 | `allow-missing-param-tags` | `false` | whether a type parameter or record component may go without a `@param` tag |
 | `allow-unknown-tags` | `false` | whether tags that Javadoc does not define are allowed |
 | `allowed-annotations` | `["Generated"]` | annotations whose types are not checked |
+
+### javadoc-utilizing-trailing-space
+
+Javadoc text should fill its lines up to a limit.
+
+| Option | Default | |
+|---|---|---|
+| `line-limit` | `80` | how long a line may be |
+| `ignore-pattern` | `'href\s*=\s*"[^"]*"\|http://\|https://\|ftp://'` | lines that match this may be longer |
+| `ignore-too-short-pattern` | `"[.:,]$"` | lines that match this may stop early |
+| `validate-only-joinable-lines` | `true` | allow a line to stop early unless all of the next one would fit |
 
 ### javadoc-variable
 

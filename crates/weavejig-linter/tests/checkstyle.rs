@@ -771,3 +771,39 @@ class A { }
 ";
     assert_eq!(lines("prefer-literal-javadoc-inline-tag", text), [2, 8, 11]);
 }
+
+#[test]
+fn javadoc_utilizing_trailing_space() {
+    let id = "javadoc-utilizing-trailing-space";
+    let limit = ("line-limit", RawValue::Int(30));
+    let report = |text: &str| {
+        let text = format!("/**\n{text}\n */\nclass A {{ }}\n");
+        lines_with(id, std::slice::from_ref(&limit), &text)
+    };
+    // The next line fits, exactly or not at all.
+    assert_eq!(report(" * a line that stops\n * so soon"), [2]);
+    assert_eq!(report(" * a line that stops\n * too sooner"), []);
+    assert_eq!(report(" * a line that stops.\n * soon"), []);
+    // Only the first of several short lines.
+    assert_eq!(report(" * a\n * b\n * c\n * d."), [2]);
+    // Tags keep their lines.
+    for next in ["", "@return b", "{@code b}", "<p>b", "http://b"] {
+        assert_eq!(report(&format!(" * a\n * {next}")), [], "{next}");
+    }
+    assert_eq!(report(" * <p>a\n * b"), []);
+    assert_eq!(report(" * @param a\n *     b"), []);
+    assert_eq!(report(" * @param a b\n *     c"), [2]);
+    // Lines that are too long, unless they cannot be broken.
+    assert_eq!(report(" * a line with one character more"), [2]);
+    assert_eq!(report(" * http://example.com/and/much/more"), []);
+    assert_eq!(report(" * {@link SomeClassWithALongName}"), []);
+    assert_eq!(report(" * {@link SomeClassWithALongName} a"), [2]);
+    assert_eq!(
+        report(" * <pre>\n * a line with one character more\n * </pre>"),
+        []
+    );
+
+    let words = ("validate-only-joinable-lines", RawValue::Bool(false));
+    let text = "/**\n * a line that stops\n * too sooner\n */\nclass A { }\n";
+    assert_eq!(lines_with(id, &[limit, words], text), [2]);
+}
