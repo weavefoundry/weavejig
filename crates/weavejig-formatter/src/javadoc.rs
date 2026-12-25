@@ -643,6 +643,8 @@ struct Writer {
     quotes: Vec<usize>,
     /// The last thing written is a `-` or `>`.
     opened: bool,
+    /// How much longer the current line counts as than it is.
+    uncounted: usize,
 }
 
 const ITEM_INDENT: usize = 2;
@@ -668,6 +670,7 @@ impl Writer {
             markdown: false,
             quotes: Vec::new(),
             opened: false,
+            uncounted: 0,
         }
     }
 
@@ -688,7 +691,13 @@ impl Writer {
     fn new_line(&mut self, indent: usize) {
         let line = std::mem::take(&mut self.current);
         self.lines.push(line.trim_end_matches(is_space).to_string());
+        self.uncounted = 0;
         self.current = self.margin(indent);
+    }
+
+    /// How much of the current line is taken.
+    fn used(&self) -> usize {
+        width(&self.current) + self.uncounted
     }
 
     /// What a line that is indented by `indent` starts with.
@@ -739,19 +748,28 @@ impl Writer {
             }
             Gap::Newline => self.new_line(indent),
             Gap::Space => {
-                if width(&self.current) + 1 + columns > self.available {
+                if self.used() + 1 + columns > self.available {
                     self.new_line(indent);
                 } else {
                     self.current.push(' ');
                 }
             }
             Gap::Soft => {
-                if !glued && width(&self.current) + columns > self.available {
+                if !glued && self.used() + columns > self.available {
                     self.new_line(indent);
                 }
             }
         }
-        self.current.push_str(text);
+        // A tag may go over several lines: `<pre\n  class="x">`.
+        let mut lines = text.split('\n');
+        self.current.push_str(lines.next().unwrap_or_default());
+        for line in lines {
+            // Its lines count as one.
+            let used = self.used() + 1;
+            self.new_line(self.as_is_indent());
+            self.current.push_str(line.trim_start_matches(is_space));
+            self.uncounted = used;
+        }
         self.wrote_anything = true;
         self.gap = Gap::Soft;
     }
@@ -947,9 +965,10 @@ impl Writer {
                 self.last = Last::Block;
             }
             Token::HeadingOpen(tag) => {
+                // The space after it stays at the very start of Markdown.
+                self.attach = !self.markdown || self.wrote_anything;
                 self.request(Gap::BlankLine);
                 self.write(tag, indent);
-                self.attach = true;
                 self.last = Last::Block;
             }
             Token::HeadingClose(tag) => {

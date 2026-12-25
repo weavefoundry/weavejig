@@ -437,3 +437,49 @@ impl Rule for JavadocBlockTagLocation {
         }
     }
 }
+
+// --- Asterisks before the end ------------------------------------------------------
+
+/// A Javadoc comment ends with one asterisk and a slash.
+pub(crate) struct JavadocEndCommentDelimiter;
+
+static END_META: RuleMeta = RuleMeta::new(
+    "javadoc-end-comment-delimiter",
+    "a Javadoc comment should end with a single asterisk",
+)
+.checkstyle("JavadocEndCommentDelimiter")
+.opt_in()
+.fixable();
+
+impl Rule for JavadocEndCommentDelimiter {
+    fn meta(&self) -> &'static RuleMeta {
+        &END_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        for (comment, _) in ctx.documenting() {
+            let text = comment.text();
+            let Some(inside) = text.strip_suffix("*/") else {
+                continue;
+            };
+            let start = inside.trim_end_matches('*').len();
+            if start == inside.len() {
+                continue;
+            }
+            let doc = ctx.javadoc(comment);
+            let mut diagnostic = Diagnostic::new(
+                &END_META,
+                doc.range(inside.len() - 1, text.len()),
+                "the Javadoc comment should end with a single asterisk",
+            );
+            // In `/***/` they also start the comment.
+            if start > 0 && !text[..start].ends_with('/') {
+                diagnostic = diagnostic.with_fix(
+                    "remove the other asterisks",
+                    vec![Edit::delete(doc.range(start, inside.len()))],
+                );
+            }
+            out.push(diagnostic);
+        }
+    }
+}
