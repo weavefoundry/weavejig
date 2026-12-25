@@ -13,7 +13,8 @@ pub(crate) enum Doc {
     /// A trailing line comment. It counts when measuring whether a group
     /// fits: code is wrapped to make room for the comment after it. One
     /// that still runs past the line width is wrapped onto `//` lines that
-    /// start in its column.
+    /// start in its column. This is the comment as written: see
+    /// [`spaced_comment`] and [`close_comment`].
     Suffix(String),
     /// A space, unless it would start a line.
     Space,
@@ -143,7 +144,9 @@ impl Doc {
     pub(crate) fn flat_width(&self) -> usize {
         match self {
             Doc::Text(text) | Doc::Javadoc(text) => width(text),
-            Doc::Suffix(text) | Doc::LineComment(text) => comment_width(text),
+            Doc::Suffix(text) | Doc::LineComment(text) => {
+                comment_width(text.lines().next().unwrap_or("//"))
+            }
             Doc::BlockComment(text, _) => width(text.lines().next().unwrap_or_default()) + 1,
             // Only the opening delimiter is on the line.
             Doc::TextBlock(_) => 3,
@@ -171,17 +174,40 @@ impl Doc {
 }
 
 /// The columns a `//` comment takes when it is decided what fits on a
-/// line. An empty one counts as `// `, one more than it prints as, and a
-/// `//$NON-NLS-1$` as if a space came after its slashes: google-java-format
+/// line. An empty one counts as `// `, one more than it prints as, and any
+/// other as if a space came after its first two slashes: google-java-format
 /// measures them so.
 pub(crate) fn comment_width(comment: &str) -> usize {
-    width(comment) + usize::from(comment == "//" || is_marker(comment))
+    width(&spaced_comment(comment))
 }
 
-/// Whether a comment is one that Eclipse reads, `//$NON-NLS-1$`: any other
-/// has been given a space after its slashes by the time it is in a document.
-pub(crate) fn is_marker(comment: &str) -> bool {
-    comment.starts_with("//$NON-NLS-")
+/// `//comment` with a space after the first two slashes.
+pub(crate) fn spaced_comment(comment: &str) -> String {
+    let body = &comment[2..];
+    if body.starts_with(char::is_whitespace) {
+        comment.to_string()
+    } else {
+        format!("// {body}")
+    }
+}
+
+/// `//comment` with a space after all its slashes, except in the two forms
+/// tools read: `//noinspection` and `//$NON-NLS-1$`.
+pub(crate) fn close_comment(comment: &str) -> String {
+    let body = comment.trim_start_matches('/');
+    let marker = body
+        .strip_prefix("$NON-NLS-")
+        .is_some_and(|number| number.starts_with(|c: char| c.is_ascii_digit()));
+    if body.is_empty()
+        || body.starts_with(char::is_whitespace)
+        || body.starts_with("noinspection")
+        || marker
+    {
+        comment.to_string()
+    } else {
+        let slashes = &comment[..comment.len() - body.len()];
+        format!("{slashes} {body}")
+    }
 }
 
 pub(crate) fn text(text: impl Into<String>) -> Doc {

@@ -138,14 +138,25 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
     };
     for line in body.lines() {
         let line = line.trim();
+        let without_slashes;
         let line = if is_line_comment {
-            line.trim_start_matches('/')
+            // `/// a` at the end of a line may become `// / a`, and a word
+            // that starts with `/` may come to follow the slashes.
+            without_slashes = line
+                .split_whitespace()
+                .map(|word| match word {
+                    "/>" => word,
+                    _ => word.trim_start_matches('/'),
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            without_slashes.as_str()
         } else {
             // One `*` starts the line; any more belong to the text.
             line.strip_prefix('*').unwrap_or(line)
         };
         let mut rest = line;
-        let is_markdown = comment.starts_with("///");
+        let is_markdown = comment.starts_with("///") || comment.starts_with("// /");
         let mut starts_word = true;
         'scan: while let Some(first) = rest.chars().next() {
             if first == '<' {

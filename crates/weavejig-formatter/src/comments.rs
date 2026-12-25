@@ -36,7 +36,13 @@ impl Comment {
     }
 
     pub(crate) fn is_javadoc(&self) -> bool {
-        self.text.starts_with("/**") && self.text.len() > 4
+        self.text.starts_with("/**") && self.text.len() > 4 && !self.is_banner()
+    }
+
+    /// Whether this starts with `/***`, which makes it a comment like any
+    /// other, but for the `*` that each of its lines gets.
+    pub(crate) fn is_banner(&self) -> bool {
+        self.text.starts_with("/***")
     }
 
     /// Whether this is Javadoc of either kind, or is taken for it: any
@@ -45,10 +51,20 @@ impl Comment {
         self.is_javadoc() || self.text.starts_with("///")
     }
 
+    /// Whether a field that this is in front of gets blank lines around it.
+    /// Anything that starts like Javadoc will do, even `/**/`.
+    pub(crate) fn spaces_out(&self) -> bool {
+        self.text.starts_with("/**") || self.text.starts_with("///")
+    }
+
     /// Whether this is Javadoc, or `/// text`, which belongs to what comes
     /// after it even at the end of a line.
     fn leads(&self) -> bool {
-        self.is_javadoc() || self.text.starts_with("/// ")
+        self.is_javadoc()
+            || self
+                .text
+                .strip_prefix("///")
+                .is_some_and(|text| text.starts_with(char::is_whitespace))
     }
 
     /// Whether this names the argument after it: `/* name= */ value`. Any
@@ -196,12 +212,33 @@ impl Comments {
         let Some((start, kind)) = previous else {
             return;
         };
-        let count = count_trailing(kind, pending, *newlines_after);
+        let mut count = count_trailing(kind, pending, *newlines_after);
+        // `(/* a */` at the end of a line: the comment gets a line of its own.
+        if matches!(kind, SyntaxKind::L_PAREN | SyntaxKind::LT)
+            && pending[..count].first().is_some_and(|c| !c.is_line)
+        {
+            for comment in &mut pending[..count] {
+                comment.newlines_before = comment.newlines_before.max(1);
+            }
+            count = 0;
+        }
         if let Some(next) = pending.get_mut(count).filter(|next| next.leads()) {
             next.newlines_before = next.newlines_before.max(1);
         }
         if count == 0 {
             return;
+        }
+        // To Java, `///` lines that follow each other are one comment.
+        if pending[count - 1].text.starts_with("///") {
+            let more = pending[count..]
+                .iter()
+                .take_while(|c| c.newlines_before == 1 && c.text.starts_with("///"))
+                .count();
+            for next in pending.drain(count..count + more).collect::<Vec<_>>() {
+                let joined = &mut pending[count - 1].text;
+                joined.push('\n');
+                joined.push_str(&next.text);
+            }
         }
         let trailing: Vec<Comment> = pending.drain(..count).collect();
         let trivia = self.tokens.entry(start).or_default();

@@ -16,9 +16,9 @@ use weavejig_syntax::{
 use crate::FormatOptions;
 use crate::comments::{Comment, Comments, TokenTrivia};
 use crate::doc::{
-    Doc, Lambda, Tag, align, comment_indent, comment_indent_unless, comment_line, concat,
-    fill_break, group, group_if, indent, indent_if, lambda, space, tagged_group, tagged_group_if,
-    text,
+    Doc, Lambda, Tag, align, close_comment, comment_indent, comment_indent_unless, comment_line,
+    concat, fill_break, group, group_if, indent, indent_if, lambda, space, tagged_group,
+    tagged_group_if, text,
 };
 use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
@@ -75,6 +75,36 @@ fn has_arguments(annotation: &SyntaxElement) -> bool {
     })
 }
 
+/// The first of the comments in front of a token on its line, or the token.
+fn with_comments_before(token: SyntaxToken) -> SyntaxToken {
+    let before = std::iter::successors(token.prev_token(), SyntaxToken::prev_token);
+    before
+        .take_while(|before| {
+            !before.text().contains('\n')
+                && (before.kind() == WHITESPACE || before.kind().is_comment())
+        })
+        .filter(|before| before.kind().is_comment())
+        .last()
+        .unwrap_or(token)
+}
+
+/// Whether `+=`, or another operator like it, is in front of a token on its
+/// line.
+fn follows_compound_assignment(token: &SyntaxToken) -> bool {
+    std::iter::successors(token.prev_token(), SyntaxToken::prev_token)
+        .take_while(|before| !before.text().contains('\n'))
+        .any(|before| before.kind().is_assignment_op() && before.text() != "=")
+}
+
+/// Whether a declaration has more than one variable: `int a, b;`.
+fn declares_several(declaration: &SyntaxNode) -> bool {
+    let variables = declaration.children();
+    variables
+        .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+        .count()
+        > 1
+}
+
 /// Whether a comment after `token` is set close to it: one after `(` or the
 /// `<` of type arguments.
 fn is_open_bracket(token: &SyntaxToken) -> bool {
@@ -107,27 +137,17 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
     }
 
     if comment.is_line {
-        let mut line = comment.text.trim_end().to_string();
-        // `//comment` gets a space after the slashes, except in the two
-        // forms tools read: `//noinspection` and `//$NON-NLS-1$`.
-        let slashes = line.len() - line.trim_start_matches('/').len();
-        let body = &line[slashes..];
-        if !body.is_empty()
-            && !body.starts_with(char::is_whitespace)
-            && !body.starts_with("noinspection")
-            && !is_non_nls_marker(body)
-        {
-            line.insert(slashes, ' ');
-        }
+        // Spaces at the end are not printed, but do count when it is decided
+        // what fits on the line.
         return if trailing {
-            Doc::Suffix(line)
+            Doc::Suffix(comment.text.clone())
         } else if comment.newlines_before > 0 {
-            Doc::LineComment(line)
+            Doc::LineComment(close_comment(&comment.text))
         } else {
-            text(line)
+            text(close_comment(&comment.text))
         };
     }
-    if comment.is_javadoc() && !comment.text.starts_with("/***") {
+    if comment.is_javadoc() {
         return Doc::Javadoc(comment.text.clone());
     }
     if let Some(name) = argument_name(&comment.text) {
@@ -144,8 +164,7 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
     // keeps its shape: later lines lose only the indentation they all share,
     // so commented-out code and diagrams stay intact.
     // One that starts with `/***` is made to be like that.
-    let is_banner = comment.is_javadoc();
-    if is_banner || rest.iter().all(|line| line.trim_start().starts_with('*')) {
+    if comment.is_banner() || rest.iter().all(|line| line.trim_start().starts_with('*')) {
         for line in rest {
             docs.push(Doc::HardLine);
             let line = line.trim();
@@ -168,7 +187,8 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
             docs.push(text(line.get(shared..).unwrap_or(line.trim_start())));
         }
     }
-    Doc::BlockComment(comment.text.clone(), Box::new(align(concat(docs))))
+    let as_written: Vec<&str> = comment.text.lines().map(str::trim_end).collect();
+    Doc::BlockComment(as_written.join("\n"), Box::new(align(concat(docs))))
 }
 
 /// The name in `/* name= */` or `/* name...= */`, however it is spaced.
@@ -575,7 +595,7 @@ impl<'a> Formatter<'a> {
             SWITCH_STMT | SWITCH_EXPR => {
                 let elements: Vec<SyntaxElement> = significant_children(node).collect();
                 self.note_condition(&elements);
-                Some(self.spaced(&elements))
+                Some(self.condition(&elements))
             }
             SYNCHRONIZED_STMT => self.synchronized_stmt(node),
             DO_STMT => self.do_stmt(node),
@@ -1226,10 +1246,18 @@ impl<'a> Formatter<'a> {
         let Some((declaration, semi, true)) = parts else {
             return false;
         };
+        if declares_several(field) {
+            return false;
+        }
         // `@A // why` and `@A /** why */`: the declaration is under it
         // because of the comment.
         let after = child_node(field, MODIFIERS)
-            .and_then(|modifiers| last_token(&modifiers))
+            .and_then(|modifiers| {
+                significant_children(&modifiers)
+                    .take_while(|modifier| modifier.kind() == ANNOTATION)
+                    .last()
+            })
+            .and_then(|annotation| last_token(annotation.as_node()?))
             .and_then(|last| last.next_token());
         let comment = match after {
             Some(space) if space.kind() == WHITESPACE && !space.text().contains('\n') => {
@@ -1304,14 +1332,15 @@ impl<'a> Formatter<'a> {
         let after_type = self.tag();
         let (comments, ty) = self.type_comments_apart(ty);
         docs.extend(comments);
-        let mut declaration = vec![tagged_group(
-            after_type,
-            concat(vec![
-                indent(continuation, ty),
-                indent(continuation, Doc::Line),
-            ]),
-        )];
+        let mut declaration = Vec::new();
         if others.is_empty() {
+            declaration.push(tagged_group(
+                after_type,
+                concat(vec![
+                    indent(continuation, ty),
+                    indent(continuation, Doc::Line),
+                ]),
+            ));
             // What is in `{...}` is not indented along with the name.
             let parts: Vec<SyntaxElement> = first
                 .as_node()
@@ -1334,7 +1363,11 @@ impl<'a> Formatter<'a> {
                 declaration.push(array);
             }
         } else {
-            declaration.push(self.element(first));
+            // Of several variables, the first starts a line if it does not
+            // fit after the type.
+            declaration.push(indent(continuation, ty));
+            let first = concat(vec![Doc::Line, self.element(first)]);
+            declaration.push(group(indent(continuation, first)));
             declaration.push(indent(continuation, self.comma_separated(others)));
         }
 
@@ -1613,10 +1646,15 @@ impl<'a> Formatter<'a> {
             }
             _ => false,
         };
-        if as_written {
-            self.separator(member)
-        } else {
+        let is_list = |member: &SyntaxNode| member.kind() == FIELD_DECL && declares_several(member);
+        if !as_written {
             Doc::BlankLine
+        } else if is_list(previous) && is_list(member) && !self.has_leading_comments(member) {
+            // google-java-format loses the blank line between two fields
+            // that each declare several variables.
+            Doc::HardLine
+        } else {
+            self.separator(member)
         }
     }
 
@@ -1629,7 +1667,7 @@ impl<'a> Formatter<'a> {
         let javadoc = first_token(member)
             .and_then(|first| {
                 self.trivia(&first)
-                    .map(|t| t.leading.iter().any(Comment::documents))
+                    .map(|t| t.leading.iter().any(Comment::spaces_out))
             })
             .unwrap_or(false);
         javadoc
@@ -1938,7 +1976,7 @@ impl<'a> Formatter<'a> {
         }
         let then = &elements[4];
         self.note_condition(&elements[..4]);
-        let mut docs = vec![self.spaced(&elements[..4]), self.body(then)];
+        let mut docs = vec![self.condition(&elements[..4]), self.body(then)];
         if let (Some(else_keyword), Some(otherwise)) = (elements.get(5), elements.get(6)) {
             docs.push(if then.kind() == BLOCK {
                 space()
@@ -1953,7 +1991,55 @@ impl<'a> Formatter<'a> {
                 docs.push(self.body(otherwise));
             }
         }
-        Some(concat(docs))
+        let docs = concat(docs);
+        Some(if self.starts_with_comment(&elements[..4]) {
+            group(docs)
+        } else {
+            docs
+        })
+    }
+
+    /// Whether the condition in `header`, `if (condition)` or the like, has
+    /// block comments in front of it on its line.
+    fn starts_with_comment(&self, header: &[SyntaxElement]) -> bool {
+        header
+            .iter()
+            .find_map(SyntaxElement::as_node)
+            .and_then(first_token)
+            .and_then(|first| self.trivia(&first))
+            .is_some_and(|trivia| {
+                trivia.newlines_before == 0
+                    && !trivia.leading.is_empty()
+                    && !trivia.leading.iter().any(|c| c.is_line || c.is_javadoc())
+            })
+    }
+
+    /// `if (condition)`, or the same part of a `while`, `do` or `switch`.
+    fn condition(&self, header: &[SyntaxElement]) -> Doc {
+        let start = header.iter().position(|el| el.as_node().is_some());
+        let Some(start) = start.filter(|_| self.starts_with_comment(header)) else {
+            return self.spaced(header);
+        };
+        // google-java-format puts a comment after the `(` at the start of a
+        // line, unless the whole statement is on one.
+        let mut docs = vec![self.spaced(&header[..start])];
+        let first = first_of(&header[start]);
+        for comment in first
+            .iter()
+            .filter_map(|first| self.trivia(first))
+            .flat_map(|trivia| &trivia.leading)
+        {
+            docs.push(if comment.newlines_before >= 2 {
+                Doc::IfBroken(Box::new(Doc::BlankLine))
+            } else {
+                Doc::SoftLine
+            });
+            docs.push(comment_doc(comment, false));
+        }
+        docs.push(space());
+        docs.push(self.split_comments(&header[start]).1);
+        docs.push(self.spaced(&header[start + 1..]));
+        concat(docs)
     }
 
     /// Notes the call that the condition of an `if`, `while` or `switch`
@@ -2046,7 +2132,7 @@ impl<'a> Formatter<'a> {
         let (body, header) = elements.split_last()?;
         body.as_node()?;
         self.note_condition(header);
-        Some(concat(vec![self.spaced(header), self.body(body)]))
+        Some(concat(vec![self.condition(header), self.body(body)]))
     }
 
     /// `synchronized (lock) { .. }`: a lock that does not fit has a line of
@@ -2091,7 +2177,7 @@ impl<'a> Formatter<'a> {
             } else {
                 Doc::Line
             },
-            self.spaced(rest),
+            self.condition(rest),
         ]))
     }
 
@@ -2277,7 +2363,11 @@ impl<'a> Formatter<'a> {
             ));
             return Some(group(comment_indent(continuation, concat(docs))));
         }
-        if value.kind() == ARRAY_INIT {
+        let is_one_of_several = node.kind() == VARIABLE_DECLARATOR
+            && node
+                .parent()
+                .is_some_and(|parent| declares_several(&parent));
+        if value.kind() == ARRAY_INIT && !is_one_of_several {
             // `int[] a = {` keeps the brace on the first line.
             docs.push(space());
             docs.push(self.element(value));
@@ -3240,9 +3330,6 @@ impl<'a> Formatter<'a> {
                 indent(continuation, concat(inner)),
             ]));
         }
-        if self.fills(&arguments) {
-            return Some(wrapped(&|| self.filled(&arguments)));
-        }
         if let Some((first, others)) = arguments.split_first()
             && others.len() > 1
             && is_format_string(first)
@@ -3255,9 +3342,16 @@ impl<'a> Formatter<'a> {
                 concat(vec![
                     self.spaced(first),
                     Doc::Line,
-                    group(self.comma_separated(&rest)),
+                    group(if self.fills(others) {
+                        self.filled(others)
+                    } else {
+                        self.comma_separated(&rest)
+                    }),
                 ])
             }));
+        }
+        if self.fills(&arguments) {
+            return Some(wrapped(&|| self.filled(&arguments)));
         }
         Some(wrapped(&|| self.comma_separated(items)))
     }
@@ -3288,8 +3382,8 @@ impl<'a> Formatter<'a> {
     }
 
     /// Whether an item of a list is short enough for the list to be filled:
-    /// under ten characters as printed, with no comment inside it or
-    /// between it and its comma.
+    /// under ten characters as printed, counting comments after it but with
+    /// none inside it.
     fn is_short(&self, item: &[SyntaxElement]) -> bool {
         let Some(value) = item.first() else {
             return false;
@@ -3325,32 +3419,40 @@ impl<'a> Formatter<'a> {
             NodeOrToken::Token(token) => words(token),
         };
         let text_block = tokens.iter().any(|token| token.kind() == TEXT_BLOCK);
-        !commented && !text_block && width < 10
+        let comments = tokens
+            .last()
+            .map_or(0, |last| self.width_of_trailing_comments(last));
+        !commented && !text_block && width + comments < 10
+    }
+
+    /// The columns that the comments after a token add to it, each with the
+    /// space in front of it, if there is one in the source.
+    fn width_of_trailing_comments(&self, token: &SyntaxToken) -> usize {
+        let comments = self.trivia(token).map_or(0, |trivia| trivia.trailing.len());
+        let after = std::iter::successors(token.next_token(), SyntaxToken::next_token);
+        let mut spaces = 0;
+        after
+            .filter_map(|token| {
+                if token.kind().is_comment() {
+                    Some(std::mem::take(&mut spaces) + width(token.text()))
+                } else {
+                    spaces = 1;
+                    None
+                }
+            })
+            .take(comments)
+            .sum()
     }
 
     /// Whether the items of a list fill lines rather than take one each:
     /// when all are short, and no comment has a line to itself among them.
     fn fills(&self, items: &[&[SyntaxElement]]) -> bool {
         items.iter().enumerate().all(|(i, item)| {
-            let own_line_comment = item
-                .first()
-                .and_then(first_of)
-                .is_some_and(|first| self.trivia(&first).is_some_and(|t| !t.leading.is_empty()));
-            // A comment after the last item counts as part of it: a long
-            // one makes the item long, and then every item gets a line.
-            let comment_after_last =
-                if i + 1 == items.len() && item.last().is_some_and(|last| last.kind() != COMMA) {
-                    item.iter()
-                        .filter_map(last_of)
-                        .filter_map(|last| self.trivia(&last))
-                        .flat_map(|trivia| trivia.trailing.iter())
-                        .map(|comment| width(comment.text.trim_end()) + 1)
-                        .sum::<usize>()
-                } else {
-                    0
-                };
-            let trailing_comment = comment_after_last >= 10;
-            self.is_short(item) && (i == 0 || !own_line_comment) && !trailing_comment
+            let first = item.first().and_then(first_of);
+            let commented = first
+                .and_then(|first| self.trivia(&first))
+                .is_some_and(|trivia| trivia.leading.iter().any(|c| i > 0 || c.starts_line()));
+            !commented && self.is_short(item)
         })
     }
 
@@ -3393,11 +3495,15 @@ impl<'a> Formatter<'a> {
     /// the first items of all rows are one kind of expression, and in every
     /// other column more than half of the rows agree on one.
     fn table_width(&self, items: &[&[SyntaxElement]]) -> Option<usize> {
+        // One that starts on a line after `+=` or the like is not seen.
+        if follows_compound_assignment(&first_of(items.first()?.first()?)?) {
+            return None;
+        }
         let mut rows: Vec<Vec<&SyntaxElement>> = Vec::new();
         let mut margin = 0;
         for (i, item) in items.iter().enumerate() {
             let value = item.first()?;
-            let column = self.source_column(&first_of(value)?);
+            let column = self.source_column(&with_comments_before(first_of(value)?));
             if i == 0 {
                 margin = column;
             }
@@ -3524,8 +3630,12 @@ impl<'a> Formatter<'a> {
                 self.token_without_leading(close),
             ]));
         }
-        // A trailing comma puts the braces on lines of their own.
-        let first = if trailing_comma {
+        let commented_last = items
+            .last()
+            .is_some_and(|last| self.ends_in_line_comment(last));
+        // A trailing comma puts the braces on lines of their own, and so
+        // does a comment after the last value.
+        let first = if trailing_comma || commented_last {
             Doc::HardLine
         } else {
             Doc::SoftLine
@@ -3786,22 +3896,12 @@ fn expression_kind(element: &SyntaxElement) -> String {
             }
             .to_string()
         }
-        PREFIX_EXPR => {
-            let operand = node.children().next();
-            let number = operand.as_ref().filter(|operand| {
-                operand.kind() == LITERAL
-                    && first_token(operand)
-                        .is_some_and(|token| matches!(token.kind(), INT_LITERAL | FLOAT_LITERAL))
-            });
-            // A negative number is a number.
-            match number {
-                Some(number) if tokens() == "-" => {
-                    expression_kind(&NodeOrToken::Node(number.clone()))
-                }
-                _ => format!("prefix {}", tokens()),
-            }
-        }
-        POSTFIX_EXPR => format!("postfix {}", tokens()),
+        // `-1` is like `1`, and `!a` like `a`.
+        PREFIX_EXPR | POSTFIX_EXPR => node
+            .children()
+            .next()
+            .map(|operand| expression_kind(&NodeOrToken::Node(operand)))
+            .unwrap_or_default(),
         BINARY_EXPR => format!("binary {}", tokens()),
         ASSIGN_EXPR => format!("assign {}", tokens()),
         FIELD_ACCESS | CLASS_LITERAL => "select".to_string(),
@@ -3856,13 +3956,6 @@ fn is_format_string(argument: &[SyntaxElement]) -> bool {
         .iter()
         .all(|token| matches!(token.kind(), STRING_LITERAL | TEXT_BLOCK | PLUS))
         && tokens.iter().any(|token| placeholder(token.text()))
-}
-
-/// Whether a comment's text is exactly `$NON-NLS-1$`, with any number.
-fn is_non_nls_marker(body: &str) -> bool {
-    body.strip_prefix("$NON-NLS-")
-        .and_then(|rest| rest.strip_suffix('$'))
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Whether an identifier looks like a class name: `Foo` or `T`, but not

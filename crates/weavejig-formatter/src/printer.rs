@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::doc::{Doc, Tag, is_marker};
+use crate::doc::{Doc, Tag, close_comment, spaced_comment};
 use crate::textblock::TextBlock;
 use crate::width::width;
 
@@ -30,6 +30,9 @@ struct HeldBlank {
     at_unused_break: bool,
     /// So did some text on this line.
     after_unused_break: bool,
+    /// The last such place is in a list that fills lines, and takes more
+    /// than one.
+    after_filled_break: bool,
     /// The next line break becomes a blank line.
     held: bool,
 }
@@ -115,8 +118,12 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             Doc::Line if flat => {
                 out.space();
                 out.held_blank.at_unused_break = true;
+                out.held_blank.after_filled_break = false;
             }
-            Doc::SoftLine if flat => out.held_blank.at_unused_break = true,
+            Doc::SoftLine if flat => {
+                out.held_blank.at_unused_break = true;
+                out.held_blank.after_filled_break = false;
+            }
             Doc::SourceBlank => {
                 out.held_blank.held |= out.held_blank.after_unused_break;
             }
@@ -190,21 +197,22 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 // As google-java-format does, the space goes in only where
                 // something before the comment on its line could have wrapped.
                 let spaced = matches!(doc, Doc::Suffix(_))
-                    && is_marker(comment)
+                    && !out.held_blank.after_filled_break
                     && (out.held_blank.at_unused_break || out.held_blank.after_unused_break);
-                let comment = &if spaced {
-                    comment.replacen("//", "// ", 1)
-                } else {
-                    comment.clone()
-                };
-                for (i, line) in wrap_comment(comment, line_width.saturating_sub(column))
-                    .iter()
-                    .enumerate()
-                {
+                let available = line_width.saturating_sub(column);
+                let lines = comment.lines().enumerate().flat_map(|(i, line)| {
+                    let line = if spaced && i == 0 {
+                        spaced_comment(line)
+                    } else {
+                        close_comment(line)
+                    };
+                    wrap_comment(&line, available)
+                });
+                for (i, line) in lines.enumerate() {
                     if i > 0 {
                         out.newline(1, column);
                     }
-                    out.write(line);
+                    out.write(&line);
                 }
             }
             Doc::Lambda(columns, lambda, doc, forced) => {
@@ -240,6 +248,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 if fits_here {
                     out.space();
                     out.held_blank.at_unused_break = true;
+                    out.held_blank.after_filled_break = !flat;
                 } else {
                     out.optional_newline(indent);
                 }
@@ -282,7 +291,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
 /// breaking at spaces. A comment without a usable space is left alone.
 fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut rest = comment.to_string();
+    let mut rest = comment.trim_end().to_string();
     while width(&rest) > available {
         // The last space that leaves the first part within the limit, not
         // counting the one right after `//`. A space just past the limit
@@ -338,7 +347,8 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             Doc::TextBlock(_) => return remaining >= 3,
             // A trailing comment counts: code wraps to make room for it.
             Doc::Suffix(text) | Doc::LineComment(text) => {
-                remaining -= crate::doc::comment_width(text) as isize;
+                let line = text.lines().next().unwrap_or("//");
+                remaining -= crate::doc::comment_width(line) as isize;
             }
             Doc::Space => remaining -= 1,
             Doc::Line if flat => remaining -= 1,
@@ -459,7 +469,8 @@ mod tests {
         // google-java-format wraps code to make a trailing comment fit.
         let doc = concat(vec![
             group(concat(vec![text("aaaa"), Doc::Line, text("bbbb")])),
-            Doc::Suffix(" // long".to_string()),
+            space(),
+            Doc::Suffix("// long".to_string()),
             Doc::HardLine,
             text("c"),
         ]);
@@ -475,7 +486,8 @@ mod tests {
             text("aa"),
             Doc::Line,
             text("bb"),
-            Doc::Suffix(" // c".to_string()),
+            space(),
+            Doc::Suffix("// c".to_string()),
             Doc::CommentBreak,
         ]));
         let doc = place_comment_breaks(group(indent(
@@ -487,7 +499,8 @@ mod tests {
         // A comment break that ends the whole document still ends its line.
         let doc = place_comment_breaks(concat(vec![
             text("a;"),
-            Doc::Suffix(" // c".to_string()),
+            space(),
+            Doc::Suffix("// c".to_string()),
             Doc::CommentBreak,
         ]));
         assert!(!doc.has_comment_break());
