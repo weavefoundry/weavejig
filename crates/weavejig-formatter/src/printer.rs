@@ -241,9 +241,10 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                     stack.push((next, false, doc));
                 }
             }
-            Doc::FillBreak(doc, _) => {
+            Doc::FillBreak(after, doc, _) => {
                 let fits_here = flat
                     || (out.pending == 0
+                        && !after.is_some_and(|tag| broken.contains(&tag))
                         && fits(doc, &stack, line_width as isize - out.column as isize - 1));
                 if fits_here {
                     out.space();
@@ -370,7 +371,7 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             Doc::Group(doc, forced)
             | Doc::TaggedGroup(_, doc, forced)
             | Doc::GroupIf(_, _, doc, forced) => stack.push((flat && !forced, doc)),
-            Doc::FillBreak(doc, _) if flat => {
+            Doc::FillBreak(_, doc, _) if flat => {
                 remaining -= 1;
                 stack.push((flat, doc));
             }

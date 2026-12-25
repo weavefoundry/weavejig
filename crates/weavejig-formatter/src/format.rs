@@ -17,8 +17,8 @@ use crate::FormatOptions;
 use crate::comments::{Comment, Comments, TokenTrivia};
 use crate::doc::{
     Doc, Lambda, Tag, align, close_comment, comment_indent, comment_indent_unless, comment_line,
-    concat, fill_break, group, group_if, indent, indent_if, lambda, space, tagged_group,
-    tagged_group_if, text,
+    concat, fill_break, fill_break_after, group, group_if, indent, indent_if, lambda, space,
+    tagged_group, tagged_group_if, text,
 };
 use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
@@ -512,8 +512,13 @@ impl<'a> Formatter<'a> {
 
     /// Sibling elements on one line, separated according to the spacing table.
     fn spaced(&self, elements: &[SyntaxElement]) -> Doc {
+        self.spaced_after(None, elements)
+    }
+
+    /// The same, behind a token.
+    fn spaced_after(&self, mut previous: Option<SyntaxToken>, elements: &[SyntaxElement]) -> Doc {
         let mut docs = Vec::with_capacity(elements.len() * 2);
-        let mut previous: Option<SyntaxToken> = None;
+
         for element in elements {
             let Some(first) = first_of(element) else {
                 continue;
@@ -3567,56 +3572,115 @@ impl<'a> Formatter<'a> {
     /// Items, each with its comma, that fill lines: a line break goes only
     /// where the next item no longer fits.
     fn filled(&self, items: &[&[SyntaxElement]]) -> Doc {
-        let mut docs = Vec::new();
-        for (i, item) in items.iter().enumerate() {
-            let item = self.spaced(item);
-            docs.push(if i == 0 { item } else { fill_break(item) });
+        let Some((first, rest)) = items.split_first() else {
+            return concat(Vec::new());
+        };
+        let (first, rest) = self.filled_from(first, rest);
+        concat(vec![first, rest])
+    }
+
+    /// `first`, and the items that fill the lines after it. An item that has
+    /// several lines does not share them with another, unless that is for a
+    /// comment in front of it or behind it.
+    fn filled_from(&self, first: &[SyntaxElement], items: &[&[SyntaxElement]]) -> (Doc, Doc) {
+        let has_comments = |token: Option<SyntaxToken>| {
+            token
+                .and_then(|token| self.trivia(&token))
+                .is_some_and(|trivia| !trivia.leading.is_empty() || !trivia.trailing.is_empty())
+        };
+        // The item, its tag if what follows depends on it, and the break it
+        // needs in front if it cannot fill the line.
+        let laid_out = |item: &[SyntaxElement]| {
+            let first = first_of(&item[0]);
+            let last = last_of(&item[0]);
+            let on_own_line = first
+                .as_ref()
+                .and_then(|first| self.trivia(first))
+                .and_then(|trivia| trivia.leading.first())
+                .is_some_and(|comment| comment.newlines_before > 0);
+            let commented = has_comments(first)
+                || has_comments(last.clone())
+                || item[1..].iter().any(|comma| has_comments(first_of(comma)));
+            let value = self.element(&item[0]);
+            let has_lines = value.has_lines();
+            let tag = self.tag();
+            let doc = tagged_group(
+                tag,
+                concat(vec![value, self.spaced_after(last, &item[1..])]),
+            );
+            let tag = (has_lines || !commented).then_some(tag);
+            let before = if has_lines {
+                Some(Doc::HardLine)
+            } else {
+                on_own_line.then_some(Doc::Line)
+            };
+            (doc, tag, before)
+        };
+        let (first, mut previous, _) = laid_out(first);
+        let mut rest = Vec::new();
+        for item in items {
+            let (item, tag, before) = laid_out(item);
+            if let Some(before) = before {
+                rest.push(before);
+                rest.push(item);
+            } else {
+                rest.push(match previous {
+                    Some(previous) => fill_break_after(previous, item),
+                    None => fill_break(item),
+                });
+            }
+            previous = tag;
         }
-        concat(docs)
+        (first, concat(rest))
     }
 
     /// Whether an item of a list is short enough for the list to be filled:
-    /// under ten characters as printed, counting comments after it but with
-    /// none inside it.
+    /// under ten characters in the source, whatever they are, and counting
+    /// comments after it.
     fn is_short(&self, item: &[SyntaxElement]) -> bool {
         let Some(value) = item.first() else {
             return false;
         };
-        let tokens: Vec<SyntaxToken> = match value {
-            NodeOrToken::Node(node) => node
-                .descendants_with_tokens()
-                .filter_map(|el| el.into_token())
-                .filter(|token| !token.kind().is_trivia())
-                .collect(),
-            NodeOrToken::Token(token) => vec![token.clone()],
+        let (length, text_block) = match value {
+            NodeOrToken::Node(node) => {
+                let tokens = node
+                    .descendants_with_tokens()
+                    .filter_map(|element| element.into_token());
+                tokens.fold((0, false), |(length, text_block), token| {
+                    (
+                        length + width(token.text()),
+                        text_block || token.kind() == TEXT_BLOCK,
+                    )
+                })
+            }
+            NodeOrToken::Token(token) => (width(token.text()), token.kind() == TEXT_BLOCK),
         };
-        let last = tokens.len().saturating_sub(1);
-        let commented = tokens.iter().enumerate().any(|(i, token)| {
-            self.trivia(token).is_some_and(|t| {
-                (i > 0 && !t.leading.is_empty()) || (i < last && !t.trailing.is_empty())
-            })
-        }) || item[1..]
+        let comments = last_of(value).map_or(0, |last| self.width_of_trailing_comments(&last));
+        !text_block && length + comments < 10
+    }
+
+    /// The length in the source of the comments in front of an item of a list,
+    /// with the space after them. Those behind a comma belong to the comma.
+    fn length_of_comments_before(&self, item: &[SyntaxElement], is_first: bool) -> usize {
+        let Some(first) = item.first().and_then(first_of) else {
+            return 0;
+        };
+        let comments = self
+            .trivia(&first)
+            .map_or(&[][..], |trivia| &trivia.leading);
+        let own = comments
             .iter()
-            .filter_map(|el| el.as_token())
-            .any(|comma| self.trivia(comma).is_some_and(|t| !t.leading.is_empty()));
-        // On one line, with one space for any space between tokens.
-        let words = |token: &SyntaxToken| match token.kind() {
-            WHITESPACE => 1,
-            _ => width(token.text()),
-        };
-        let width: usize = match value {
-            NodeOrToken::Node(node) => node
-                .descendants_with_tokens()
-                .filter_map(|element| element.into_token())
-                .map(|token| words(&token))
-                .sum(),
-            NodeOrToken::Token(token) => words(token),
-        };
-        let text_block = tokens.iter().any(|token| token.kind() == TEXT_BLOCK);
-        let comments = tokens
+            .position(|comment| is_first || comment.newlines_before > 0)
+            .map_or(0, |i| comments.len() - i);
+        let mut length = 0;
+        std::iter::successors(first.prev_token(), SyntaxToken::prev_token)
+            .filter_map(|token| {
+                length += width(token.text());
+                token.kind().is_comment().then_some(length)
+            })
+            .take(own)
             .last()
-            .map_or(0, |last| self.width_of_trailing_comments(last));
-        !commented && !text_block && width + comments < 10
+            .unwrap_or(0)
     }
 
     /// The columns that the comments after a token add to it, each with the
@@ -3638,26 +3702,24 @@ impl<'a> Formatter<'a> {
             .sum()
     }
 
-    /// Whether the items of a list fill lines rather than take one each:
-    /// when all are short, and no comment has a line to itself among them.
+    /// Whether the items of a list fill lines rather than take one each: when
+    /// all are short, with the comments in front of them.
     fn fills(&self, items: &[&[SyntaxElement]]) -> bool {
         items.iter().enumerate().all(|(i, item)| {
-            let first = item.first().and_then(first_of);
-            let commented = first
-                .and_then(|first| self.trivia(&first))
-                .is_some_and(|trivia| trivia.leading.iter().any(|c| i > 0 || c.starts_line()));
-            !commented && self.is_short(item)
+            let comments = self.length_of_comments_before(item, i == 0);
+            let value = usize::from(item[0].text_range().len());
+            self.is_short(item) && (comments == 0 || comments + value < 10)
         })
     }
 
     /// Builds the items of a list with `build`, having taken out the
     /// comments in front of the first item: they are returned apart, to be
     /// printed where they do not make the items take a line each.
-    fn with_first_comments_apart(
+    fn with_first_comments_apart<T>(
         &self,
         items: &[SyntaxElement],
-        build: impl FnOnce() -> Doc,
-    ) -> (Vec<Doc>, Doc) {
+        build: impl FnOnce() -> T,
+    ) -> (Vec<Doc>, T) {
         let first = items.first().and_then(first_of);
         let trivia = first
             .as_ref()
@@ -3812,16 +3874,17 @@ impl<'a> Formatter<'a> {
             let mut inner = Vec::from_iter(opening_comments);
             for row in values.chunks(width) {
                 inner.push(Doc::HardLine);
-                let (comments, first) = self.item_with_comments_apart(row[0]);
+                let (comments, (first, rest)) =
+                    self.with_first_comments_apart(row[0], || self.filled_from(row[0], &row[1..]));
                 inner.extend(comments);
-                let rest = row[1..]
-                    .iter()
-                    .map(|item| fill_break(self.spaced(item)))
-                    .collect();
-                inner.push(group(concat(vec![
-                    first,
-                    indent(self.continuation_indent(), concat(rest)),
-                ])));
+
+                // What does not fit is indented, but not behind an array.
+                let columns = if matches!(row[0][0].kind(), ARRAY_INIT | ARRAY_CREATION_EXPR) {
+                    0
+                } else {
+                    self.continuation_indent()
+                };
+                inner.push(group(concat(vec![first, indent(columns, rest)])));
             }
             self.dangling_comments(close, &mut inner);
             return Some(concat(vec![
