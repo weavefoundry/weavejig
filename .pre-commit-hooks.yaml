@@ -1,0 +1,13 @@
+# For https://pre-commit.com. Both use the `weavejig` on the PATH.
+- id: weavejig-format
+  name: weavejig format
+  description: Format Java files as google-java-format does
+  entry: weavejig format
+  language: system
+  types: [java]
+- id: weavejig-check
+  name: weavejig check
+  description: Lint Java files
+  entry: weavejig check
+  language: system
+  types: [java]

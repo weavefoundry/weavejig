@@ -102,6 +102,10 @@ fn last_of(element: &SyntaxElement) -> Option<SyntaxToken> {
 }
 
 fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
+    if comment.is_markdown {
+        return Doc::Javadoc(comment.text.clone());
+    }
+
     if comment.is_line {
         let mut line = comment.text.trim_end().to_string();
         // `//comment` gets a space after the slashes, except in the two
@@ -139,10 +143,17 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
     // line up one column in from the comment's start. Otherwise the comment
     // keeps its shape: later lines lose only the indentation they all share,
     // so commented-out code and diagrams stay intact.
-    if rest.iter().all(|line| line.trim_start().starts_with('*')) {
+    // One that starts with `/***` is made to be like that.
+    let is_banner = comment.is_javadoc();
+    if is_banner || rest.iter().all(|line| line.trim_start().starts_with('*')) {
         for line in rest {
             docs.push(Doc::HardLine);
-            docs.push(text(format!(" {}", line.trim())));
+            let line = line.trim();
+            docs.push(text(if line.starts_with('*') {
+                format!(" {line}")
+            } else {
+                format!(" * {line}").trim_end().to_string()
+            }));
         }
     } else {
         let shared = rest
@@ -274,7 +285,11 @@ impl<'a> Formatter<'a> {
             }
         }
         for comment in &trivia.trailing {
-            docs.push(space());
+            docs.push(if comment.newlines_before > 0 {
+                Doc::HardLine
+            } else {
+                space()
+            });
             let doc = comment_doc(comment, true);
             // One at the end of a statement or a method's header is not part
             // of what may be broken there.
@@ -554,7 +569,7 @@ impl<'a> Formatter<'a> {
             BLOCK | SWITCH_BLOCK => self.block(node).map(|block| indent(0, block)),
             SWITCH_GROUP => Some(self.switch_group(node)),
             SWITCH_RULE => self.switch_rule(node),
-            CASE_LABEL => self.case_label(node, self.tag()),
+            CASE_LABEL => self.case_label(node, self.tag(), Doc::Line),
             IF_STMT => self.if_stmt(node),
             WHILE_STMT => self.loop_stmt(node),
             SWITCH_STMT | SWITCH_EXPR => {
@@ -566,6 +581,7 @@ impl<'a> Formatter<'a> {
             DO_STMT => self.do_stmt(node),
             FOR_STMT => self.for_stmt(node),
             FOREACH_STMT => self.foreach_stmt(node),
+            CATCH_CLAUSE => self.catch_clause(node),
             LABELED_STMT => self.labeled_stmt(node),
             ASSERT_STMT => self.assert_stmt(node),
             RESOURCE_LIST => self.resource_list(node),
@@ -1170,8 +1186,12 @@ impl<'a> Formatter<'a> {
             let modifiers = modifiers.as_node()?;
             let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
             let declaration_annotations = self.declaration_annotations(modifiers);
-            if self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
-                inline_annotations = Some(self.spaced(&parts[..declaration_annotations]));
+            if parent_is(node, 1, FOR_STMT) {
+                docs.push(self.spaced(&parts));
+                docs.push(space());
+            } else if self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
+                inline_annotations =
+                    Some(self.annotations_together(&parts[..declaration_annotations]));
                 if parts.len() > declaration_annotations {
                     docs.push(self.spaced(&parts[declaration_annotations..]));
                     docs.push(space());
@@ -1314,22 +1334,85 @@ impl<'a> Formatter<'a> {
         // once more.
         let keyword = others.iter().any(|part| part.kind() != ANNOTATION);
         if !annotations.is_empty() {
-            let mut docs = Vec::new();
-            for annotation in annotations {
-                let annotation = self.element(annotation);
-                docs.push(match docs.len() {
-                    0 => annotation,
-                    _ => fill_break(annotation),
-                });
-            }
-            docs.push(Doc::Line);
-            docs.push(declaration);
-            group(indent(continuation, concat(docs)))
+            let in_catch = parent_is(modifiers, 2, CATCH_CLAUSE);
+            let in_lambda = parent_is(modifiers, 3, LAMBDA_EXPR);
+            let (annotations, line) =
+                if (in_catch || in_lambda) && self.annotations_have_lines(modifiers) {
+                    (self.on_lines(annotations), Doc::HardLine)
+                } else {
+                    (self.annotations_together(annotations), Doc::Line)
+                };
+            group(indent(
+                if in_catch || in_lambda {
+                    0
+                } else {
+                    continuation
+                },
+                concat(vec![annotations, line, declaration]),
+            ))
         } else if keyword && others.iter().any(|part| part.kind() == ANNOTATION) {
             indent(continuation, declaration)
         } else {
             declaration
         }
+    }
+
+    /// Whether the annotations of a parameter of a `catch` or a lambda have
+    /// a line each: one that has values makes them.
+    fn annotations_have_lines(&self, modifiers: &SyntaxNode) -> bool {
+        self.declaration_annotations(modifiers) > 0
+            && modifiers
+                .children()
+                .filter_map(|annotation| child_node(&annotation, ANNOTATION_ARGS))
+                .any(|values| significant_children(&values).count() > 2)
+    }
+
+    /// Annotations that have a line each.
+    fn on_lines(&self, annotations: &[SyntaxElement]) -> Doc {
+        let mut docs = Vec::new();
+        for annotation in annotations {
+            if !docs.is_empty() {
+                docs.push(Doc::HardLine);
+            }
+            docs.push(self.element(annotation));
+        }
+        concat(docs)
+    }
+
+    /// Annotations that share a line, or have one each if they do not fit.
+    fn annotations_together(&self, annotations: &[SyntaxElement]) -> Doc {
+        let mut docs = Vec::new();
+        for annotation in annotations {
+            if !docs.is_empty() {
+                docs.push(Doc::Line);
+            }
+            docs.push(self.element(annotation));
+        }
+        group(concat(docs))
+    }
+
+    /// `catch (A e) { ... }`: the parameter goes to the next line if it does
+    /// not fit, unless it lists more types than one.
+    fn catch_clause(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let [catch, open, param, close, body] = elements.as_slice() else {
+            return None;
+        };
+        if child_node(param.as_node()?, UNION_TYPE).is_some() {
+            return None;
+        }
+        Some(concat(vec![
+            self.element(catch),
+            space(),
+            self.element(open),
+            group(indent(
+                self.continuation_indent(),
+                concat(vec![Doc::SoftLine, self.element(param)]),
+            )),
+            self.element(close),
+            space(),
+            self.element(body),
+        ]))
     }
 
     /// `Point(int x, var y)`: wraps like a list of parameters.
@@ -1445,7 +1528,7 @@ impl<'a> Formatter<'a> {
         let javadoc = first_token(member)
             .and_then(|first| {
                 self.trivia(&first)
-                    .map(|t| t.leading.iter().any(Comment::is_javadoc))
+                    .map(|t| t.leading.iter().any(Comment::documents))
             })
             .unwrap_or(false);
         javadoc
@@ -1583,13 +1666,29 @@ impl<'a> Formatter<'a> {
     fn switch_group(&self, node: &SyntaxNode) -> Doc {
         let mut labels = Vec::new();
         let mut body = Vec::new();
-        for element in significant_children(node) {
-            match &element {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        for (i, element) in elements.iter().enumerate() {
+            match element {
                 NodeOrToken::Node(label) if label.kind() == CASE_LABEL => {
                     if !labels.is_empty() {
                         labels.push(Doc::HardLine);
                     }
-                    labels.push(self.node(label));
+                    // Statements right after the label put its guard on a
+                    // line of its own.
+                    let heads_statements = matches!(
+                        &elements[i + 1..],
+                        [colon, next, ..]
+                            if next.kind() != CASE_LABEL && !self.ends_in_line_comment(colon)
+                    );
+                    let before_guard = if heads_statements {
+                        Doc::HardLine
+                    } else {
+                        Doc::Line
+                    };
+                    labels.push(
+                        self.case_label(label, self.tag(), before_guard)
+                            .unwrap_or_else(|| self.generic(label)),
+                    );
                 }
                 NodeOrToken::Node(statement) => {
                     body.push(
@@ -1599,7 +1698,7 @@ impl<'a> Formatter<'a> {
                             self.separator(statement)
                         },
                     );
-                    body.push(self.with_comments(&element));
+                    body.push(self.with_comments(element));
                 }
                 NodeOrToken::Token(token) => labels.push(self.token(token)),
             }
@@ -1611,12 +1710,14 @@ impl<'a> Formatter<'a> {
     /// `case A, B` or `case Type t when condition`: constants after the
     /// first wrap one per line, and a guard moves to a line of its own. The
     /// group that decides is tagged `wrapped`.
-    fn case_label(&self, node: &SyntaxNode, wrapped: Tag) -> Option<Doc> {
+    /// In `case ...:`, a guard lines up with the `case`.
+    fn case_label(&self, node: &SyntaxNode, wrapped: Tag, before_guard: Doc) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let (keyword, rest) = elements.split_first()?;
         if rest.is_empty() {
             return None;
         }
+        let in_group = parent_is(node, 1, SWITCH_GROUP);
         let mut first = Vec::new();
         let mut others = Vec::new();
         for (i, element) in rest.iter().enumerate() {
@@ -1632,9 +1733,9 @@ impl<'a> Formatter<'a> {
             });
             let next = rest.get(i + 1);
             // A line may break after each comma, and before a guard.
-            if (element.kind() == COMMA && next.is_some())
-                || next.is_some_and(|next| next.kind() == GUARD)
-            {
+            if next.is_some_and(|next| next.kind() == GUARD) {
+                others.push(before_guard.clone());
+            } else if element.kind() == COMMA && next.is_some() {
                 others.push(Doc::Line);
             }
         }
@@ -1644,7 +1745,14 @@ impl<'a> Formatter<'a> {
                 self.element(keyword),
                 space(),
                 concat(first),
-                indent(self.continuation_indent(), concat(others)),
+                indent(
+                    if in_group && rest.last().is_some_and(|last| last.kind() == GUARD) {
+                        0
+                    } else {
+                        self.continuation_indent()
+                    },
+                    concat(others),
+                ),
             ]),
         ))
     }
@@ -1659,7 +1767,7 @@ impl<'a> Formatter<'a> {
         let label_node = label.as_node().filter(|label| label.kind() == CASE_LABEL)?;
         let wrapped = self.tag();
         let label = self
-            .case_label(label_node, wrapped)
+            .case_label(label_node, wrapped, Doc::Line)
             .unwrap_or_else(|| self.generic(label_node));
         let wrap_label = label.has_comment_break();
         let mut docs = vec![label, space(), self.element(arrow)];
@@ -1875,10 +1983,12 @@ impl<'a> Formatter<'a> {
         Some(concat(vec![
             self.element(keyword),
             self.body(body),
+            // `if (a) do b(); while (c);` may be one line; on its own, a
+            // loop never is.
             if body.kind() == BLOCK {
                 space()
             } else {
-                Doc::HardLine
+                Doc::Line
             },
             self.spaced(rest),
         ]))
@@ -2915,6 +3025,12 @@ impl<'a> Formatter<'a> {
             && only.kind() == LAMBDA_EXPR
             && !open_commented
             && !self.lambda_head_commented(only)
+            && !child_node(only, LAMBDA_PARAMS).is_some_and(|params| {
+                params
+                    .children()
+                    .filter_map(|param| child_node(&param, MODIFIERS))
+                    .any(|modifiers| self.annotations_have_lines(&modifiers))
+            })
         {
             let block = is_block_lambda(only);
             let place = self
@@ -3052,10 +3168,21 @@ impl<'a> Formatter<'a> {
             .iter()
             .filter_map(|el| el.as_token())
             .any(|comma| self.trivia(comma).is_some_and(|t| !t.leading.is_empty()));
-        let text = value.to_string();
-        let width: usize = text.split_whitespace().map(|word| width(word) + 1).sum();
+        // On one line, with one space for any space between tokens.
+        let words = |token: &SyntaxToken| match token.kind() {
+            WHITESPACE => 1,
+            _ => width(token.text()),
+        };
+        let width: usize = match value {
+            NodeOrToken::Node(node) => node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .map(|token| words(&token))
+                .sum(),
+            NodeOrToken::Token(token) => words(token),
+        };
         let text_block = tokens.iter().any(|token| token.kind() == TEXT_BLOCK);
-        !commented && !text_block && width.saturating_sub(1) < 10
+        !commented && !text_block && width < 10
     }
 
     /// Whether the items of a list fill lines rather than take one each:
@@ -3205,6 +3332,16 @@ impl<'a> Formatter<'a> {
         if items.is_empty() && opening_comments.is_none() && !self.has_dangling_comments(close) {
             return Some(concat(vec![open, self.token(close)]));
         }
+        // `{,}`
+        if let [comma] = items
+            && comma.kind() == COMMA
+            && opening_comments.is_none()
+            && !node
+                .descendants_with_tokens()
+                .any(|el| el.kind().is_comment())
+        {
+            return Some(concat(vec![open, self.element(comma), self.token(close)]));
+        }
         let opening_comments = opening_comments.map(|comments| {
             if items.is_empty() {
                 comments
@@ -3215,25 +3352,12 @@ impl<'a> Formatter<'a> {
         let values: Vec<&[SyntaxElement]> =
             items.split_inclusive(|el| el.kind() == COMMA).collect();
         let trailing_comma = items.last().is_some_and(|last| last.kind() == COMMA);
-        // A table one value wide is one only if its rows are arrays of
-        // their own, of two values or more.
-        let is_row = |value: &&[SyntaxElement]| {
-            value
-                .first()
-                .and_then(|value| value.as_node())
-                .is_some_and(|value| {
-                    std::iter::once(value.clone())
-                        .chain(value.children())
-                        .find(|node| node.kind() == ARRAY_INIT)
-                        .filter(|_| matches!(value.kind(), ARRAY_INIT | ARRAY_CREATION_EXPR))
-                        .is_some_and(|rows| {
-                            rows.children_with_tokens().any(|el| el.kind() == COMMA)
-                        })
-                })
-        };
+        // A table one value wide is one only if its first row is an array
+        // with values of its own.
+        let first = values.first().and_then(|value| value[0].as_node());
         let table = self
             .table_width(&values)
-            .filter(|width| *width > 1 || values.iter().all(is_row));
+            .filter(|width| *width > 1 || first.is_some_and(is_table_row));
         if let Some(width) = table {
             let mut inner = Vec::from_iter(opening_comments);
             for row in values.chunks(width) {
@@ -3273,7 +3397,14 @@ impl<'a> Formatter<'a> {
         } else if in_annotation {
             vec![first, self.comma_separated(items)]
         } else {
-            vec![first, group(self.comma_separated(items))]
+            // Comments in front of the first value do not make the values
+            // wrap either.
+            let (comments, values) =
+                self.with_first_comments_apart(items, || self.comma_separated(items));
+            let mut inner = vec![first];
+            inner.extend(comments);
+            inner.push(group(values));
+            inner
         };
         if let Some(comments) = opening_comments {
             inner.insert(0, comments);
@@ -3356,6 +3487,42 @@ impl<'a> Formatter<'a> {
             .and_then(|last| self.trivia(&last))
             .is_some_and(|trivia| trivia.trailing.iter().any(|comment| comment.is_line))
     }
+}
+
+/// Whether a value is an array of two values or more, or one that has only
+/// such an array in it. An array with an empty array among its values does
+/// not count.
+fn is_table_row(value: &SyntaxNode) -> bool {
+    let Some(array) = nested_array(value) else {
+        return false;
+    };
+    let mut values = array.children();
+    match (values.next(), values.next()) {
+        (None, _) => false,
+        _ if ends_in_comma(&array) => true,
+        (Some(only), None) => is_table_row(&only),
+        (Some(_), Some(_)) => !array.children().any(|value| has_empty_array(&value)),
+    }
+}
+
+/// The braces of `{a, b}` or `new int[] {a, b}`.
+fn nested_array(value: &SyntaxNode) -> Option<SyntaxNode> {
+    match value.kind() {
+        ARRAY_INIT => Some(value.clone()),
+        ARRAY_CREATION_EXPR => child_node(value, ARRAY_INIT),
+        _ => None,
+    }
+}
+
+fn has_empty_array(value: &SyntaxNode) -> bool {
+    nested_array(value).is_some_and(|array| {
+        array.children().next().is_none() || array.children().any(|value| has_empty_array(&value))
+    })
+}
+
+fn ends_in_comma(array: &SyntaxNode) -> bool {
+    let commas = significant_children(array).filter(|child| child.kind() == COMMA);
+    commas.count() == array.children().count()
 }
 
 /// A chain taken apart by [`Formatter::links_of`].
@@ -3583,4 +3750,11 @@ fn binary_precedence(node: &SyntaxNode) -> Option<u8> {
         "*" | "/" | "%" => 10,
         _ => return None,
     })
+}
+
+/// Whether the node `levels` above this one is of this kind.
+fn parent_is(node: &SyntaxNode, levels: usize, kind: SyntaxKind) -> bool {
+    node.ancestors()
+        .nth(levels)
+        .is_some_and(|parent| parent.kind() == kind)
 }

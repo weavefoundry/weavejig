@@ -543,6 +543,12 @@ const JDK_EXCEPTIONS: &[(&str, &str)] = &[
         "DateTimeException",
     ),
     ("java.time.zone.ZoneRulesException", "DateTimeException"),
+    ("javax.management.JMException", "Exception"),
+    ("javax.naming.NamingException", "Exception"),
+    (
+        "javax.security.auth.login.LoginException",
+        "GeneralSecurityException",
+    ),
     (
         "javax.xml.parsers.ParserConfigurationException",
         "Exception",
@@ -611,6 +617,17 @@ fn lineage(root: &SyntaxNode, class: Class) -> Vec<Class> {
         found.push(class);
     }
     found
+}
+
+/// Whether the class written as `written` is known to be an exception or
+/// error.
+pub(super) fn is_throwable(root: &SyntaxNode, written: &str) -> bool {
+    class_named(root, written).is_some_and(|class| {
+        matches!(
+            lineage(root, class).last(),
+            Some(Class::Jdk("java.lang.Throwable"))
+        )
+    })
 }
 
 /// Whether an exception of the class written as `thrown` would be caught by
@@ -1453,6 +1470,188 @@ impl Rule for AvoidRethrowingException {
                 &RETHROW_META,
                 catch_head(node),
                 format!("this `catch` only rethrows `{name}`; leave it out"),
+            ));
+        }
+    }
+}
+
+// --- Losing the cause -----------------------------------------------------------
+
+/// An exception thrown from a `catch` without a word of the one it caught
+/// hides where the failure came from: the stack trace of the first is what
+/// says where to look.
+pub(crate) struct PreserveStackTrace;
+
+static PRESERVE_META: RuleMeta = RuleMeta::new(
+    "preserve-stack-trace",
+    "an exception thrown from a `catch` should have the caught one as its cause",
+)
+.pmd("bestpractices", "PreserveStackTrace")
+.opt_in();
+
+/// Exceptions that only wrap another, and the methods that return it. The
+/// wrapper's own stack trace says nothing.
+const WRAPPERS: [&str; 2] = [
+    "java.lang.reflect.InvocationTargetException",
+    "java.security.PrivilegedActionException",
+];
+const UNWRAPPING: [&str; 3] = ["getCause", "getException", "getTargetException"];
+
+/// What a `catch` clause caught.
+struct Caught {
+    param: SyntaxNode,
+    name: String,
+    /// Whether its cause is as good as the exception itself.
+    is_wrapper: bool,
+}
+
+impl Caught {
+    fn of(root: &SyntaxNode, clause: &SyntaxNode) -> Option<Caught> {
+        let types = caught_types(clause);
+        Some(Caught {
+            param: child_node(clause, PARAM)?,
+            name: caught_name(clause)?,
+            is_wrapper: matches!(types.as_slice(), [only] if WRAPPERS
+                .iter()
+                .any(|wrapper| names_imported(root, &scope::type_text(only), wrapper))),
+        })
+    }
+
+    /// Whether an exception thrown as `expr` leads back to the caught one.
+    /// Whatever takes it as an argument is taken to keep it.
+    fn is_kept_by(&self, expr: &SyntaxNode, depth: usize) -> bool {
+        let expr = ast::unparenthesized(expr);
+        match expr.kind() {
+            CAST_EXPR => expr
+                .children()
+                .last()
+                .is_some_and(|inner| self.is_kept_by(&inner, depth)),
+            // Whichever it turns out to be.
+            CONDITIONAL_EXPR => expr
+                .children()
+                .skip(1)
+                .all(|branch| self.is_kept_by(&branch, depth)),
+            NAME_EXPR => self.is_held_by(&expr, depth),
+            NEW_EXPR => child_node(&expr, ARG_LIST)
+                .is_some_and(|list| list.children().any(|arg| self.is_kept_by(&arg, depth))),
+            METHOD_CALL => {
+                let Some((method, list)) = ast::call(&expr) else {
+                    return false;
+                };
+                if list.children().any(|arg| self.is_kept_by(&arg, depth)) {
+                    return true;
+                }
+                let Some(receiver) = ast::receiver(&expr).map(|expr| ast::unparenthesized(&expr))
+                else {
+                    return false;
+                };
+                if is_name(&receiver, &self.name) {
+                    return method.text() == "fillInStackTrace"
+                        || (self.is_wrapper && UNWRAPPING.contains(&method.text()));
+                }
+                match receiver.kind() {
+                    METHOD_CALL | NEW_EXPR => self.is_kept_by(&receiver, depth),
+                    // A builder, say, that was given it.
+                    NAME_EXPR => {
+                        scope::resolve(&receiver, &ast::name_text(&receiver)).is_some()
+                            && self.is_held_by(&receiver, depth)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the variable `name` holds the caught exception, or another
+    /// that was given it. Of a variable that is not declared in this file,
+    /// such as an inherited field, the file does not say, and it is given
+    /// the benefit of the doubt.
+    fn is_held_by(&self, name: &SyntaxNode, depth: usize) -> bool {
+        let Some(declared) = scope::resolve(name, &ast::name_text(name)) else {
+            return true;
+        };
+        if declared.node == self.param {
+            return true;
+        }
+        if depth > 4 {
+            return false;
+        }
+        // What the variable has from its declaration: the value given to
+        // it, or what a pattern found it to be.
+        let initial = match declared.node.kind() {
+            VARIABLE_DECLARATOR => declared.node.children().next(),
+            TYPE_PATTERN => declared
+                .node
+                .parent()
+                .filter(|parent| parent.kind() == INSTANCEOF_EXPR)
+                .and_then(|test| test.children().next()),
+            _ => None,
+        };
+        if initial.is_some_and(|value| self.is_kept_by(&value, depth + 1)) {
+            return true;
+        }
+        // And from the `catch` block.
+        self.param
+            .parent()
+            .and_then(|clause| ast::body(&clause))
+            .is_some_and(|block| {
+                usages::uses(&block, &declared.node)
+                    .iter()
+                    .any(|usage| self.is_given_at(usage, depth))
+            })
+    }
+
+    /// Whether the variable used at `usage` gets hold of the caught
+    /// exception there: `r = new X(e)`, `r.initCause(e)`.
+    fn is_given_at(&self, usage: &SyntaxNode, depth: usize) -> bool {
+        if usages::access(usage) == usages::Access::Write {
+            return usage
+                .parent()
+                .and_then(|assign| assign.children().nth(1))
+                .is_some_and(|value| self.is_kept_by(&value, depth + 1));
+        }
+        // The calls in a chain that starts with the variable.
+        std::iter::successors(usage.parent(), SyntaxNode::parent)
+            .take_while(|node| matches!(node.kind(), METHOD_CALL | FIELD_ACCESS))
+            .filter_map(|call| child_node(&call, ARG_LIST))
+            .any(|list| list.children().any(|arg| self.is_kept_by(&arg, depth + 1)))
+    }
+}
+
+fn is_name(expr: &SyntaxNode, name: &str) -> bool {
+    let expr = ast::unparenthesized(expr);
+    expr.kind() == NAME_EXPR && ast::name_text(&expr) == name
+}
+
+impl Rule for PreserveStackTrace {
+    fn meta(&self) -> &'static RuleMeta {
+        &PRESERVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(expr) = thrown(node) else {
+            return;
+        };
+        let lost = node
+            .ancestors()
+            .take_while(|ancestor| !matches!(ancestor.kind(), LAMBDA_EXPR | CLASS_BODY))
+            .filter(|ancestor| ancestor.kind() == CATCH_CLAUSE)
+            .filter_map(|clause| Caught::of(ctx.root, &clause))
+            .filter(|caught| !super::unused::is_meant_unused(&caught.name))
+            .find(|caught| !caught.is_kept_by(&expr, 0));
+        if let Some(caught) = lost {
+            out.push(Diagnostic::new(
+                &PRESERVE_META,
+                node.text_range(),
+                format!(
+                    "the stack trace of `{}` is lost; pass it on as the cause",
+                    caught.name
+                ),
             ));
         }
     }

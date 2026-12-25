@@ -63,6 +63,20 @@ would be wrong for a project that has them:
   `public-member-in-non-public-type` give the superclass the benefit of
   the doubt.
 
+A few more are left because PMD does not follow what the code does:
+
+- `immutable-field` reports a field that only an initializer block, or the
+  initializer of another field, assigns, as in `pmd/SingularField.java`; and
+  none that could not be `final`, such as one an `assert` assigns;
+- `unused-assignment` takes a field to be read by whoever comes next once a
+  method returns or throws, and a `volatile` one by other threads, and knows
+  that the right side of `&&` and `||` may not run outside a condition too.
+
+And a few of WeaveJig's have no match, because PMD needs the classes to
+report anything at all: `use-correct-exception-logging` in
+`pmd/ExceptionLogging.java`. PMD reports the same lines of that file once it
+is given Commons Logging's `Log` with `--aux-classpath`.
+
 `diagnostics.txt` lists what WeaveJig reports for these files, with every
 rule switched on. The linter's tests check that it still does, so a change in
 behaviour shows up without a JDK at hand. After an intended change, score the
@@ -77,9 +91,10 @@ long line and no final newline on purpose, the Javadoc probes are about
 how comments are laid out, and the files of `layout/` are nothing but how
 they are laid out.
 
-Fifty of the probes are also where the formatter's output is not yet
-google-java-format's: twenty-four in the first four directories, mostly in
-how it reflows Javadoc that is malformed or oddly laid out and in how it
-wraps the long lines some probes are made of, and twenty-six in `layout/`,
-nearly all in how it wraps lines that were broken in odd places on purpose.
-`cargo xtask score --part formatter --show 60` lists them.
+google-java-format's output is matched for all of them but
+`javadoc/Malformed.java`, which has a `</ul>` that closes nothing.
+
+Checkstyle does not read Javadoc in Markdown (`///`), so to it, what such a
+comment documents has no Javadoc, and an import that only one refers to is
+unused. WeaveJig reads both kinds, as PMD does; `pmd/DanglingDocLines.java`
+has examples.
