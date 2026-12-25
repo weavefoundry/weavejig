@@ -294,8 +294,11 @@ impl Checker<'_, '_> {
         if carried_to(usage).is_some_and(|end| end.kind() == RETURN_STMT) {
             return true;
         }
-        let reaches =
-            |statement: &SyntaxNode| !opened || !self.may_fail_between(declaration, statement);
+        // A `finally` closes what was opened before its `try`, not in it.
+        let reaches = |statement: &SyntaxNode| {
+            declaration.text_range().end() <= statement.text_range().start()
+                && !(opened && self.may_fail_between(declaration, statement))
+        };
         let within = || {
             usage
                 .ancestors()
@@ -345,10 +348,15 @@ impl Checker<'_, '_> {
             return;
         };
         let ty = self.types.variable_type(variable);
-        if self.has_to_be_closed(&ty) != Some(true) {
+        let value = flow::initializer(variable);
+        // The value may say more than the declared type does.
+        let is_resource = |ty: &Type| self.has_to_be_closed(ty) == Some(true);
+        let is_opened = value.as_ref().is_some_and(|value| {
+            matches!(value.kind(), NEW_EXPR | NAME_EXPR) && is_resource(&self.types.of(value))
+        });
+        if !is_resource(&ty) && !is_opened {
             return;
         }
-        let value = flow::initializer(variable);
         let mut carried = Vec::new();
         if let Some(value) = &value {
             for_carried(value, false, &mut carried);

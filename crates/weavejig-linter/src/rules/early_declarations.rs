@@ -122,10 +122,25 @@ fn local_variables(root: &SyntaxNode) -> impl Iterator<Item = (SyntaxNode, Synta
         })
 }
 
+/// The local variable that an assignment, or an increment, is for.
+fn assigned_local(types: &Types, effect: &SyntaxNode) -> Option<SyntaxNode> {
+    let target = effect.children().next().filter(|target| {
+        matches!(effect.kind(), ASSIGN_EXPR | PREFIX_EXPR | POSTFIX_EXPR)
+            && target.kind() == NAME_EXPR
+    })?;
+    let declared = types.variable(&target, &ast::name_text(&target))?.node?;
+    let is_local = declared
+        .parent()
+        .is_some_and(|parent| parent.kind() == LOCAL_VAR_DECL);
+    is_local.then_some(declared)
+}
+
 /// Whether a value may be another one, or have another effect, when it is
-/// asked for later.
+/// asked for later. What it does to local variables does not count.
 fn is_bound_to_its_place(types: &Types, value: &SyntaxNode) -> bool {
-    value.descendants().any(|part| has_effect(types, &part))
+    value
+        .descendants()
+        .any(|part| has_effect(types, &part) && assigned_local(types, &part).is_none())
 }
 
 // --- PrematureDeclaration ----------------------------------------------------
@@ -140,19 +155,6 @@ static PREMATURE_META: RuleMeta = RuleMeta::new(
 )
 .pmd("codestyle", "PrematureDeclaration")
 .opt_in();
-
-/// The local variable that an assignment, or an increment, is for.
-fn assigned_local(types: &Types, effect: &SyntaxNode) -> Option<SyntaxNode> {
-    let target = effect.children().next().filter(|target| {
-        matches!(effect.kind(), ASSIGN_EXPR | PREFIX_EXPR | POSTFIX_EXPR)
-            && target.kind() == NAME_EXPR
-    })?;
-    let declared = types.variable(&target, &ast::name_text(&target))?.node?;
-    let is_local = declared
-        .parent()
-        .is_some_and(|parent| parent.kind() == LOCAL_VAR_DECL);
-    is_local.then_some(declared)
-}
 
 /// Whether an effect may change a value that is made of `variables`.
 fn may_change(types: &Types, effect: &SyntaxNode, variables: &[SyntaxNode]) -> bool {
@@ -256,17 +258,17 @@ static DISTANCE_META: RuleMeta = RuleMeta::new(
 }]);
 
 /// The number of statements from the one that declares a variable to its
-/// first use; none if there are only declarations in between.
+/// first use. The declarations that come right after it do not count.
 fn distance(events: &Events, statement: &SyntaxNode, variable: &SyntaxNode) -> Option<usize> {
     let statements = events.lists.get(&statement.parent()?)?;
     let first_use = events.first_use(variable)?.text_range().start();
     let declared = index_at(statements, statement.text_range().start());
     let used = index_at(statements, first_use);
-    let only_declarations = statements
+    let first_other = statements
         .get(declared..used)?
         .iter()
-        .all(|statement| statement.kind() == LOCAL_VAR_DECL);
-    (!only_declarations).then_some(used - declared)
+        .position(|statement| statement.kind() != LOCAL_VAR_DECL)?;
+    Some(used - declared - first_other + 1)
 }
 
 impl Rule for VariableDeclarationUsageDistancePmd {
