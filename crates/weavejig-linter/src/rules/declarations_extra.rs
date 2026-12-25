@@ -983,17 +983,6 @@ static SEALED_META: RuleMeta = RuleMeta::new(
 .checkstyle("SealedShouldHavePermitsList")
 .opt_in();
 
-/// The `sealed` of a declaration; in `non-sealed`, the word follows a `-`.
-fn sealed_modifier(node: &SyntaxNode) -> Option<SyntaxToken> {
-    ast::tokens(&ast::modifiers(node)?).find(|token| {
-        token.kind() == IDENT
-            && token.text() == "sealed"
-            && token
-                .prev_token()
-                .is_none_or(|before| before.kind() != MINUS)
-    })
-}
-
 impl Rule for SealedShouldHavePermitsList {
     fn meta(&self) -> &'static RuleMeta {
         &SEALED_META
@@ -1005,7 +994,7 @@ impl Rule for SealedShouldHavePermitsList {
         {
             return;
         }
-        if sealed_modifier(node).is_some() {
+        if ast::sealed_modifier(node).is_some() {
             // Reported where the declaration starts, as Checkstyle has it.
             let at = first_token(node).map_or(node.text_range(), |token| token.text_range());
             out.push(Diagnostic::new(

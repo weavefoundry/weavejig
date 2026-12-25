@@ -4,7 +4,7 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Types, as far as one file knows them -----------------------------------
 
@@ -1882,19 +1882,6 @@ impl Rule for UseNotifyAllInsteadOfNotify {
     }
 }
 
-/// `java.text.Format` and the classes of the JDK that extend it.
-const FORMATS: [&str; 9] = [
-    "java.text.Format",
-    "java.text.DateFormat",
-    "java.text.SimpleDateFormat",
-    "java.text.NumberFormat",
-    "java.text.DecimalFormat",
-    "java.text.CompactNumberFormat",
-    "java.text.ChoiceFormat",
-    "java.text.MessageFormat",
-    "java.text.ListFormat",
-];
-
 /// A `SimpleDateFormat` keeps the date it is working on in fields of its
 /// own. Shared by a static field and used by two threads at once, it gives
 /// one the other's answer.
@@ -1912,28 +1899,21 @@ static UNSYNCHRONIZED_FORMATTER_META: RuleMeta = RuleMeta::new(
     help: "accept the use of a formatter in a method that is `static synchronized`",
 }]);
 
-/// The static field an expression names: `f`, `this.f` or `Type.f`, with
-/// the field declared in this file.
-fn static_field(ctx: &Context<'_>, expr: &SyntaxNode) -> Option<scope::Declared> {
-    let expr = ast::unparenthesized(expr);
-    let other_class = || {
-        let class = ast::receiver(&expr).filter(|class| class.kind() == NAME_EXPR)?;
-        let name = ast::tokens(&expr)
-            .filter(|token| token.kind() == IDENT)
-            .last()?;
-        scope::field(ctx.type_named(&ast::name_text(&class))?, name.text())
+/// Whether an expression names a static field of this file whose type is a
+/// `java.text.Format`.
+fn is_static_formatter(ctx: &Context<'_>, expr: &SyntaxNode) -> bool {
+    let types = ctx.types();
+    let Some(field) = types.referenced(expr).filter(|field| field.is_field) else {
+        return false;
     };
-    let field = field_named(&expr)
-        .or_else(|| {
-            (expr.kind() == NAME_EXPR)
-                .then(|| inherited_field(&expr))
-                .flatten()
-        })
-        .or_else(other_class)?;
-    let declaration = field.node.parent()?;
-    let is_static = ast::has_modifier(&declaration, STATIC_KW)
-        || ast::owner(&declaration).is_some_and(|owner| ast::is_interface(&owner));
-    is_static.then_some(field)
+    let is_static = field
+        .node
+        .and_then(|declarator| declarator.parent())
+        .is_some_and(|declaration| {
+            ast::has_modifier(&declaration, STATIC_KW)
+                || ast::owner(&declaration).is_some_and(|owner| ast::is_interface(&owner))
+        });
+    is_static && types.is_a(&field.ty, "java.text.Format")
 }
 
 impl Rule for UnsynchronizedStaticFormatter {
@@ -1952,10 +1932,7 @@ impl Rule for UnsynchronizedStaticFormatter {
         if !matches!(used.kind(), NAME_EXPR | FIELD_ACCESS) {
             return;
         }
-        let is_formatter = static_field(ctx, &used)
-            .and_then(|field| scope::declared_type_text(&field))
-            .is_some_and(|ty| is_a(ctx, &ty, &[&FORMATS]));
-        if !is_formatter {
+        if !is_static_formatter(ctx, &used) {
             return;
         }
         // While a class is initialized, one thread at a time has it.
@@ -1986,6 +1963,104 @@ impl Rule for UnsynchronizedStaticFormatter {
                 format!(
                     "`{written}` is shared by all threads and is not thread safe; use it inside `synchronized ({written})`"
                 ),
+            ));
+        }
+    }
+}
+
+/// A `Calendar` works out years, weeks and time zones. To know what time it
+/// is, `new Date()` or `System.currentTimeMillis()` will do.
+pub(crate) struct AvoidCalendarDateCreation;
+
+static CALENDAR_META: RuleMeta = RuleMeta::new(
+    "avoid-calendar-date-creation",
+    "a `Calendar` should not be made only to ask for the current time",
+)
+.pmd("performance", "AvoidCalendarDateCreation")
+.opt_in();
+
+/// Whether an expression makes a `Calendar` for now: `getInstance()` or
+/// `new GregorianCalendar()`.
+fn makes_calendar(ctx: &Context<'_>, expr: &SyntaxNode) -> bool {
+    let expr = ast::unparenthesized(expr);
+    let types = ctx.types();
+    match expr.kind() {
+        NEW_EXPR => {
+            new_arguments(&expr).is_empty()
+                && ast::declared_type(&expr)
+                    .is_some_and(|ty| types.written(&ty).is_class("java.util.GregorianCalendar"))
+        }
+        METHOD_CALL => ast::call(&expr).is_some_and(|(name, args)| {
+            name.text() == "getInstance"
+                && ast::arguments(&args).is_empty()
+                && ast::receiver(&expr)
+                    .and_then(|class| types.class_named(&class))
+                    .is_some_and(|class| types.is_a(&class, "java.util.Calendar"))
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a local variable holds the calendar it is initialized with as it
+/// was made: nothing is set or added.
+fn is_untouched_calendar(ctx: &Context<'_>, variable: &SyntaxNode) -> bool {
+    let is_made = variable
+        .children()
+        .next()
+        .is_some_and(|value| makes_calendar(ctx, &value));
+    let Some(scope) = usages::scope_of(variable).filter(|_| is_made) else {
+        return false;
+    };
+    usages::uses(&scope, variable).iter().all(|usage| {
+        let mut value = usage.clone();
+        while let Some(parent) = value.parent().filter(|parent| parent.kind() == PAREN_EXPR) {
+            value = parent;
+        }
+        let call = value
+            .parent()
+            .filter(|call| ast::receiver(call).as_ref() == Some(&value));
+        call.and_then(|call| ast::call(&call))
+            .is_none_or(|(name, _)| {
+                let name = name.text();
+                !name.starts_with("set") && !matches!(name, "add" | "clear" | "roll")
+            })
+    })
+}
+
+impl Rule for AvoidCalendarDateCreation {
+    fn meta(&self) -> &'static RuleMeta {
+        &CALENDAR_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let (Some((name, args)), Some(receiver)) = (ast::call(node), ast::receiver(node)) else {
+            return;
+        };
+        if !matches!(name.text(), "getTime" | "getTimeInMillis")
+            || !ast::arguments(&args).is_empty()
+        {
+            return;
+        }
+        let made_here = makes_calendar(ctx, &receiver)
+            || ast::unparenthesized(&receiver).kind() == NAME_EXPR
+                && ctx
+                    .types()
+                    .referenced(&receiver)
+                    .filter(|variable| !variable.is_field)
+                    .and_then(|variable| variable.node)
+                    .is_some_and(|variable| {
+                        variable.kind() == VARIABLE_DECLARATOR
+                            && is_untouched_calendar(ctx, &variable)
+                    });
+        if made_here {
+            let better = match name.text() {
+                "getTime" => "new Date()",
+                _ => "System.currentTimeMillis()",
+            };
+            out.push(Diagnostic::new(
+                &CALENDAR_META,
+                node.text_range(),
+                format!("a `Calendar` is a lot to make for the current time; `{better}` will do"),
             ));
         }
     }

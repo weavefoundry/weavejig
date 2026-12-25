@@ -30,6 +30,17 @@ pub(crate) fn has_modifier(node: &SyntaxNode, kind: SyntaxKind) -> bool {
     modifier(node, kind).is_some()
 }
 
+/// The `sealed` of a declaration; in `non-sealed`, the word follows a `-`.
+pub(crate) fn sealed_modifier(node: &SyntaxNode) -> Option<SyntaxToken> {
+    tokens(&modifiers(node)?).find(|token| {
+        token.kind() == IDENT
+            && token.text() == "sealed"
+            && token
+                .prev_token()
+                .is_none_or(|before| before.kind() != MINUS)
+    })
+}
+
 /// The annotations of a declaration, parameter or variable.
 pub(crate) fn annotations(node: &SyntaxNode) -> Vec<SyntaxNode> {
     modifiers(node)

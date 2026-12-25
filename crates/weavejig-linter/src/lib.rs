@@ -22,6 +22,7 @@ mod rules;
 mod ruleset;
 mod scope;
 mod suppress;
+mod types;
 mod usages;
 
 use weavejig_syntax::{LineIndex, NodeOrToken, SyntaxNode, SyntaxToken, TextRange, WalkEvent};
