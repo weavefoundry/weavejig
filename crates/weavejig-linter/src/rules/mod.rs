@@ -5,6 +5,7 @@
 //! [`Rule`](crate::Rule) and a `static META`, then list it in [`ALL`].
 
 mod annotation_location;
+mod annotation_same_line;
 mod annotation_style;
 mod array_type_style;
 mod assignments;
@@ -43,6 +44,7 @@ mod google_naming;
 mod hidden_field;
 mod hide_utility_class_constructor;
 mod illegal_import;
+mod illegal_symbol;
 mod illegal_token_text;
 mod illegal_type;
 mod import_control;
@@ -59,6 +61,7 @@ mod javadoc_tags;
 mod javadoc_type;
 mod jdk_usage;
 mod junit;
+mod line_ending;
 mod line_length;
 mod literal_use;
 mod literals;
@@ -92,6 +95,7 @@ mod parameter_number;
 mod patterns;
 mod permits_clause;
 mod private_fields;
+mod qualified_types;
 mod record_accessors;
 mod redundant_import;
 mod redundant_modifier;
@@ -112,6 +116,7 @@ mod text_block_format;
 mod this_usage;
 mod todo_comment;
 mod trailing_comment;
+mod type_body_padding;
 mod uncommented_empty;
 mod unnamed_resource;
 mod unnecessary;
@@ -141,6 +146,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &class_design::AbstractClassWithoutAnyMethod,
     &operators::AddEmptyString,
     &annotation_location::AnnotationLocation,
+    &annotation_same_line::AnnotationOnSameLine,
     &annotation_style::AnnotationUseStyle,
     &sizes::AnonInnerLength,
     &strings::AppendCharacterWithChar,
@@ -289,6 +295,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &naming::IllegalIdentifierName,
     &illegal_import::IllegalImport,
     &illegal_type::IllegalInstantiation,
+    &illegal_symbol::IllegalSymbol,
     &statements_extra::IllegalThrows,
     &statements_extra::IllegalToken,
     &illegal_token_text::IllegalTokenText,
@@ -329,6 +336,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &sizes::LambdaBodyLength,
     &naming::LAMBDA_PARAMETER_NAME,
     &braces::LeftCurly,
+    &line_ending::LineEnding,
     &line_length::LineLength,
     &names::LinguisticNaming,
     &comparisons::LiteralsFirstInComparisons,
@@ -478,6 +486,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &metrics::TooManyMethods,
     &metrics::TooManyStaticImports,
     &trailing_comment::TrailingComment,
+    &type_body_padding::TypeBodyPadding,
     &naming::TYPE_NAME,
     &class_design::TypeNameMismatch,
     &naming_conventions::TypeParameterNamingConventions,
@@ -495,6 +504,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &class_design::UnnecessaryConstructor,
     &needless::UnnecessaryConversionTemporary,
     &unnecessary_qualifier::UnnecessaryFullyQualifiedName,
+    &qualified_types::UnnecessaryFullyQualifiedType,
     &unnecessary_import::UnnecessaryImport,
     &unnecessary_modifier::UnnecessaryModifier,
     &patterns::UnnecessaryNullCheckWithInstanceOf,

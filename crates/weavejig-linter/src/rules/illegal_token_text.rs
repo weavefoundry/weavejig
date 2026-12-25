@@ -41,7 +41,7 @@ static META: RuleMeta = RuleMeta::new(
 ]);
 
 /// What the `tokens` option calls a token, and the text it is matched by.
-fn classify(token: &SyntaxToken) -> Option<(&'static str, &str)> {
+pub(super) fn classify(token: &SyntaxToken) -> Option<(&'static str, &str)> {
     let text = token.text();
     let ends_with = |suffixes: [char; 2]| text.ends_with(suffixes);
     Some(match token.kind() {

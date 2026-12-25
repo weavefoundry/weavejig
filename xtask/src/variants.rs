@@ -40,6 +40,13 @@ pub const CHECKSTYLE: &[Variant] = &[
         "AbbreviationAsWordInName",
         &[("tokens", "CLASS_DEF,METHOD_DEF")],
     ),
+    (
+        "AnnotationOnSameLine",
+        &[(
+            "tokens",
+            "ANNOTATION_DEF,PARAMETER_DEF,ANNOTATION_FIELD_DEF,TYPECAST,LITERAL_THROWS,IMPLEMENTS_CLAUSE,TYPE_ARGUMENT,LITERAL_NEW,DOT",
+        )],
+    ),
     ("AnonInnerLength", &[("max", "5")]),
     ("ArrayTypeStyle", &[("javaStyle", "false")]),
     (
@@ -266,6 +273,16 @@ pub const CHECKSTYLE: &[Variant] = &[
         )],
     ),
     (
+        "IllegalSymbol",
+        &[
+            (
+                "tokens",
+                "COMMENT_CONTENT,STRING_LITERAL,CHAR_LITERAL,TEXT_BLOCK_CONTENT,IDENT",
+            ),
+            ("symbolCodes", "0x0080-0x10FFFF"),
+        ],
+    ),
+    (
         "IllegalTokenText",
         &[
             ("tokens", "STRING_LITERAL,CHAR_LITERAL"),
@@ -374,6 +391,8 @@ pub const CHECKSTYLE: &[Variant] = &[
     ("JavadocVariable", &[("tokens", "VARIABLE_DEF")]),
     ("LambdaBodyLength", &[("max", "3")]),
     ("LambdaParameterName", &[("format", "^[a-z]$")]),
+    ("LineEnding", &[("lineEnding", "crlf")]),
+    ("LineEnding", &[("lineEnding", "cr")]),
     ("LineLength", &[("max", "120")]),
     (
         "LineLength",
@@ -700,6 +719,12 @@ pub const CHECKSTYLE: &[Variant] = &[
         &[("max", "1"), ("ignorePrivateMethods", "false")],
     ),
     ("TodoComment", &[("format", "(TODO)|(FIXME)")]),
+    ("TypeBodyPadding", &[("allowEmpty", "false")]),
+    ("TypeBodyPadding", &[("atStartOfBody", "false")]),
+    ("TypeBodyPadding", &[("atEndOfBody", "false")]),
+    ("TypeBodyPadding", &[("skipInner", "false")]),
+    ("TypeBodyPadding", &[("skipLocal", "false")]),
+    ("TypeBodyPadding", &[("tokens", "INTERFACE_DEF,ENUM_DEF")]),
     (
         "TypeName",
         &[("applyToPublic", "false"), ("format", "^[A-Z][a-z]*$")],

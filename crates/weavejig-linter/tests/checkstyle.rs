@@ -378,3 +378,106 @@ fn unused_private_field_checkstyle() {
     )];
     assert_eq!(lines_with(rule, &annotations, text), [2, 4, 5, 7]);
 }
+
+#[test]
+fn unnecessary_fully_qualified_type() {
+    let rule = "unnecessary-fully-qualified-type";
+    let text = "import java.util.Map;
+import java.sql.*;
+class C extends a.Base {
+  java.util.Map a;
+  java.util.Date b;
+  a.File c; b.File d;
+  a.Path e; Path f;
+  java.lang.Long g; Long h;
+  java.util.Map.Entry i;
+  Object j = a.Type.class;
+  a.C k;
+  Set<a.Item> l;
+  Set<? extends a.Item> m;
+}
+";
+    assert_eq!(lines(rule, text), [3, 4, 8, 12]);
+}
+
+#[test]
+fn annotation_on_same_line() {
+    let text = "class C {
+  @A int a;
+  @A
+  @B
+  int b;
+  public @A // why
+  int c;
+  @A static
+  int d;
+  void m(@A
+      int e) { }
+}
+";
+    assert_eq!(lines("annotation-on-same-line", text), [3, 4, 6, 8]);
+    let parameters = [("tokens", RawValue::List(vec!["parameter".into()]))];
+    assert_eq!(
+        lines_with("annotation-on-same-line", &parameters, text),
+        [10]
+    );
+    assert_eq!(
+        fixed("annotation-on-same-line", text),
+        text.replace("@A\n  @B\n  int", "@A @B int")
+    );
+}
+
+#[test]
+fn type_body_padding() {
+    let text = "class C {
+  int a;
+  class D {
+    int b;
+  }
+}
+class E { }
+class F { int c; }
+";
+    assert_eq!(lines("type-body-padding", text), [1, 6, 8, 8]);
+    let inner = [("skip-inner", RawValue::Bool(false))];
+    assert_eq!(
+        lines_with("type-body-padding", &inner, text),
+        [1, 3, 5, 6, 8, 8]
+    );
+    let empty = [
+        ("allow-empty", RawValue::Bool(false)),
+        ("at-end-of-body", RawValue::Bool(false)),
+    ];
+    assert_eq!(lines_with("type-body-padding", &empty, text), [1, 7, 8]);
+    assert_eq!(
+        fixed("type-body-padding", "class C {\r\n  int a;\r\n}\r\n"),
+        "class C {\r\n\r\n  int a;\r\n\r\n}\r\n"
+    );
+}
+
+#[test]
+fn illegal_symbol() {
+    let text = "// a → b → c
+class C { String s = \"✅\"; } // \\u2192
+/* a
+  ✅ */
+";
+    assert_eq!(lines("illegal-symbol", text), [1, 3]);
+    let strings = [
+        ("tokens", RawValue::List(vec!["string-literal".into()])),
+        ("symbol-codes", RawValue::List(vec!["U+2705".into()])),
+    ];
+    assert_eq!(lines_with("illegal-symbol", &strings, text), [2]);
+}
+
+#[test]
+fn line_ending() {
+    let text = "class C {\r\n  int a;\r  int b;\n}\n";
+    assert_eq!(lines("line-ending", text), [1, 2]);
+    assert_eq!(
+        fixed("line-ending", text),
+        "class C {\n  int a;\n  int b;\n}\n"
+    );
+    let crlf = [("line-ending", RawValue::Str("crlf".into()))];
+    assert_eq!(lines_with("line-ending", &crlf, text), [2, 3, 4]);
+}
