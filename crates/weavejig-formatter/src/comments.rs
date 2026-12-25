@@ -8,7 +8,9 @@
 
 use std::collections::HashMap;
 
-use weavejig_syntax::{SyntaxKind, SyntaxNode, TextSize};
+use weavejig_syntax::{SyntaxKind, SyntaxNode, SyntaxToken, TextSize, first_token};
+
+use crate::imports::DOCUMENTED;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Comment {
@@ -20,6 +22,11 @@ pub(crate) struct Comment {
     /// Starts a line in the source, but code follows it there: `/* a */ b`.
     /// It only has to start a line if what it is part of does not fit on one.
     pub(crate) before_code: bool,
+    /// Several `///` lines that document the declaration after them.
+    pub(crate) is_markdown: bool,
+    /// `/// text` at the end of a line that does not end a statement. It is
+    /// moved to a line of its own, but documents nothing.
+    after_code: bool,
 }
 
 impl Comment {
@@ -30,6 +37,18 @@ impl Comment {
 
     pub(crate) fn is_javadoc(&self) -> bool {
         self.text.starts_with("/**") && self.text.len() > 4
+    }
+
+    /// Whether this is Javadoc of either kind, or is taken for it: any
+    /// comment that starts with `///` is.
+    pub(crate) fn documents(&self) -> bool {
+        self.is_javadoc() || self.text.starts_with("///")
+    }
+
+    /// Whether this is `/// text`, which belongs to what comes after it even
+    /// at the end of a line.
+    fn leads(&self) -> bool {
+        self.text.starts_with("/// ")
     }
 
     /// Whether this names the argument after it: `/* name= */ value`. Any
@@ -104,17 +123,27 @@ impl Comments {
                         is_line: kind == SyntaxKind::LINE_COMMENT,
                         newlines_before: newlines,
                         before_code: false,
+                        is_markdown: false,
+                        after_code: false,
                     });
                     newlines = 0;
                 }
                 _ => {
                     let start = current.text_range().start();
+                    let documented =
+                        pending.iter().any(Comment::documents) && is_documented(&current);
+                    if documented {
+                        comments.attach_markdown(previous, &mut pending);
+                    }
                     comments.attach_to_previous(previous, &mut pending, &mut newlines);
                     if !pending.is_empty() || newlines > 0 {
                         let trivia = comments.tokens.entry(start).or_default();
                         trivia.leading = std::mem::take(&mut pending);
                         trivia.newlines_before = newlines;
                         note_comments_before_code(trivia);
+                        if documented {
+                            join_markdown(&mut trivia.leading);
+                        }
                     }
                     previous = Some((start, current.kind()));
                     newlines = 0;
@@ -127,6 +156,32 @@ impl Comments {
         comments.attach_to_previous(previous, &mut pending, &mut 1);
         comments.at_end = pending;
         comments
+    }
+
+    /// Moves the `///` lines that start on the line of a closing brace to that
+    /// brace, and marks others that follow code. `pending` comes before a
+    /// declaration.
+    fn attach_markdown(
+        &mut self,
+        previous: Option<(TextSize, SyntaxKind)>,
+        pending: &mut Vec<Comment>,
+    ) {
+        let Some((start, kind)) = previous.filter(|(_, kind)| *kind != SyntaxKind::SEMI) else {
+            return;
+        };
+        if pending[0].newlines_before > 0 || !pending[0].leads() {
+            return;
+        }
+        pending[0].newlines_before = 1;
+        pending[0].after_code = true;
+        if kind == SyntaxKind::R_BRACE {
+            let length = pending
+                .iter()
+                .take_while(|c| c.newlines_before == 1 && c.leads())
+                .count();
+            let trivia = self.tokens.entry(start).or_default();
+            trivia.trailing = pending.drain(..length).collect();
+        }
     }
 
     /// Moves the comments at the front of `pending` that belong to the token
@@ -142,6 +197,9 @@ impl Comments {
             return;
         };
         let count = count_trailing(kind, pending, *newlines_after);
+        if let Some(next) = pending.get_mut(count).filter(|next| next.leads()) {
+            next.newlines_before = next.newlines_before.max(1);
+        }
         if count == 0 {
             return;
         }
@@ -157,6 +215,43 @@ impl Comments {
         } else {
             trivia.trailing = trailing;
         }
+    }
+}
+
+/// Whether a token starts a declaration that can have Javadoc.
+fn is_documented(token: &SyntaxToken) -> bool {
+    token
+        .parent_ancestors()
+        .take_while(|node| first_token(node).as_ref() == Some(token))
+        .any(|node| DOCUMENTED.contains(&node.kind()))
+}
+
+/// Makes one comment of the last `///` lines that follow each other, if
+/// there is no `/** ... */` after them.
+fn join_markdown(comments: &mut Vec<Comment>) {
+    let Some(last) = comments.iter().rposition(Comment::documents) else {
+        return;
+    };
+    if !comments[last].is_line {
+        return;
+    }
+    let mut start = last;
+    while start > 0
+        && comments[start].newlines_before == 1
+        && comments[start - 1].is_line
+        && comments[start - 1].documents()
+    {
+        start -= 1;
+    }
+    if comments[start].after_code {
+        return;
+    }
+    let lines: Vec<Comment> = comments.drain(start + 1..=last).collect();
+    let joined = &mut comments[start];
+    joined.is_markdown = true;
+    for line in lines {
+        joined.text.push('\n');
+        joined.text.push_str(&line.text);
     }
 }
 
@@ -184,10 +279,10 @@ fn note_comments_before_code(trivia: &mut TokenTrivia) {
 fn count_trailing(previous: SyntaxKind, pending: &[Comment], newlines_after: u32) -> usize {
     let same_line = pending
         .iter()
-        .take_while(|c| c.newlines_before == 0 && !c.names_argument())
+        .take_while(|c| c.newlines_before == 0 && !c.names_argument() && !c.leads())
         .count();
     let line_ends = match pending.get(same_line) {
-        Some(next) => next.newlines_before > 0,
+        Some(next) => next.newlines_before > 0 || next.leads(),
         None => newlines_after > 0,
     };
     if line_ends {

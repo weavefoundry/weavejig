@@ -54,7 +54,7 @@ const DECLARES_NAMES: [SyntaxKind; 15] = [
 ];
 
 /// Declarations whose Javadoc google-java-format reads for references.
-const DOCUMENTED: [SyntaxKind; 11] = [
+pub(crate) const DOCUMENTED: [SyntaxKind; 11] = [
     PACKAGE_DECL,
     MODULE_DECL,
     CLASS_DECL,
@@ -170,11 +170,30 @@ fn javadoc_names(root: &SyntaxNode, names: &mut HashSet<String>) {
         .filter(|node| DOCUMENTED.contains(&node.kind()))
     {
         let mut token = first_token(&node).and_then(|first| first.prev_token());
+        // The lines of a comment in Markdown, last first, which documents
+        // the declaration if no other Javadoc comes after it.
+        let mut markdown: Vec<SyntaxToken> = Vec::new();
+        let mut found = false;
         while let Some(trivia) = token.filter(|token| token.kind().is_trivia()) {
             if trivia.kind() == BLOCK_COMMENT && is_javadoc(trivia.text()) {
                 references(trivia.text(), names);
+                found = true;
+            } else if trivia.kind() == LINE_COMMENT && trivia.text().starts_with("///") {
+                markdown.push(trivia.clone());
+            }
+            let run_ends = !matches!(trivia.kind(), LINE_COMMENT if trivia.text().starts_with("///"))
+                && !(trivia.kind() == WHITESPACE && trivia.text().matches('\n').count() < 2);
+            if run_ends && !markdown.is_empty() {
+                if !found {
+                    markdown_references(&markdown, names);
+                }
+                found = true;
+                markdown.clear();
             }
             token = trivia.prev_token();
+        }
+        if !found && !markdown.is_empty() {
+            markdown_references(&markdown, names);
         }
     }
 }
@@ -195,12 +214,18 @@ fn references(comment: &str, names: &mut HashSet<String>) {
         })
         .collect();
     for line in &lines {
-        for tag in ["@see", "@throws", "@exception"] {
+        for tag in ["@see", "@throws", "@exception", "@uses", "@provides"] {
             if let Some(rest) = line.strip_prefix(tag)
                 && rest.starts_with(char::is_whitespace)
             {
                 reference(rest, names);
             }
+        }
+        // `@serialField name Type`.
+        if let Some(rest) = line.strip_prefix("@serialField ")
+            && let Some((_, ty)) = rest.trim_start().split_once(char::is_whitespace)
+        {
+            reference(ty, names);
         }
     }
     let text = lines.join("\n");
@@ -211,34 +236,130 @@ fn references(comment: &str, names: &mut HashSet<String>) {
             .find(|c: char| !c.is_ascii_alphabetic())
             .unwrap_or(rest.len());
         let (tag, after) = rest.split_at(tag_end);
-        if matches!(tag, "link" | "linkplain" | "value") && after.starts_with(char::is_whitespace) {
+        if matches!(tag, "link" | "linkplain" | "value" | "inheritDoc")
+            && after.starts_with(char::is_whitespace)
+        {
             reference(after, names);
         }
     }
+}
+
+/// Adds the names that a comment of `///` lines, given last to first, refers
+/// to: like in other Javadoc, and in links such as `[Foo#bar(Baz)]`,
+/// `[text][Foo]` and `[Foo][]`.
+fn markdown_references(lines: &[SyntaxToken], names: &mut HashSet<String>) {
+    let text: Vec<&str> = lines
+        .iter()
+        .rev()
+        .map(|line| line.text().trim_start_matches('/'))
+        .collect();
+    let text = text.join("\n");
+    references(&text, names);
+
+    let mut in_fence = false;
+    let mut prose = String::new();
+    for line in text.lines() {
+        let is_fence = line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~");
+        if !is_fence && !in_fence {
+            prose.push_str(line);
+        }
+        prose.push('\n');
+        in_fence ^= is_fence;
+    }
+    // Where each `[` that is open is; `None` for the one of an image.
+    let mut open: Vec<Option<usize>> = Vec::new();
+    let mut at = 0;
+    while let Some(c) = prose[at..].chars().next() {
+        let rest = &prose[at..];
+        at += c.len_utf8();
+        match c {
+            '\\' => at += prose[at..].chars().next().map_or(0, char::len_utf8),
+            '`' => {
+                let marks = rest.len() - rest.trim_start_matches('`').len();
+                at += marks - 1;
+                at += crate::javadoc::code_span(rest).map_or(0, |end| end - marks);
+            }
+            '{' if rest.starts_with("{@") => at += rest.find('}').unwrap_or(0),
+            '[' => open.push((!prose[..at - 1].ends_with('!')).then_some(at)),
+            ']' => {
+                let Some(Some(start)) = open.pop() else {
+                    continue;
+                };
+                let after = &prose[at..];
+                // `[text](target)`, or `[text][reference]`: the brackets
+                // after it are the ones that count.
+                let has_target = after
+                    .strip_prefix('(')
+                    .and_then(|after| after.split_once(')'))
+                    .is_some_and(|(target, _)| is_link_target(target))
+                    || after.starts_with('[') && !after.starts_with("[]");
+                let target = prose[start..at - 1].trim();
+                let is_name = !target.contains(|c: char| c.is_whitespace() || c == '`')
+                    || target.contains('(');
+                if !has_target && is_name && !after.starts_with(':') {
+                    reference(target, names);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether this is what goes between the parentheses of a Markdown link: an
+/// address, and perhaps a title.
+fn is_link_target(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with('<')
+        || text
+            .split_once(char::is_whitespace)
+            .is_none_or(|(_, title)| title.trim_start().starts_with(['"', '\'', '(']))
 }
 
 /// Adds the names a Javadoc reference such as `Foo.Bar#baz(Qux, int)` at
 /// the start of `text` begins with.
 fn reference(text: &str, names: &mut HashSet<String>) {
     let text = text.trim_start();
-    let end = text
-        .find(|c: char| c.is_whitespace() || c == '}' || c == '(')
-        .unwrap_or(text.len());
-    names.extend(leading_identifier(&text[..end]));
-    if let Some(params) = text[end..].strip_prefix('(') {
-        let params = &params[..params.find(')').unwrap_or(params.len())];
-        for param in params.split(',') {
-            names.extend(leading_identifier(param.trim_start()));
+    // `@see <a href="...">` and `@see "A book"` refer to nothing here.
+    if text.starts_with(['<', '"']) {
+        return;
+    }
+    // Spaces are part of it only between brackets.
+    let mut depth = 0usize;
+    // What comes before the current character, spaces aside.
+    let mut previous = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' if depth <= 1 => return,
+            ')' | '>' => depth = depth.saturating_sub(1),
+            '}' => return,
+            _ if c.is_whitespace() => {
+                if depth == 0 {
+                    return;
+                }
+                continue;
+            }
+            _ => {}
         }
+        let starts_name = !matches!(previous, Some('.' | '#' | ':'))
+            && !previous.is_some_and(is_name_part)
+            && !c.is_ascii_digit();
+        if is_name_part(c) {
+            let mut end = at + c.len_utf8();
+            while let Some((next, c)) = chars.next_if(|(_, c)| is_name_part(*c)) {
+                end = next + c.len_utf8();
+            }
+            if starts_name {
+                names.insert(text[at..end].to_string());
+            }
+        }
+        previous = Some(c);
     }
 }
 
-fn leading_identifier(text: &str) -> Option<String> {
-    let end = text
-        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-        .unwrap_or(text.len());
-    let name = &text[..end];
-    (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit())).then(|| name.to_string())
+fn is_name_part(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
 }
 
 /// An import declaration and the comments that travel with it.
