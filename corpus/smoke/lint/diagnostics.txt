@@ -39070,14 +39070,12 @@ javadoc/AsterisksMore.java:55:7: google-non-constant-field-name
 javadoc/AsterisksMore.java:55:7: short-variable
 javadoc/AsterisksMore.java:55:7: visibility-modifier
 javadoc/AsterisksMore.java:57:6: javadoc-paragraph
-javadoc/AsterisksMore.java:57:6: javadoc-utilizing-trailing-space
 javadoc/AsterisksMore.java:60:3: indentation
 javadoc/AsterisksMore.java:60:7: comment-default-access-modifier
 javadoc/AsterisksMore.java:60:7: google-non-constant-field-name
 javadoc/AsterisksMore.java:60:7: short-variable
 javadoc/AsterisksMore.java:60:7: visibility-modifier
 javadoc/AsterisksMore.java:62:3: summary-javadoc
-javadoc/AsterisksMore.java:62:6: javadoc-utilizing-trailing-space
 javadoc/AsterisksMore.java:63:4: javadoc-missing-leading-asterisk
 javadoc/AsterisksMore.java:64:7: javadoc-end-comment-delimiter
 javadoc/AsterisksMore.java:65:3: indentation

@@ -793,6 +793,7 @@ fn javadoc_utilizing_trailing_space() {
     assert_eq!(report(" * <p>a\n * b"), []);
     assert_eq!(report(" * @param a\n *     b"), []);
     assert_eq!(report(" * @param a b\n *     c"), [2]);
+    assert_eq!(report(" * {@code <!--}.\n * a\n * b"), [3]);
     // Lines that are too long, unless they cannot be broken.
     assert_eq!(report(" * a line with one character more"), [2]);
     assert_eq!(report(" * http://example.com/and/much/more"), []);
