@@ -45,8 +45,12 @@ Early development, with no release yet. Scores are from `cargo xtask score --set
 |---|---|
 | Parser | Java 25. Agrees with `javac` on all 29,419 files, and on all but 9 after one token of each is dropped, doubled or replaced. |
 | Formatter | All but 2 of 29,361 files come out identical to google-java-format 2.0.0, and the same after their whitespace is scrambled. Documentation comments in Markdown (`///`) are formatted too. |
-| Linter | Over 520 [rules](docs/rules.md), which mirror 236 of Checkstyle's 241 checks and 293 of PMD's 300 rules and take the same options. 99.99% of diagnostics match Checkstyle's, and 99.7% match PMD's. |
+| Linter | Over 520 [rules](docs/rules.md), which mirror 236 of Checkstyle's 241 checks and 293 of PMD's 300 rules and take the same options. 99.99% of diagnostics match Checkstyle's, and 99.7% match PMD's, apart from three PMD rules that [need JUnit](docs/scoring.md) to work. |
 | Command line | `check`, `format`, `rules`, `migrate`, and a language server; text, JSON, SARIF, GitHub and Checkstyle XML output. |
+
+The 7 held-out codebases, about 9,700 files, score nearly the same: 9,734 of 9,738 files are formatted identically, and 99.9% of diagnostics match Checkstyle's and 99.5% PMD's.
+
+On four cores, Kafka's 6,156 files take 1.7 seconds to check with the default rules, 20 with all of them, and 5.5 to format.
 
 ## Usage
 
