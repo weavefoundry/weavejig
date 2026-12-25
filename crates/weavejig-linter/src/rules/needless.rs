@@ -254,12 +254,10 @@ pub(super) fn is_jdk_class(ctx: &Context<'_>, written: &str) -> bool {
     if written.contains('.') {
         return in_jdk(written);
     }
-    let imported = ast::imports(ctx.root)
-        .into_iter()
-        .map(|(_, import)| import)
-        .find(|import| !import.is_static && import.simple_name() == Some(written));
+    let names = ast::names(ctx.root);
+    let imported = names.imported(written);
     match imported {
-        Some(import) => in_jdk(&import.name),
+        Some(import) => in_jdk(import),
         None => JDK_CLASSES
             .iter()
             .any(|qualified| classes::refers_to(ctx.root, written, qualified)),

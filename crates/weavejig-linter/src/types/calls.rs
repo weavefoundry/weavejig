@@ -173,6 +173,18 @@ impl Types {
     /// The methods called `name` of a type, its own before inherited ones;
     /// `new` for the constructors.
     pub(crate) fn methods(&self, ty: &Type, name: &str) -> Vec<Method> {
+        let question = (ty.clone(), name.to_string());
+        if let Some(known) = self.inherited.borrow().get(&question) {
+            return known.clone();
+        }
+        let methods = self.find_methods(ty, name);
+        self.inherited
+            .borrow_mut()
+            .insert(question, methods.clone());
+        methods
+    }
+
+    fn find_methods(&self, ty: &Type, name: &str) -> Vec<Method> {
         let mut methods: Vec<Method> = Vec::new();
         if let Type::Array(_) = ty {
             if name == "clone" {
@@ -223,6 +235,9 @@ impl Types {
                 None => return Vec::new(),
             },
         };
+        if declared.is_empty() {
+            return declared;
+        }
         let is_raw = self.is_raw(ty);
         let args = self.arguments_of(ty);
         declared
@@ -512,13 +527,9 @@ impl Types {
     /// their parameters depend on the call.
     pub(crate) fn resolve(&self, call: &SyntaxNode, with_bodies: bool) -> Option<Call> {
         let id = (key(call), with_bodies);
-        if let Some(known) = self.calls.borrow().get(&id) {
-            return known.clone();
-        }
-        self.calls.borrow_mut().insert(id, None);
-        let found = self.find_call(call, with_bodies, None);
-        self.calls.borrow_mut().insert(id, found.clone());
-        found
+        self.open.ask(&self.calls, self.memos(), id, None, || {
+            self.find_call(call, with_bodies, None)
+        })
     }
 
     /// The method that a call invokes, with what argument `index` says about

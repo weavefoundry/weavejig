@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node};
+use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -224,11 +224,34 @@ impl Rule for HiddenField {
         &META
     }
 
-    fn kinds(&self) -> &'static [SyntaxKind] {
-        &[LOCAL_VAR_DECL, PARAM, TYPE_PATTERN]
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let mut fields: HashSet<String> = HashSet::new();
+        let mut variables = Vec::new();
+        for node in ctx.root.descendants() {
+            if is_frame(&node) {
+                let frame = frame_of(&node);
+                fields.extend(frame.statics);
+                fields.extend(frame.instances);
+            } else if matches!(node.kind(), LOCAL_VAR_DECL | PARAM | TYPE_PATTERN) {
+                variables.push(node);
+            }
+        }
+        // Few variables have the name of any field.
+        let may_hide = |variable: &SyntaxNode| match variable.kind() {
+            LOCAL_VAR_DECL => variable
+                .children()
+                .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+                .any(|declarator| fields.contains(&ast::name_text(&declarator))),
+            _ => fields.contains(&ast::name_text(variable)),
+        };
+        for variable in variables.iter().filter(|variable| may_hide(variable)) {
+            self.check_variable(variable, ctx, out);
+        }
     }
+}
 
-    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+impl HiddenField {
+    fn check_variable(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Nothing declared in an interface is checked: its fields are
         // constants, which a variable is not mistaken for.
         if ast::enclosing_type(node).is_some_and(|ty| ast::is_interface(&ty)) {

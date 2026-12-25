@@ -478,9 +478,10 @@ fn is_static_name(site: &SyntaxNode, name: &str) -> bool {
     });
     let root = site.ancestors().last().unwrap_or_else(|| site.clone());
     in_enum
-        || ast::imports(&root)
+        || ast::names(&root)
+            .imports
             .iter()
-            .any(|(_, import)| import.is_static && import.simple_name() == Some(name))
+            .any(|import| import.is_static && import.simple_name() == Some(name))
 }
 
 /// Whether `expr` is a chain of names that starts at a type the file knows:

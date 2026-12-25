@@ -3,7 +3,7 @@
 //! from anywhere else, so one file is enough to tell.
 
 use std::cell::LazyCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use weavejig_syntax::{
     SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
@@ -368,35 +368,35 @@ static FIELD_META: RuleMeta = RuleMeta::new(
     },
 ]);
 
-/// Whether an annotation in the file names the member `name`, for a
-/// framework to find it by: with a string, as `@MethodSource("name")` and
+/// The members that annotations in the file name, for a framework to find
+/// them by: with a string, as `@MethodSource("name")` and
 /// `@FieldSource("Tests#name")` do, or, for those two of JUnit's, by saying
 /// nothing on a test of the same name.
-fn is_named_by_annotation(root: &SyntaxNode, name: &str) -> bool {
-    root.descendants()
-        .filter(|node| node.kind() == ANNOTATION)
-        .any(|annotation| {
-            let mut strings = annotation
-                .descendants_with_tokens()
-                .filter_map(|element| element.into_token())
-                .filter(|token| token.kind() == STRING_LITERAL)
-                .peekable();
-            if strings.peek().is_none() {
-                let source = ast::annotation_name(&annotation);
-                return matches!(
-                    classes::simple_name(&source),
-                    "MethodSource" | "FieldSource"
-                ) && annotation
-                    .parent()
-                    .and_then(|modifiers| modifiers.parent())
-                    .is_some_and(|test| ast::name_text(&test) == name);
-            }
-            strings.any(|token| {
-                let text = token.text().trim_matches('"');
-                let member = text.rsplit('#').next().unwrap_or(text);
-                member.split('(').next() == Some(name)
-            })
-        })
+fn named_by_annotations(root: &SyntaxNode) -> HashSet<String> {
+    let mut found = HashSet::new();
+    for annotation in root.descendants().filter(|node| node.kind() == ANNOTATION) {
+        let mut strings = annotation
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == STRING_LITERAL)
+            .peekable();
+        if strings.peek().is_none() {
+            let source = ast::annotation_name(&annotation);
+            let is_source = matches!(
+                classes::simple_name(&source),
+                "MethodSource" | "FieldSource"
+            );
+            let test = annotation.parent().and_then(|modifiers| modifiers.parent());
+            found.extend(test.filter(|_| is_source).map(|test| ast::name_text(&test)));
+            continue;
+        }
+        found.extend(strings.map(|token| {
+            let text = token.text().trim_matches('"');
+            let member = text.rsplit('#').next().unwrap_or(text);
+            member.split('(').next().unwrap_or(member).to_string()
+        }));
+    }
+    found
 }
 
 impl Rule for UnusedPrivateField {
@@ -408,6 +408,7 @@ impl Rule for UnusedPrivateField {
         let ignored = ctx.options.list("ignored-field-names");
         let reported = ctx.options.list("report-for-annotations");
         let mentions = LazyCell::new(|| mentions(ctx.root));
+        let named = LazyCell::new(|| named_by_annotations(ctx.root));
         let fields = ctx.root.descendants().filter(|node| {
             node.kind() == FIELD_DECL
                 && ast::has_modifier(node, PRIVATE_KW)
@@ -444,7 +445,7 @@ impl Rule for UnusedPrivateField {
                 };
                 if ignored.iter().any(|ignored| ignored == name.text())
                     || is_read()
-                    || is_named_by_annotation(ctx.root, name.text())
+                    || named.contains(name.text())
                 {
                     continue;
                 }
@@ -506,36 +507,49 @@ fn declaring_type(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
     None
 }
 
-/// Whether anything in the file, other than the method itself, calls or
-/// refers to the private method `method` of `owner`.
-fn is_method_used(ctx: &Context<'_>, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
-    let types = ctx.types();
+/// The calls of methods and the references to them, by the method's name.
+fn calls_by_name(root: &SyntaxNode) -> HashMap<String, Vec<SyntaxNode>> {
+    let mut found: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+    for node in root.descendants() {
+        let name = match node.kind() {
+            METHOD_CALL => ast::call(&node).map(|(name, _)| name.text().to_string()),
+            METHOD_REF => member_name(&node).map(|name| name.text().to_string()),
+            _ => None,
+        };
+        if let Some(name) = name {
+            found.entry(name).or_default().push(node);
+        }
+    }
+    found
+}
+
+/// Whether any of `calls`, which have the name of the private method `method`
+/// of `owner`, may be of that method, other than from inside it.
+fn is_method_used(
+    types: &Types,
+    calls: &[SyntaxNode],
+    method: &SyntaxNode,
+    owner: &SyntaxNode,
+) -> bool {
     let name = ast::name_text(method);
     let inside = method.text_range();
-    ctx.root.descendants().any(|node| match node.kind() {
-        METHOD_CALL => {
-            let Some((called, args)) = ast::call(&node) else {
-                return false;
-            };
-            if called.text() != name || inside.contains_range(node.text_range()) {
-                return false;
-            }
-            let ours = match ast::receiver(&node) {
-                Some(receiver) => whose(types, &receiver, owner) != Whose::Theirs,
-                None => declaring_type(&node, &name).as_ref() == Some(owner),
-            };
-            ours && types.may_call(method, &ast::arguments(&args))
-        }
-        METHOD_REF => {
-            member_name(&node).is_some_and(|token| token.text() == name)
-                && !inside.contains_range(node.text_range())
-                && node
+    calls
+        .iter()
+        .filter(|node| !inside.contains_range(node.text_range()))
+        .any(|node| {
+            let Some((_, args)) = ast::call(node) else {
+                // `this::name`, `Owner::name`.
+                return node
                     .children()
                     .next()
-                    .is_none_or(|receiver| whose(types, &receiver, owner) != Whose::Theirs)
-        }
-        _ => false,
-    })
+                    .is_none_or(|receiver| whose(types, &receiver, owner) != Whose::Theirs);
+            };
+            let ours = match ast::receiver(node) {
+                Some(receiver) => whose(types, &receiver, owner) != Whose::Theirs,
+                None => declaring_type(node, &name).as_ref() == Some(owner),
+            };
+            ours && types.may_call(method, &ast::arguments(&args))
+        })
 }
 
 impl Rule for UnusedPrivateMethod {
@@ -543,30 +557,33 @@ impl Rule for UnusedPrivateMethod {
         &METHOD_META
     }
 
-    fn kinds(&self) -> &'static [SyntaxKind] {
-        &[METHOD_DECL]
-    }
-
-    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !ast::has_modifier(node, PRIVATE_KW) {
-            return;
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let calls = LazyCell::new(|| calls_by_name(ctx.root));
+        let named = LazyCell::new(|| named_by_annotations(ctx.root));
+        let methods = ctx.root.descendants().filter(|node| {
+            node.kind() == METHOD_DECL
+                && ast::has_modifier(node, PRIVATE_KW)
+                && !is_marked_unused(node)
+        });
+        for method in methods {
+            let (Some(name), Some(owner)) = (ast::name(&method), ast::owner(&method)) else {
+                continue;
+            };
+            if SERIALIZATION_METHODS.contains(&name.text())
+                || has_listed_annotation(&method, ctx.options.list("ignored-annotations"))
+                || calls
+                    .get(name.text())
+                    .is_some_and(|calls| is_method_used(ctx.types(), calls, &method, &owner))
+                || named.contains(name.text())
+            {
+                continue;
+            }
+            out.push(Diagnostic::new(
+                &METHOD_META,
+                name.text_range(),
+                format!("private method `{}` is never called", name.text()),
+            ));
         }
-        let (Some(name), Some(owner)) = (ast::name(node), ast::owner(node)) else {
-            return;
-        };
-        if SERIALIZATION_METHODS.contains(&name.text())
-            || is_marked_unused(node)
-            || is_named_by_annotation(ctx.root, name.text())
-            || has_listed_annotation(node, ctx.options.list("ignored-annotations"))
-            || is_method_used(ctx, node, &owner)
-        {
-            return;
-        }
-        out.push(Diagnostic::new(
-            &METHOD_META,
-            name.text_range(),
-            format!("private method `{}` is never called", name.text()),
-        ));
     }
 }
 

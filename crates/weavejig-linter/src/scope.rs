@@ -46,18 +46,10 @@ fn declarator(decl: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
 /// a record. `body_owner` is the type declaration, or the anonymous class
 /// or enum constant that has the body.
 pub(crate) fn field(body_owner: &SyntaxNode, name: &str) -> Option<Declared> {
-    if body_owner.kind() == RECORD_DECL
-        && let Some(component) = ast::params(body_owner)
-            .into_iter()
-            .find(|component| named(component, name))
-    {
-        return Some(declared(&component, true));
-    }
-    child_node(body_owner, CLASS_BODY)?
-        .children()
-        .filter(|member| member.kind() == FIELD_DECL)
-        .find_map(|member| declarator(&member, name))
-        .map(|declarator| declared(&declarator, true))
+    let names = ast::names(&ast::root(body_owner));
+    names
+        .field(body_owner, name)
+        .map(|field| declared(field, true))
 }
 
 /// What the simple name `name`, used at `site`, refers to: the nearest
@@ -65,6 +57,10 @@ pub(crate) fn field(body_owner: &SyntaxNode, name: &str) -> Option<Declared> {
 /// class around it. `None` for a name the file does not declare, such as
 /// an inherited field.
 pub(crate) fn resolve(site: &SyntaxNode, name: &str) -> Option<Declared> {
+    let names = ast::names(&ast::root(site));
+    if !names.has_variable(name) {
+        return None;
+    }
     let at = site.text_range().start();
     let before = |node: &SyntaxNode| node.text_range().start() < at;
     for scope in site.ancestors().skip(1) {
@@ -94,17 +90,18 @@ pub(crate) fn resolve(site: &SyntaxNode, name: &str) -> Option<Declared> {
             METHOD_DECL | CONSTRUCTOR_DECL => ast::params(&scope)
                 .into_iter()
                 .find(|param| named(param, name))
-                .or_else(|| pattern_variable(&scope, name, at)),
+                .or_else(|| {
+                    names
+                        .has_pattern_variable(name)
+                        .then(|| pattern_variable(&scope, name, at))?
+                }),
             _ => None,
         };
         if let Some(found) = found {
             return Some(declared(&found, false));
         }
-        let has_body = scope.kind().is_type_decl()
-            || matches!(scope.kind(), NEW_EXPR | ENUM_CONSTANT)
-                && child_node(&scope, CLASS_BODY).is_some();
-        if has_body && let Some(found) = field(&scope, name) {
-            return Some(found);
+        if let Some(field) = names.field(&scope, name) {
+            return Some(declared(field, true));
         }
     }
     None

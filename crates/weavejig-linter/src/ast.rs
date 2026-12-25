@@ -404,6 +404,11 @@ pub(crate) fn imports(root: &SyntaxNode) -> Vec<(SyntaxNode, Import)> {
         .collect()
 }
 
+/// The compilation unit that `node` is in.
+pub(crate) fn root(node: &SyntaxNode) -> SyntaxNode {
+    node.ancestors().last().unwrap_or_else(|| node.clone())
+}
+
 /// The name of the file's package; empty for the unnamed package.
 pub(crate) fn package_name(root: &SyntaxNode) -> String {
     names(root).package.clone()
@@ -415,12 +420,65 @@ pub(crate) struct Names {
     pub(crate) package: String,
     pub(crate) imports: Vec<Import>,
     types: HashMap<String, Vec<SyntaxNode>>,
+    /// What each class has in its body, anonymous classes included.
+    members: HashMap<SyntaxNode, Members>,
+    /// The names of all variables: fields, locals, parameters, resources.
+    variables: HashSet<String>,
+    /// The names of the variables that patterns introduce.
+    patterns: HashSet<String>,
+}
+
+/// The members of a class by name.
+#[derive(Default)]
+struct Members {
+    /// The declarators of the fields, and the components of a record.
+    fields: HashMap<String, SyntaxNode>,
+    methods: HashSet<String>,
+}
+
+impl Members {
+    fn of(class: &SyntaxNode) -> Members {
+        let mut found = Members::default();
+        for field in fields(class) {
+            found.fields.entry(name_text(&field)).or_insert(field);
+        }
+        for member in members(class) {
+            if member.kind() == METHOD_DECL {
+                found.methods.insert(name_text(&member));
+            }
+        }
+        found
+    }
 }
 
 impl Names {
     /// The types the file declares under a simple name, nested ones included.
     pub(crate) fn types(&self, simple: &str) -> &[SyntaxNode] {
         self.types.get(simple).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether anything in the file declares a variable `name`.
+    pub(crate) fn has_variable(&self, name: &str) -> bool {
+        self.variables.contains(name)
+    }
+
+    /// Whether any pattern in the file introduces a variable `name`.
+    pub(crate) fn has_pattern_variable(&self, name: &str) -> bool {
+        self.patterns.contains(name)
+    }
+
+    /// The field `name` that a class declares: its declarator, or the
+    /// component of a record. A class is a type declaration, or the object
+    /// creation or enum constant that has its body.
+    pub(crate) fn field(&self, class: &SyntaxNode, name: &str) -> Option<&SyntaxNode> {
+        self.members.get(class)?.fields.get(name)
+    }
+
+    /// Whether a class declares a method `name`.
+    pub(crate) fn has_method(&self, class: &SyntaxNode, name: &str) -> bool {
+        self.members
+            .get(class)
+            .is_some_and(|members| members.methods.contains(name))
     }
 
     /// The class a simple name was imported as, unless with a `*`.
@@ -448,9 +506,27 @@ pub(crate) fn names(root: &SyntaxNode) -> Rc<Names> {
     });
     known.unwrap_or_else(|| {
         let mut types: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+        let mut members = HashMap::new();
+        let mut variables = HashSet::new();
+        let mut patterns = HashSet::new();
         for node in root.descendants() {
-            if node.kind().is_type_decl() {
-                types.entry(name_text(&node)).or_default().push(node);
+            match node.kind() {
+                VARIABLE_DECLARATOR | PARAM | RESOURCE => {
+                    variables.insert(name_text(&node));
+                }
+                TYPE_PATTERN => {
+                    let name = name_text(&node);
+                    variables.insert(name.clone());
+                    patterns.insert(name);
+                }
+                NEW_EXPR | ENUM_CONSTANT if child_node(&node, CLASS_BODY).is_some() => {
+                    members.insert(node.clone(), Members::of(&node));
+                }
+                kind if kind.is_type_decl() => {
+                    members.insert(node.clone(), Members::of(&node));
+                    types.entry(name_text(&node)).or_default().push(node);
+                }
+                _ => {}
             }
         }
         let names = Rc::new(Names {
@@ -460,6 +536,9 @@ pub(crate) fn names(root: &SyntaxNode) -> Rc<Names> {
                 .unwrap_or_default(),
             imports: root.children().filter_map(|child| import(&child)).collect(),
             types,
+            members,
+            variables,
+            patterns,
         });
         NAMES.replace(Some((root.clone(), Rc::clone(&names))));
         names

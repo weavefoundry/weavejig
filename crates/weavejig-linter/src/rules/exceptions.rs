@@ -967,9 +967,10 @@ impl Rule for AvoidUncheckedExceptionsInSignatures {
 fn names_imported(root: &SyntaxNode, written: &str, qualified: &str) -> bool {
     written == qualified
         || (written == classes::simple_name(qualified)
-            && ast::imports(root).iter().any(|(_, import)| {
-                !import.is_static && !import.is_wildcard && import.name == qualified
-            }))
+            && ast::names(root)
+                .imports
+                .iter()
+                .any(|import| !import.is_static && !import.is_wildcard && import.name == qualified))
 }
 
 /// The annotations that mark a method as one JUnit or TestNG calls: a test,

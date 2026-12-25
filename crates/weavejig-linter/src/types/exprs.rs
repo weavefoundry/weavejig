@@ -2,26 +2,31 @@
 
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
 
-use super::{MAX_DEPTH, Type, Types, key};
+use super::{MAX_DEPTH, Provisional, Type, Types, key};
 use crate::ast;
 
 impl Types {
     /// The type of an expression.
     pub(crate) fn of(&self, expr: &SyntaxNode) -> Type {
         let expr = ast::unparenthesized(expr);
-        if let Some(known) = self.exprs.borrow().get(&key(&expr)) {
-            return known.clone();
-        }
-        if self.depth.get() >= MAX_DEPTH {
-            return Type::Unknown;
-        }
         // What asks for its own type on the way does not get an answer.
-        self.exprs.borrow_mut().insert(key(&expr), Type::Unknown);
-        self.depth.set(self.depth.get() + 1);
-        let ty = self.compute(&expr);
-        self.depth.set(self.depth.get() - 1);
-        self.exprs.borrow_mut().insert(key(&expr), ty.clone());
-        ty
+        self.open
+            .ask(&self.exprs, self.memos(), key(&expr), Type::Unknown, || {
+                let depth = self.depth.get();
+                if depth >= MAX_DEPTH {
+                    self.open.give_up();
+                    return Type::Unknown;
+                }
+                self.depth.set(depth + 1);
+                let ty = self.compute(&expr);
+                self.depth.set(depth);
+                ty
+            })
+    }
+
+    /// Every kind of question that the search for a type may ask.
+    pub(super) fn memos(&self) -> [&dyn Provisional; 2] {
+        [&self.exprs, &self.calls]
     }
 
     fn compute(&self, expr: &SyntaxNode) -> Type {
