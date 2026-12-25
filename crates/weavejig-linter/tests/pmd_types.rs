@@ -479,11 +479,48 @@ class C {
     let rule = "unnecessary-cast";
     let fixed = fixed(rule, text);
     assert!(fixed.contains("1 - (double) i / j;"), "{fixed}");
-    assert!(
-        fixed.contains("((A) b).p + (b).q;") || fixed.contains("((A) b).p + b.q;"),
-        "{fixed}"
-    );
+    assert!(fixed.contains("return ((A) b).p + b.q;"), "{fixed}");
     assert!(fixed.contains("((A) b).f();"), "{fixed}");
+}
+
+#[test]
+fn initializers_that_undo_what_a_superclass_does() {
+    let text = "\
+class C extends B {
+  int a = 0;
+  int b = 0;
+  static int c = 0;
+  C() { b = 1; }
+  @Override void calledByTheConstructorOfB() { a = 1; c = 1; }
+}
+class D {
+  int a = 0;
+  void f() { a = 1; }
+}
+";
+    for rule in ["explicit-initialization", "redundant-field-initializer"] {
+        assert_eq!(lines(rule, text), [2, 3, 4, 9]);
+        let fixable: Vec<bool> = lint(text, &rules(rule, &[]))
+            .iter()
+            .map(|diagnostic| diagnostic.fix.is_some())
+            .collect();
+        assert_eq!(fixable, [false, true, true, true]);
+    }
+}
+
+#[test]
+fn a_fix_keeps_comments() {
+    let text = "\
+class C {
+  int a(String t) { return ((String) /* x */ t).length(); }
+  int b(String t) { return ((String) t).length(); }
+}
+";
+    let rule = "unnecessary-cast";
+    assert_eq!(lines(rule, text), [2, 3]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("((String) /* x */ t).length()"), "{fixed}");
+    assert!(fixed.contains("return t.length()"), "{fixed}");
 }
 
 #[test]

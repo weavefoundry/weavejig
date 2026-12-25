@@ -461,6 +461,9 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
         });
     }
     for diagnostic in &mut diagnostics {
+        diagnostic
+            .fix
+            .take_if(|fix| fix::drops_comment(root, source.text, fix));
         let settings = rules.settings(diagnostic.entry);
         diagnostic.severity = settings.severity.unwrap_or(rules.severity());
         if let Some(message) = &settings.message {

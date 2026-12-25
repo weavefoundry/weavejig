@@ -1,7 +1,7 @@
 //! Checks what must hold for any input, whatever the reference tools say:
 //! nothing panics, a parsed file has the text it was parsed from, formatting
-//! settles, and lint fixes come to an end and leave
-//! Java behind.
+//! settles, and lint fixes come to an end and leave Java behind, with every
+//! comment.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -209,4 +209,30 @@ fn fixing(source: Source<'_>, rules: &RuleSet, what: &str, found: &mut Vec<Strin
     if fix_all(Source::new(&outcome.text, source.path), rules).text != outcome.text {
         found.push(format!("{what} do not come to an end"));
     }
+    let after = comments(&outcome.text);
+    if comments(source.text)
+        .iter()
+        .any(|(text, count)| after.get(text).is_none_or(|left| left < count))
+    {
+        found.push(format!("{what} lose a comment"));
+    }
+}
+
+/// The words of each comment, save for Javadoc, whose tags the fixes of some
+/// rules change, and how often it is there.
+fn comments(text: &str) -> BTreeMap<String, usize> {
+    let mut found = BTreeMap::new();
+    for token in weavejig_syntax::parse(text)
+        .syntax()
+        .descendants_with_tokens()
+    {
+        let Some(comment) = token.into_token().filter(|token| token.kind().is_comment()) else {
+            continue;
+        };
+        if !comment.text().starts_with("/**") && !comment.text().starts_with("///") {
+            let words = comment.text().chars().filter(|c| c.is_alphanumeric());
+            *found.entry(words.collect()).or_default() += 1;
+        }
+    }
+    found
 }

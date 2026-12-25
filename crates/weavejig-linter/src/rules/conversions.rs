@@ -1,7 +1,7 @@
 //! Conversions that are written out though the compiler would make them:
 //! casts, and boxing with `valueOf` and `intValue()`.
 
-use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::types::{Type, Types, binary_promoted, promoted, whole_value};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
@@ -282,6 +282,31 @@ fn is_needless(types: &Types, cast: &SyntaxNode, from: &Type, to: &Type) -> bool
     }
 }
 
+/// Leaves only the operand of a cast, without the parentheses around the cast
+/// if the operand can do without them: `((Foo) a).b()` becomes `a.b()`.
+fn removal(cast: &SyntaxNode, operand: &SyntaxNode) -> Vec<Edit> {
+    let is_primary = matches!(
+        operand.kind(),
+        NAME_EXPR | FIELD_ACCESS | METHOD_CALL | ARRAY_ACCESS | THIS_EXPR | PAREN_EXPR
+    );
+    // In `return((Foo) a)`, they are all that is between two words.
+    let is_apart = |paren: &SyntaxNode| {
+        first_token(paren)
+            .and_then(|first| first.prev_token())
+            .is_none_or(|before| !before.text().ends_with(char::is_alphanumeric))
+    };
+    let whole = cast
+        .parent()
+        .filter(|parent| is_primary && parent.kind() == PAREN_EXPR && is_apart(parent))
+        .unwrap_or_else(|| cast.clone());
+    let (outer, inner) = (whole.text_range(), operand.text_range());
+    let mut edits = vec![Edit::delete(TextRange::new(outer.start(), inner.start()))];
+    if inner.end() < outer.end() {
+        edits.push(Edit::delete(TextRange::new(inner.end(), outer.end())));
+    }
+    edits
+}
+
 /// Whether something else needs a cast that makes no difference by itself.
 fn is_relied_on(types: &Types, cast: &SyntaxNode) -> bool {
     match place(types, cast) {
@@ -357,11 +382,7 @@ impl Rule for UnnecessaryCast {
             out.push(if is_relied_on(types, node) {
                 diagnostic
             } else {
-                let cast = weavejig_syntax::TextRange::new(
-                    node.text_range().start(),
-                    operand.text_range().start(),
-                );
-                diagnostic.with_fix("remove the cast", vec![Edit::delete(cast)])
+                diagnostic.with_fix("remove the cast", removal(node, &operand))
             });
         }
     }
