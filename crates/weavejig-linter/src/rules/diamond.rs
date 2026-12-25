@@ -136,7 +136,8 @@ impl Rule for UseDiamondOperator {
         let is_safe = !is_anonymous
             && is_same_with_diamond(types, node, &ty, args.is_some())
             && !(args.is_none() && may_be_inherited(types, node, &ty))
-            && !has_nested_wildcard(types, node);
+            && !has_nested_wildcard(types, node)
+            && !(is_foreign && may_be_ambiguous(types, node));
         out.push(if is_safe {
             let edit = match &args {
                 Some(args) => Edit::replace(args.text_range(), "<>"),
@@ -224,4 +225,16 @@ fn has_nested_wildcard(types: &Types, new: &SyntaxNode) -> bool {
             ast::unparenthesized(arg).kind() == METHOD_CALL
                 && found.declared_param(index).is_some_and(|ty| is_nested(&ty))
         })
+}
+
+/// Whether a class that is not known is given one argument with type
+/// arguments, and another that has some or may. If it has constructors for
+/// both `T` and `Literal<T>`, only the written type arguments tell which of
+/// them a `Literal<String>` is for.
+fn may_be_ambiguous(types: &Types, new: &SyntaxNode) -> bool {
+    let args = child_node(new, ARG_LIST).map_or_else(Vec::new, |args| ast::arguments(&args));
+    let given: Vec<Type> = args.iter().map(|arg| types.of(arg)).collect();
+    let is_generic = |ty: &Type| !ty.args().is_empty();
+    let may_be_generic = |ty: &&Type| is_generic(ty) || !ty.is_known();
+    given.iter().any(is_generic) && given.iter().filter(may_be_generic).count() > 1
 }

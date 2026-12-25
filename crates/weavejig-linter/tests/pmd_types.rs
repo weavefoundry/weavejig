@@ -475,13 +475,15 @@ class C {
   <T> P<T> b(List<P<? super T>> all) { return new And<T>(all); }
   <K> Entries<K> c() { return new Entries(); }
   class D<K> extends Unknown<K> { Entries<K> c() { return new Entries(); } }
+  <T> Q<T> d(P<T> term, P<T> value) { return new Q<T>(term, value); }
+  <T> Q<T> e(P<T> term, int value) { return new Q<T>(term, value); }
 }
 ";
     let rule = "use-diamond-operator";
-    assert_eq!(lines(rule, text), [4, 5, 6, 7]);
+    assert_eq!(lines(rule, text), [4, 5, 6, 7, 8, 9]);
     let fixable: Vec<bool> = lint(text, &rules(rule, &[]))
         .iter()
         .map(|diagnostic| diagnostic.fix.is_some())
         .collect();
-    assert_eq!(fixable, [false, true, true, false]);
+    assert_eq!(fixable, [false, true, true, false, false, true]);
 }
