@@ -586,6 +586,8 @@ fn accepts_what_is_close_to_that() {
         "switch (a) { case 1 -> f(); default -> throw b; }",
         "switch (a) { case null, default -> f(); }",
         "switch (a) { case A(var x) when x -> f(); }",
+        "switch (a) { case A b when new C[] {(c) -> d} -> {} }",
+        "switch (a) { case A b when switch (c) { case 1 -> d -> e; } -> {} }",
         "a: for (;;) {}",
         "if (a) { int x; }",
         "try (a; b.c; this.d; var e = f()) {}",

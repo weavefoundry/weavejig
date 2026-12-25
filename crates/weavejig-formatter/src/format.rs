@@ -1648,7 +1648,7 @@ impl<'a> Formatter<'a> {
                 self.continuation_indent(),
                 concat(vec![
                     Doc::SoftLine,
-                    group(self.comma_separated(items)),
+                    self.comma_separated(items),
                     self.element(close),
                 ]),
             )),
@@ -1980,7 +1980,9 @@ impl<'a> Formatter<'a> {
             };
             let doc = self.element(element);
             target.push(match element.kind() {
-                TYPE_PATTERN | RECORD_PATTERN => indent(self.continuation_indent(), doc),
+                TYPE_PATTERN | RECORD_PATTERN if !in_group => {
+                    indent(self.continuation_indent(), doc)
+                }
                 _ => doc,
             });
             let next = rest.get(i + 1);
@@ -1998,7 +2000,7 @@ impl<'a> Formatter<'a> {
                 space(),
                 concat(first),
                 indent(
-                    if in_group && rest.last().is_some_and(|last| last.kind() == GUARD) {
+                    if in_group {
                         0
                     } else {
                         self.continuation_indent()
@@ -2583,18 +2585,24 @@ impl<'a> Formatter<'a> {
             && tail
                 .iter()
                 .all(|(_, operand)| self.is_short(std::slice::from_ref(operand)));
+        let is_text_block = |operand: &SyntaxElement| {
+            last_of(operand).is_some_and(|last| last.kind() == TEXT_BLOCK)
+        };
+        let mut after_text_block = is_text_block(&NodeOrToken::Node(first.clone()));
         let mut rest = Vec::new();
         for (operator, operand) in tail.iter().rev() {
             // A shift is several adjacent `>` tokens.
             let mut item: Vec<Doc> = operator.iter().map(|token| self.element(token)).collect();
             item.push(space());
             item.push(self.element(operand));
-            if fills {
+            // Nothing more goes on the line that a text block ends on.
+            if fills && !after_text_block {
                 rest.push(fill_break(concat(item)));
             } else {
                 rest.push(Doc::Line);
                 rest.extend(item);
             }
+            after_text_block = is_text_block(operand);
         }
         // The first operand is indented too: if it wraps, its lines sit to
         // the right of the operators that follow it.
@@ -3809,22 +3817,16 @@ impl<'a> Formatter<'a> {
         let Some(value) = item.first() else {
             return false;
         };
-        let (length, text_block) = match value {
-            NodeOrToken::Node(node) => {
-                let tokens = node
-                    .descendants_with_tokens()
-                    .filter_map(|element| element.into_token());
-                tokens.fold((0, false), |(length, text_block), token| {
-                    (
-                        length + width(token.text()),
-                        text_block || token.kind() == TEXT_BLOCK,
-                    )
-                })
-            }
-            NodeOrToken::Token(token) => (width(token.text()), token.kind() == TEXT_BLOCK),
+        let length: usize = match value {
+            NodeOrToken::Node(node) => node
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .map(|token| width(token.text()))
+                .sum(),
+            NodeOrToken::Token(token) => width(token.text()),
         };
         let comments = last_of(value).map_or(0, |last| self.width_of_trailing_comments(&last));
-        !text_block && length + comments < 10
+        length + comments < 10
     }
 
     /// The length in the source of the comments in front of an item of a list,

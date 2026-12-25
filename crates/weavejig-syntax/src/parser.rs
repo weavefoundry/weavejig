@@ -265,6 +265,14 @@ impl<'t> Parser<'t> {
         Marker { pos }
     }
 
+    /// Parses what is in brackets, where a lambda can be again.
+    pub(crate) fn in_brackets<T>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.no_lambda, false);
+        let parsed = parse(self);
+        self.no_lambda = saved;
+        parsed
+    }
+
     /// Guards recursive grammar rules. Returns `false`, having consumed the
     /// rest of the input as an error, when nesting is too deep to continue.
     pub(crate) fn enter(&mut self) -> bool {

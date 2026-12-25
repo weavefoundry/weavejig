@@ -275,9 +275,7 @@ fn lambda(p: &mut Parser<'_>) -> CompletedMarker {
     if p.at(L_BRACE) {
         stmts::block(p);
     } else {
-        let saved = std::mem::replace(&mut p.no_lambda, false);
-        expr(p);
-        p.no_lambda = saved;
+        p.in_brackets(expr);
     }
     m.complete(p, LAMBDA_EXPR)
 }
@@ -495,9 +493,7 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         L_PAREN => {
             let m = p.start();
             p.bump();
-            let saved = std::mem::replace(&mut p.no_lambda, false);
-            expr(p);
-            p.no_lambda = saved;
+            p.in_brackets(expr);
             p.expect(R_PAREN);
             Some(m.complete(p, PAREN_EXPR))
         }
@@ -507,7 +503,7 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         }
         SWITCH_KW => {
             let m = p.start();
-            stmts::switch_rest(p, true);
+            p.in_brackets(|p| stmts::switch_rest(p, true));
             Some(m.complete(p, SWITCH_EXPR))
         }
         _ => {
@@ -577,7 +573,7 @@ fn new_expr(p: &mut Parser<'_>, m: Marker, qualified: bool) -> CompletedMarker {
                     annotation(p);
                 }
                 p.bump();
-                expr(p);
+                p.in_brackets(expr);
                 p.expect(R_BRACK);
                 dim.complete(p, DIM_EXPR);
             }
@@ -607,16 +603,14 @@ fn new_expr(p: &mut Parser<'_>, m: Marker, qualified: bool) -> CompletedMarker {
 pub(super) fn arg_list(p: &mut Parser<'_>) {
     let m = p.start();
     p.bump();
-    let saved = std::mem::replace(&mut p.no_lambda, false);
     if !p.at(R_PAREN) {
         loop {
-            expr(p);
+            p.in_brackets(expr);
             if !p.eat(COMMA) {
                 break;
             }
         }
     }
-    p.no_lambda = saved;
     p.expect(R_PAREN);
     m.complete(p, ARG_LIST);
 }
@@ -639,7 +633,7 @@ pub(super) fn array_init(p: &mut Parser<'_>) {
             L_BRACE => array_init(p),
             AT => annotation(p),
             _ => {
-                expr(p);
+                p.in_brackets(expr);
             }
         }
         if !p.eat(COMMA) {
