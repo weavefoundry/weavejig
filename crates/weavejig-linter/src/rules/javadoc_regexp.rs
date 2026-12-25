@@ -126,18 +126,6 @@ impl Hidden {
             }
         }
     }
-
-    fn add_html_comments(&mut self, text: &str) {
-        let mut at = 0;
-        while let Some(open) = text[at..].find("<!--") {
-            let open = at + open;
-            let Some(close) = text[open..].find("-->") else {
-                return;
-            };
-            at = open + close + 3;
-            self.add(open, at);
-        }
-    }
 }
 
 /// The text of a comment without its tags, those of HTML and the asterisks
@@ -154,7 +142,9 @@ fn visible_text(doc: &Javadoc<'_>) -> String {
     for tag in &doc.html {
         hidden.add_words(doc.text, tag.at, tag.end);
     }
-    hidden.add_html_comments(doc.text);
+    for (from, to) in doc.html_comments() {
+        hidden.add(from, to);
+    }
     let mut hidden = hidden.0;
     hidden.sort_unstable();
     let mut hidden = hidden.into_iter().peekable();
@@ -233,6 +223,7 @@ mod tests {
             ("<pre>\n *  a\n *   b\n * </pre>", "    a    b   "),
             ("a <br> b <br/> c", " a  b  c "),
             ("a <!-- b --> c", " a  c "),
+            ("{@code <!--} b", "  <!-- b "),
             ("<b\n *  c=\"d\">e</b> f", "    e f "),
             ("a &lt; b", " a &lt; b "),
             ("a\n * @return b\n * c", " a   b  c "),
