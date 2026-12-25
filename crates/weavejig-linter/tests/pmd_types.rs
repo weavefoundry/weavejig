@@ -801,3 +801,34 @@ class C {
     let options = [("max-distance", RawValue::Int(3))];
     assert_eq!(lines_with(rule, &options, text), [2]);
 }
+
+#[test]
+fn resources() {
+    let text = "\
+import java.io.*;
+import javax.servlet.http.HttpServletRequest;
+class C {
+  void a() throws IOException { InputStream in = open(); in.close(); }
+  void b() throws IOException { InputStream in = open(); try { in.read(); } finally { in.close(); } }
+  void c() throws IOException { try (InputStream in = open()) { in.read(); } }
+  InputStream d() throws IOException { InputStream in = open(); return new BufferedInputStream(in); }
+  void e(InputStream p) { InputStream in = new BufferedInputStream(p); }
+  void f() { StringWriter w = new StringWriter(); PrintWriter p = new PrintWriter(w); }
+  void g() throws IOException { try (InputStream in = open()) { Reader r = new InputStreamReader(in); } }
+  void h() throws IOException { InputStream in = open(); try { in = open(); } finally { in.close(); } }
+  void i() throws IOException { InputStream in = open(); try { in.read(); } finally { closeQuietly(in); } }
+  void j(HttpServletRequest r) throws IOException { Reader in = r.getReader(); }
+  void k() { Unknown u = new Unknown(); }
+  void l() { InputStream in = mine(); }
+  InputStream open() { return null; }
+  InputStream mine() { return null; }
+}
+";
+    let rule = "close-resource";
+    assert_eq!(lines(rule, text), [4, 10, 11, 12, 15]);
+    let options = [
+        ("close-targets", list(&["IOUtils.closeQuietly"])),
+        ("allowed-resource-method-patterns", list(&["C#mine()"])),
+    ];
+    assert_eq!(lines_with(rule, &options, text), [4, 10, 11, 13]);
+}

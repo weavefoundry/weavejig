@@ -124,6 +124,7 @@ mod redundant_import;
 mod redundant_modifier;
 mod regexp;
 mod regexp_singleline;
+mod resources;
 mod rethrown_exceptions;
 mod risky_calls;
 mod serialization;
@@ -250,6 +251,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &clone_finalize::CloneMethodMustBePublic,
     &clone_finalize::CloneMethodMustImplementCloneable,
     &clone_finalize::CloneMethodReturnTypeMustMatchClassName,
+    &resources::CloseResource,
     &metrics::CognitiveComplexity,
     &operators::CollapsibleIfStatements,
     &collections::CollectionTypeMismatch,

@@ -92,6 +92,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`clone-method-must-be-public`](#clone-method-must-be-public) | PMD CloneMethodMustBePublic |  |  |
 | [`clone-method-must-implement-cloneable`](#clone-method-must-implement-cloneable) | PMD CloneMethodMustImplementCloneable |  |  |
 | [`clone-method-return-type-must-match-class-name`](#clone-method-return-type-must-match-class-name) | PMD CloneMethodReturnTypeMustMatchClassName |  |  |
+| [`close-resource`](#close-resource) | PMD CloseResource |  |  |
 | [`cognitive-complexity`](#cognitive-complexity) | PMD CognitiveComplexity |  |  |
 | [`collapsible-if-statements`](#collapsible-if-statements) | PMD CollapsibleIfStatements |  |  |
 | [`collection-type-mismatch`](#collection-type-mismatch) | PMD CollectionTypeMismatch |  |  |
@@ -1028,6 +1029,18 @@ A class with `clone()` should implement `Cloneable`.
 ### clone-method-return-type-must-match-class-name
 
 `clone()` should return the class it is declared in.
+
+### close-resource
+
+Resources should be closed in a `finally` block, or by a `try` with resources.
+
+| Option | Default | |
+|---|---|---|
+| `types` | `["java.lang.AutoCloseable", "java.sql.Connection", "java.sql.Statement", "java.sql.ResultSet"]` | the classes whose objects have to be closed; their subclasses count too |
+| `allowed-resource-types` | `["java.io.ByteArrayOutputStream", "java.io.ByteArrayInputStream", "java.io.StringWriter", "java.io.CharArrayWriter", "java.util.stream.Stream", "java.util.stream.IntStream", "java.util.stream.LongStream", "java.util.stream.DoubleStream"]` | the classes that need not be closed, nor what is made around one |
+| `allowed-resource-method-patterns` | `["javax.servlet.ServletRequest#getReader()", "javax.servlet.ServletResponse#getWriter()", "javax.servlet.ServletResponse#getOutputStream()", "jakarta.servlet.ServletRequest#getReader()", "jakarta.servlet.ServletResponse#getWriter()", "jakarta.servlet.ServletResponse#getOutputStream()", "org.mockito.Mockito#mock(_*)"]` | methods whose results others close, as `package.Class#method(_*)`; `_` stands for any class |
+| `close-targets` | `[]` | the names of methods that close what they are given |
+| `close-as-default-target` | `true` | take every method called `close` to close what it is given |
 
 ### cognitive-complexity
 
