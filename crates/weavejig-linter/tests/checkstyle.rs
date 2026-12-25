@@ -1121,10 +1121,12 @@ fn whitespace_after_annotations_and_slashes() {
   int a; //a
   int b; // b
   /// c
+  ///d
+  ////////
 }
 ";
     let slashes = tokens("single-line-comment");
-    assert_eq!(lines_with(id, &[slashes], text), [2, 4]);
+    assert_eq!(lines_with(id, &[slashes], text), [2, 5]);
 }
 
 #[test]

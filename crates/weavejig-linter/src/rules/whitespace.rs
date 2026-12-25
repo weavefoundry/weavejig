@@ -319,8 +319,7 @@ impl Rule for WhitespaceAround {
 /// Two more tokens can be added. With
 /// `annotations`, the annotation of a type, a package, a constant or a
 /// record component is followed by whitespace: the first, if it has
-/// several. With `single-line-comment`, the `//` of a comment is, and so
-/// is that of `///`.
+/// several. With `single-line-comment`, the `//` or `///` of a comment is.
 pub(crate) struct WhitespaceAfter;
 
 static AFTER_META: RuleMeta = RuleMeta::new(
@@ -404,8 +403,11 @@ impl Rule for WhitespaceAfter {
             .filter_map(|element| element.into_token())
             .filter(|token| token.kind() == LINE_COMMENT);
         for comment in comments {
-            let start = comment.text_range().start();
-            let slashes = TextRange::at(start, TextSize::of("//"));
+            // `///` and longer runs count as one.
+            let text = comment.text();
+            let slashes = text.len() - text.trim_start_matches('/').len();
+            let slashes =
+                TextRange::at(comment.text_range().start(), TextSize::of(&text[..slashes]));
             if char_after(ctx.text, slashes.end()).is_some_and(|after| !is_whitespace(after)) {
                 out.push(Diagnostic::new(
                     &AFTER_META,
