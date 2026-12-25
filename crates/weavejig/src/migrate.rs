@@ -78,6 +78,8 @@ struct Plan {
     pmd: Vec<(String, Instance)>,
     /// Rules of PMD that cannot be had without the types of the program.
     needs_types: BTreeSet<String>,
+    /// Checks with custom messages that their rules cannot take over.
+    own_words: BTreeSet<String>,
     notes: Vec<String>,
     /// The severity the modules being converted have unless they say
     /// otherwise: that of the `Checker` or `TreeWalker` around them.
@@ -1055,10 +1057,9 @@ fn check(
         [message] if !own_message && !message.contains('{') => {
             instance.push(("message", Value::Str((*message).to_string())));
         }
-        _ => plan.note(format!(
-            "the custom messages of `{check}` were not converted: `{}` reports in its own words",
-            meta.id
-        )),
+        _ => {
+            plan.own_words.insert(check.to_string());
+        }
     }
     if let Some(id) = &id {
         instance.push(("id", Value::Str(id.clone())));
@@ -1697,6 +1698,13 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         ));
     }
     notes.append(&mut plan.notes);
+    if !plan.own_words.is_empty() {
+        let checks: Vec<&str> = plan.own_words.iter().map(String::as_str).collect();
+        notes.push(format!(
+            "custom messages with `{{0}}` in them, or several for one check, were not converted; these report in WeaveJig's words: {}",
+            checks.join(", ")
+        ));
+    }
     Migration {
         toml,
         notes,
