@@ -448,7 +448,11 @@ const ALIASES: [(&str, &str, &str); 3] = [
 
 /// Options that are regular expressions which Checkstyle requires to match
 /// the whole of a name, where WeaveJig looks for a match anywhere.
-const WHOLE_MATCH: [(&str, &str); 3] = [
+const WHOLE_MATCH: [(&str, &str); 4] = [
+    (
+        "variable-declaration-usage-distance",
+        "ignore-variable-pattern",
+    ),
     ("javadoc-variable", "ignore-name-pattern"),
     ("mutable-exception", "extended-class-name-format"),
     ("missing-javadoc-method", "ignore-method-names-regex"),
