@@ -636,3 +636,138 @@ class B {
     let pattern = [author, ("tag-text-pattern", RawValue::Str("^me".into()))];
     assert_eq!(lines_with("illegal-block-tag", &pattern, text), [1, 5]);
 }
+
+#[test]
+fn javadoc_end_comment_delimiter() {
+    let id = "javadoc-end-comment-delimiter";
+    let text = "/** a **/
+class A {
+  /**
+   * b
+   ***/
+  int b;
+  /***/
+  int c;
+  /** ** d */
+  int d;
+  /* e **/
+  int e;
+}
+";
+    assert_eq!(lines(id, text), [1, 5, 7]);
+    let expected = text.replace("a **/", "a */").replace("   ***/", "   */");
+    assert_eq!(fixed(id, text), expected);
+}
+
+#[test]
+fn javadoc_regexp() {
+    let text = "/** Text\n * more {@code Code}. */
+class A {
+  /** text */
+  int a;
+  /***/
+  int b;
+}
+";
+    assert_eq!(lines("javadoc-regexp", text), [6]);
+    let with = |format: &str, option| {
+        let format = ("format", RawValue::Str(format.into()));
+        lines_with(
+            "javadoc-regexp",
+            &[format, (option, RawValue::Bool(true))],
+            text,
+        )
+    };
+    assert_eq!(with("text", "ignore-case"), [1, 4]);
+    assert_eq!(with("text", "ignore-markup"), [4]);
+    assert_eq!(with("Text  more  Code", "ignore-markup"), [1]);
+    assert_eq!(with(r"\n \* more \{@code", "ignore-case"), [1]);
+}
+
+#[test]
+fn javadoc_link_first_occurrence() {
+    let id = "javadoc-link-first-occurrence";
+    let text = "import java.util.List;
+class A {
+  /**
+   * {@link List} and {@linkplain List lists}
+   * {@link java.util.List} {@link List#add}
+   * {@link #a} {@link A#a}
+   * {@link #a} {@code {@link #a}}
+   * {@return {@link B}}
+   * @see B {@link B}
+   */
+  int a;
+  /** {@link List} */
+  int b;
+}
+";
+    assert_eq!(lines(id, text), [4, 5, 7, 9]);
+}
+
+#[test]
+fn javadoc_link_well_known_api() {
+    let id = "javadoc-link-well-known-api";
+    let text = "/**
+ * {@link String} {@linkplain java.lang.Class classes}
+ * {@link java.lang.Iterable<T>}
+ * {@link String#length()} {@link java.lang.ref} {@link Object}
+ */
+class A { }
+";
+    assert_eq!(lines(id, text), [2, 2, 3]);
+    let expected = text
+        .replace("{@link String}", "{@code String}")
+        .replace("{@link java.lang.Iterable<T>}", "{@code Iterable<T>}");
+    assert_eq!(fixed(id, text), expected);
+    let names = (
+        "well-known-simple-names",
+        RawValue::List(vec!["Object".into()]),
+    );
+    let packages = ("well-known-qualified-packages", RawValue::List(vec![]));
+    assert_eq!(lines_with(id, &[names, packages], text), [4]);
+}
+
+#[test]
+fn prefer_code_or_snippet_javadoc_inline_tag() {
+    let id = "prefer-code-or-snippet-javadoc-inline-tag";
+    let text = "/**
+ * <code>a()</code> <code>a &lt; b</code>
+ * <pre>
+ * {@code a}
+ * </pre>
+ * <code>{</code> <CODE>a</CODE> {@code <code>a</code>}
+ * <pre>
+ * /*
+ * * a
+ * </pre>
+ * {@link A <code>b</code>}
+ * <pre><code>a</code></pre>
+ */
+class A { }
+";
+    assert_eq!(lines(id, text), [2, 2, 3, 11, 12]);
+    let expected = text
+        .replace("* <code>a()</code>", "* {@code a()}")
+        .replace("{@link A <code>b</code>}", "{@link A {@code b}}");
+    assert_eq!(fixed(id, text), expected);
+}
+
+#[test]
+fn prefer_literal_javadoc_inline_tag() {
+    let text = "/**
+ * a &lt; b &nbsp; c
+ * <code>a &lt; b</code> {@code &lt;}
+ * <pre>
+ * a &lt; b
+ * </pre>
+ * <a href=\"a&amp;b\">a</a>
+ * {@link A a &amp; b}
+ * {@link A <code>a &amp; b</code>}
+ * @see \"a &amp; b\"
+ * @return a &gt; b
+ */
+class A { }
+";
+    assert_eq!(lines("prefer-literal-javadoc-inline-tag", text), [2, 8, 11]);
+}

@@ -355,6 +355,14 @@ pub const CHECKSTYLE: &[Variant] = &[
     ("JavaNCSS", &[("recordMaximum", "5")]),
     ("JavadocContentLocation", &[("location", "first_line")]),
     ("JavadocLeadingAsteriskAlign", &[("indentation", "2")]),
+    (
+        "JavadocLinkWellKnownApi",
+        &[("wellKnownQualifiedPackages", "java.util,java.io")],
+    ),
+    (
+        "JavadocLinkWellKnownApi",
+        &[("wellKnownSimpleNames", "Object,List,Map")],
+    ),
     ("JavadocMethod", &[("accessModifiers", "public")]),
     (
         "JavadocMethod",
@@ -371,6 +379,19 @@ pub const CHECKSTYLE: &[Variant] = &[
     ),
     ("JavadocPackage", &[("allowLegacy", "true")]),
     ("JavadocParagraph", &[("allowNewlineParagraph", "false")]),
+    ("JavadocRegexp", &[("format", "\\bTODO\\b")]),
+    (
+        "JavadocRegexp",
+        &[("format", "\\bfixme\\b"), ("ignoreCase", "true")],
+    ),
+    (
+        "JavadocRegexp",
+        &[
+            ("format", "\\bthis method\\b"),
+            ("ignoreCase", "true"),
+            ("ignoreMarkup", "true"),
+        ],
+    ),
     ("JavadocTagContinuationIndentation", &[("offset", "2")]),
     ("JavadocType", &[("allowMissingParamTags", "true")]),
     ("JavadocType", &[("allowUnknownTags", "true")]),

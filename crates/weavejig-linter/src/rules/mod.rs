@@ -54,9 +54,12 @@ mod inner_assignment;
 mod interface_is_type;
 mod invalid_javadoc_position;
 mod javadoc_asterisks;
+mod javadoc_inline_tags;
+mod javadoc_links;
 mod javadoc_method;
 mod javadoc_package;
 mod javadoc_paragraph;
+mod javadoc_regexp;
 mod javadoc_tag_order;
 mod javadoc_tag_use;
 mod javadoc_tags;
@@ -324,7 +327,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &metrics::JavaNcss,
     &javadoc_asterisks::JavadocBlockTagLocation,
     &javadoc_asterisks::JavadocContentLocation,
+    &javadoc_asterisks::JavadocEndCommentDelimiter,
     &javadoc_asterisks::JavadocLeadingAsteriskAlign,
+    &javadoc_links::JavadocLinkFirstOccurrence,
+    &javadoc_links::JavadocLinkWellKnownApi,
     &javadoc_method::JavadocMethod,
     &javadoc_asterisks::JavadocMissingLeadingAsterisk,
     &javadoc_asterisks::JavadocMissingWhitespaceAfterAsterisk,
@@ -332,6 +338,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &javadoc_package::JavadocPackage,
     &javadoc_paragraph::JavadocParagraph,
     &javadoc_tag_order::JavadocParamOrder,
+    &javadoc_regexp::JavadocRegexp,
     &javadoc_tag_order::JavadocSeeTagOrder,
     &javadoc_tags::JavadocTagContinuationIndentation,
     &javadoc_tag_order::JavadocThrowsOrder,
@@ -431,6 +438,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &padding::ParenPad,
     &patterns::PatternVariableAssignment,
     &naming::PATTERN_VARIABLE_NAME,
+    &javadoc_inline_tags::PreferCodeOrSnippetJavadocInlineTag,
+    &javadoc_inline_tags::PreferLiteralJavadocInlineTag,
     &jdk_usage::PrimitiveWrapperInstantiation,
     &clone_finalize::ProperCloneImplementation,
     &class_design::ProtectedMemberInFinalClass,
