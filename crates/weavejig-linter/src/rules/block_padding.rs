@@ -10,8 +10,8 @@ use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
 /// One blank line follows the `{` of a block, and one is before its `}`.
 ///
 /// `top-separator` and `bottom-separator` can ask for no blank line
-/// instead, or for nothing. Only the lines next to that of the brace count,
-/// so in a body that is empty but for one blank line, that is both.
+/// instead, or for nothing. In a body that is empty but for one blank line,
+/// that one is both.
 pub(crate) struct EmptyLineWrappingInBlock;
 
 static META: RuleMeta = RuleMeta::new(
@@ -128,7 +128,7 @@ impl Rule for EmptyLineWrappingInBlock {
         let blank_lines = |count: u32| line_ending(ctx).repeat(count as usize);
         let (first, last) = (ctx.line_of(&open), ctx.line_of(&close));
         if let Some(wanted) = wanted(ctx.options.str("top-separator")) {
-            let has = (first + 1..)
+            let has = (first + 1..last)
                 .take_while(|line| is_blank(ctx, *line))
                 .count() as u32;
             // With code after the brace there is no line to break after it.
@@ -142,13 +142,13 @@ impl Rule for EmptyLineWrappingInBlock {
             report(&open, wanted, has, edit, out);
         }
         if let Some(wanted) = wanted(ctx.options.str("bottom-separator")) {
-            let has = (1..last)
+            let has = (first + 1..last)
                 .rev()
                 .take_while(|line| is_blank(ctx, *line))
                 .count() as u32;
             // Blank lines that reach up to the `{` are changed by what is
             // reported there.
-            let is_shared = first + has + 1 >= last;
+            let is_shared = first + has + 1 == last;
             let edit =
                 (blank_before(ctx.text, close.text_range().start()) && !is_shared).then(|| {
                     let lines = TextRange::new(
