@@ -297,7 +297,7 @@ fn markdown_references(lines: &[SyntaxToken], names: &mut HashSet<String>) {
                 let is_name = !target.contains(|c: char| c.is_whitespace() || c == '`')
                     || target.contains('(');
                 if !has_target && is_name && !after.starts_with(':') {
-                    reference(target, names);
+                    reference(&target.replace('\\', ""), names);
                 }
             }
             _ => {}
@@ -315,51 +315,137 @@ fn is_link_target(text: &str) -> bool {
             .is_none_or(|(_, title)| title.trim_start().starts_with(['"', '\'', '(']))
 }
 
-/// Adds the names a Javadoc reference such as `Foo.Bar#baz(Qux, int)` at
-/// the start of `text` begins with.
+/// Adds the names that a Javadoc reference such as `Foo.Bar#baz(Qux, int)`
+/// at the start of `text` begins with. One that is not written right refers
+/// to nothing.
 fn reference(text: &str, names: &mut HashSet<String>) {
-    let text = text.trim_start();
-    // `@see <a href="...">` and `@see "A book"` refer to nothing here.
-    if text.starts_with(['<', '"']) {
-        return;
-    }
-    // Spaces are part of it only between brackets.
-    let mut depth = 0usize;
-    // What comes before the current character, spaces aside.
-    let mut previous = None;
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        match c {
-            '(' | '<' => depth += 1,
-            ')' if depth <= 1 => return,
-            ')' | '>' => depth = depth.saturating_sub(1),
-            '}' => return,
-            _ if c.is_whitespace() => {
-                if depth == 0 {
-                    return;
-                }
-                continue;
-            }
-            _ => {}
-        }
-        let starts_name = !matches!(previous, Some('.' | '#' | ':'))
-            && !previous.is_some_and(is_name_part)
-            && !c.is_ascii_digit();
-        if is_name_part(c) {
-            let mut end = at + c.len_utf8();
-            while let Some((next, c)) = chars.next_if(|(_, c)| is_name_part(*c)) {
-                end = next + c.len_utf8();
-            }
-            if starts_name {
-                names.insert(text[at..end].to_string());
-            }
-        }
-        previous = Some(c);
+    let mut reader = Reference {
+        rest: text.trim_start(),
+        names: Vec::new(),
+    };
+    let ends = |rest: &str| rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n', '}']);
+    if reader.member().is_some() && ends(reader.rest) {
+        names.extend(reader.names);
     }
 }
 
-fn is_name_part(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '$'
+/// Reads a reference. Each method returns `None` if what is next is not what
+/// it reads.
+struct Reference<'a> {
+    rest: &'a str,
+    /// The names it starts with, and those that the types in it do.
+    names: Vec<String>,
+}
+
+impl Reference<'_> {
+    fn eat(&mut self, expected: char) -> Option<()> {
+        self.rest = self.rest.strip_prefix(expected)?;
+        Some(())
+    }
+
+    fn name(&mut self) -> Option<String> {
+        let rest = self
+            .rest
+            .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+        let name = &self.rest[..self.rest.len() - rest.len()];
+        self.rest = rest;
+        (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()))
+            .then(|| name.to_string())
+    }
+
+    fn space(&mut self) {
+        self.rest = self.rest.trim_start();
+    }
+
+    /// `module/Type#name(Type, Type)`, `Type`, `#name` or `Type##anchor`.
+    fn member(&mut self) -> Option<()> {
+        if let Some((module, rest)) = self.rest.split_once('/')
+            && module
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '$'))
+        {
+            self.rest = rest;
+        }
+        if !self.rest.starts_with('#') {
+            self.ty()?;
+        }
+        if self.eat('#').is_none() {
+            return Some(());
+        }
+        if self.eat('#').is_some() {
+            self.rest = self
+                .rest
+                .trim_start_matches(|c: char| !c.is_whitespace() && c != '}');
+            return Some(());
+        }
+        self.name()?;
+        if self.eat('(').is_none() {
+            return Some(());
+        }
+        self.space();
+        if self.eat(')').is_some() {
+            return Some(());
+        }
+        loop {
+            self.space();
+            self.ty()?;
+            if let Some(rest) = self.rest.strip_prefix("...") {
+                self.rest = rest;
+            }
+            self.space();
+            // Parameters may have names.
+            if self
+                .rest
+                .starts_with(|c: char| c.is_alphabetic() || c == '_')
+            {
+                self.name()?;
+                self.space();
+            }
+            if self.eat(')').is_some() {
+                return Some(());
+            }
+            self.eat(',')?;
+        }
+    }
+
+    /// `a.b.C<D, ? extends E>[]`
+    fn ty(&mut self) -> Option<()> {
+        let first = self.name()?;
+        self.names.push(first);
+        loop {
+            if self.eat('<').is_some() {
+                loop {
+                    self.space();
+                    if self.eat('?').is_some() {
+                        self.space();
+                        let bound = ["extends ", "super "]
+                            .iter()
+                            .find_map(|word| self.rest.strip_prefix(word));
+                        if let Some(rest) = bound {
+                            self.rest = rest.trim_start();
+                            self.ty()?;
+                        }
+                    } else {
+                        self.ty()?;
+                    }
+                    self.space();
+                    if self.eat('>').is_some() {
+                        break;
+                    }
+                    self.eat(',')?;
+                }
+            }
+            if self.rest.starts_with("..") || self.eat('.').is_none() {
+                break;
+            }
+            self.name()?;
+        }
+        while self.eat('[').is_some() {
+            self.space();
+            self.eat(']')?;
+        }
+        Some(())
+    }
 }
 
 /// An import declaration and the comments that travel with it.

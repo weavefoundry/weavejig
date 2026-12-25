@@ -5,7 +5,7 @@ in as many ways as could be thought of. The files are scored like the rest of
 the smoke corpus (`cargo xtask score`), which compares what WeaveJig reports
 for them with what Checkstyle and PMD report.
 
-The five directories hold the probes of the rules that came later:
+The six directories hold the probes of the rules that came later:
 
 - `javadoc/` is for the rules about Javadoc comments. Many of its files are
   a class with one field per case, each under a comment that is the case.
@@ -32,6 +32,11 @@ The five directories hold the probes of the rules that came later:
   round, all of them in layouts no one writes (a `(` that starts a line, a
   type on the line after its modifiers); `IndentNestedLambdas.java` has the
   one shape that real code has, a block lambda in a chain inside another.
+- `checkstyle/` is for the opt-in rules that mirror the rest of
+  Checkstyle's checks, one file to a rule or a family of rules. Checkstyle
+  does not look into the `->` rules of a `switch` that ends a `case`, so it
+  sees a fall through in two lines of `SwitchLabels.java` and
+  `Switches.java` where there is none.
 - `pmd/` is for the rules that mirror PMD. Each file is named after the rule
   or the family of rules it probes. PMD knows the classes of the JDK and of
   the libraries it ships with (Guava, Commons IO, Commons Lang, Gson, jsoup

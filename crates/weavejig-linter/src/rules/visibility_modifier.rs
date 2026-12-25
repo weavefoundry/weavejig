@@ -82,7 +82,7 @@ static META: RuleMeta = RuleMeta::new(
 /// Whether a class, as written, is one of `canonical`: written in full,
 /// or by its simple name where the file does not import another class of
 /// that name.
-fn is_listed(written: &str, canonical: &[String], root: &SyntaxNode) -> bool {
+pub(super) fn is_listed(written: &str, canonical: &[String], root: &SyntaxNode) -> bool {
     let listed = |name: &str| canonical.iter().any(|canonical| canonical.trim() == name);
     if written.contains('.') {
         return listed(written);

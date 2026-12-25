@@ -471,7 +471,7 @@ fn migrate_converts_a_checkstyle_configuration() {
       <property name="scope" value="private"/>
     </module>
     <module name="Indentation"/>
-    <module name="RequireThis"/>
+    <module name="MatchXpath"/>
   </module>
 </module>
 "#;
@@ -502,7 +502,7 @@ fn migrate_converts_a_checkstyle_configuration() {
     assert!(toml.contains("[[lint.suppressions]]\nfiles = '[/\\\\]test[/\\\\]'\n"));
     let notes = stderr(&output);
     assert!(!notes.contains("layout"), "{notes}");
-    assert!(notes.contains("note: no rule yet for: RequireThis"));
+    assert!(notes.contains("note: no rule yet for: MatchXpath"));
 
     // To a file, which is not replaced unless asked.
     let to_file = [

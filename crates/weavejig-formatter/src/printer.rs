@@ -304,7 +304,8 @@ fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
         let Some((split, _)) = split else {
             break;
         };
-        let tail = rest[split..].trim_start().to_string();
+        // Of several spaces, those past the limit stay.
+        let tail = rest[split + 1..].to_string();
         rest.truncate(split);
         lines.push(rest.trim_end().to_string());
         rest = format!("// {tail}");

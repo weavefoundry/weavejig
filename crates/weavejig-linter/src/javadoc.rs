@@ -57,6 +57,30 @@ pub(crate) struct Javadoc<'a> {
     pub(crate) malformed: bool,
 }
 
+/// An inline tag, such as `{@link Name label}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InlineTag<'a> {
+    /// The name without its `@`.
+    pub(crate) name: &'a str,
+    /// The offset of its `{` in the comment.
+    pub(crate) at: usize,
+    /// The offset of its `}`.
+    pub(crate) close: usize,
+}
+
+impl InlineTag<'_> {
+    /// Where what follows the name starts.
+    pub(crate) fn content(&self) -> usize {
+        self.at + 2 + self.name.len()
+    }
+
+    /// Whether what is in the tag is shown as it is, and not read as HTML
+    /// or tags.
+    pub(crate) fn is_verbatim(&self) -> bool {
+        matches!(self.name, "code" | "literal" | "snippet")
+    }
+}
+
 /// An HTML tag in a Javadoc comment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HtmlTag {
@@ -290,6 +314,59 @@ impl<'a> Javadoc<'a> {
         self.inline
             .iter()
             .any(|(open, close)| *open < offset && offset <= *close)
+    }
+
+    /// The inline tags of the comment in order, with those inside others
+    /// but not those in code.
+    pub(crate) fn inline_tags(&self) -> Vec<InlineTag<'a>> {
+        let mut tags = Vec::new();
+        // The last one is next.
+        let mut ranges: Vec<(usize, usize)> = self.inline.iter().rev().copied().collect();
+        while let Some((at, close)) = ranges.pop() {
+            let name = &self.text[at + 2..close];
+            let len = name
+                .find(|c: char| !c.is_alphanumeric())
+                .unwrap_or(name.len());
+            let tag = InlineTag {
+                name: &name[..len],
+                at,
+                close,
+            };
+            if !tag.is_verbatim() {
+                let from = tag.content();
+                let (inner, _) = inline_tag_ranges(&self.text[from..close]);
+                ranges.extend(inner.iter().rev().map(|(a, b)| (from + a, from + b)));
+            }
+            tags.push(tag);
+        }
+        tags
+    }
+
+    /// Where the first text from `at` on is, over line breaks and the
+    /// asterisks after them; at most `end`.
+    pub(crate) fn skip_space(&self, at: usize, end: usize) -> usize {
+        skip_space(self.text, &self.lines, at, end)
+    }
+
+    /// Where the first word of the text between two offsets ends. The
+    /// parameters of a method belong to a reference, spaces and all, and a
+    /// title in quotes is one word.
+    pub(crate) fn word_end(&self, from: usize, to: usize) -> usize {
+        let start = self.skip_space(from, to);
+        let word = &self.text[start..to];
+        // What ends the parentheses or quotes the word is in.
+        let mut closing = None;
+        for (at, c) in word.char_indices() {
+            match closing {
+                Some(end) if c == end => closing = None,
+                Some(_) => {}
+                None if c.is_whitespace() || c == '<' && at > 0 => return start + at,
+                None if c == '(' => closing = Some(')'),
+                None if c == '"' && at == 0 => closing = Some('"'),
+                None => {}
+            }
+        }
+        to
     }
 
     /// Whether a line has nothing on it but its leading asterisk. A line
