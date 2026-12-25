@@ -23,8 +23,11 @@ static META: RuleMeta = RuleMeta::new(
 /// The enum declared in this file that `name` (simple or qualified) means.
 fn enum_named(root: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
     let simple = name.rsplit('.').next().unwrap_or(name);
-    root.descendants()
-        .find(|node| node.kind() == ENUM_DECL && ast::name_text(node) == simple)
+    ast::names(root)
+        .types(simple)
+        .iter()
+        .find(|node| node.kind() == ENUM_DECL)
+        .cloned()
 }
 
 impl Rule for NonExhaustiveSwitch {

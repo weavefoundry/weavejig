@@ -127,9 +127,11 @@ fn is_comparable(class: &SyntaxNode, root: &SyntaxNode, seen: usize) -> bool {
     };
     let superclass = superclass.split('<').next().unwrap_or_default();
     let superclass = classes::simple_name(superclass);
-    root.descendants()
-        .filter(|node| node.kind() == CLASS_DECL && ast::name_text(node) == superclass)
-        .any(|declared| is_comparable(&declared, root, seen + 1))
+    ast::names(root)
+        .types(superclass)
+        .iter()
+        .filter(|declared| declared.kind() == CLASS_DECL)
+        .any(|declared| is_comparable(declared, root, seen + 1))
 }
 
 impl Rule for OverrideBothEqualsAndHashcode {

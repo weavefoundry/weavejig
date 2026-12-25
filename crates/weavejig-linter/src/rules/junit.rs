@@ -415,12 +415,11 @@ fn has_jupiter_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> boo
                     .any(|name| name == "Nested")
         })
         || supertypes(class).iter().any(|simple| {
-            root.descendants()
-                .filter(|node| {
-                    matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-                        && ast::name_text(node) == *simple
-                })
-                .any(|supertype| has_jupiter_tests(&supertype, root, depth + 1))
+            ast::names(root)
+                .types(simple)
+                .iter()
+                .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
+                .any(|supertype| has_jupiter_tests(supertype, root, depth + 1))
         })
 }
 
@@ -583,12 +582,11 @@ fn has_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
             || member.kind() == CLASS_DECL
                 && has_annotation_of(member, root, &["org.junit.jupiter.api.Nested"])
     }) || supertypes(class).iter().any(|simple| {
-        root.descendants()
-            .filter(|node| {
-                matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-                    && ast::name_text(node) == *simple
-            })
-            .any(|supertype| has_tests(&supertype, root, depth + 1))
+        ast::names(root)
+            .types(simple)
+            .iter()
+            .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
+            .any(|supertype| has_tests(supertype, root, depth + 1))
     })
 }
 

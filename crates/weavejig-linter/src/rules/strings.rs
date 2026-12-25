@@ -429,13 +429,15 @@ fn is_known_class(site: &SyntaxNode, ty: &str) -> bool {
     let Some(root) = site.ancestors().last() else {
         return false;
     };
-    ast::imports(&root).iter().any(|(_, import)| {
+    let names = ast::names(&root);
+    names.imports.iter().any(|import| {
         !import.is_static
             && import.simple_name() == Some(ty)
             && (import.name.starts_with("java.") || import.name.starts_with("javax."))
-    }) || root.descendants().any(|node| {
-        (node.kind().is_type_decl() || node.kind() == TYPE_PARAM) && ast::name_text(&node) == ty
-    })
+    }) || !names.types(ty).is_empty()
+        || root
+            .descendants()
+            .any(|node| node.kind() == TYPE_PARAM && ast::name_text(&node) == ty)
 }
 
 // --- Shapes -------------------------------------------------------------------

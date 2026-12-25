@@ -704,17 +704,14 @@ fn is_predicate(ty: &SyntaxNode, written: &str) -> bool {
         }
         let simple = crate::classes::simple_name(written);
         depth < 4
-            && root
-                .descendants()
-                .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
-                .any(|class| {
-                    class
-                        .children()
-                        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-                        .flat_map(|clause| clause.children().collect::<Vec<_>>())
-                        .filter(|supertype| ast::is_type(supertype.kind()))
-                        .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
-                })
+            && ast::names(root).types(simple).iter().any(|class| {
+                class
+                    .children()
+                    .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
+                    .flat_map(|clause| clause.children().collect::<Vec<_>>())
+                    .filter(|supertype| ast::is_type(supertype.kind()))
+                    .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
+            })
     }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
     known(&root, written, 0)
