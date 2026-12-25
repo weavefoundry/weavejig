@@ -226,6 +226,8 @@ fn at_cast(p: &Parser<'_>) -> bool {
     }
     // After `(Name)`, `+` and `-` are binary operators.
     match p.kind_at(end + 1) {
+        // `(Supplier<Foo>) @A Foo::new`, as javac has it.
+        AT => p.kind_at(end - 1) == GT,
         IDENT | L_PAREN | BANG | TILDE | THIS_KW | SUPER_KW | NEW_KW | SWITCH_KW | VOID_KW => true,
         kind => kind.is_literal() || kind.is_primitive_type(),
     }
@@ -418,6 +420,15 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         return ty;
     }
     match kind {
+        // `@A Foo::new`: only the type of a method reference can be
+        // annotated.
+        AT if la_annotations(p, p.pos()) > p.pos() => {
+            let ty = types::type_(p);
+            if !p.at(COLON_COLON) {
+                p.expect(COLON_COLON);
+            }
+            ty
+        }
         IDENT => {
             if !p.no_lambda && p.nth(1) == ARROW {
                 return Some(lambda(p));
