@@ -15,7 +15,8 @@ use crate::{Context, Diagnostic, Rule, RuleMeta};
 /// An import whose name nothing in the file uses.
 ///
 /// A name counts as used if it appears in code, or in a Javadoc reference
-/// such as `{@link Name}` or `@throws Name`. Wildcard imports are never
+/// such as `{@link Name}` or `@throws Name`, or, in Markdown (`///`),
+/// `[Name]`. Checkstyle does not read Markdown. Wildcard imports are never
 /// reported: what they bring in cannot be known from the file alone. An
 /// import of a type in `java.lang` is always reported: nothing needs it.
 pub(crate) struct UnusedImports;
@@ -157,6 +158,20 @@ pub(super) fn used_names(root: &SyntaxNode, javadoc: JavadocUse) -> HashSet<Stri
                 javadoc_references(current.text(), &mut names);
                 used.extend(names.into_iter().filter(|name| !shadowed(name, at)));
             }
+
+            LINE_COMMENT
+                if javadoc != JavadocUse::Ignored && javadoc::starts_markdown(&current) =>
+            {
+                let text = javadoc::markdown_text(&current);
+
+                if javadoc == JavadocUse::AsPmdReads {
+                    pmd_javadoc_references(&text, &mut used);
+                } else {
+                    let mut names = HashSet::new();
+                    javadoc_references(&text, &mut names);
+                    used.extend(names.into_iter().filter(|name| !shadowed(name, at)));
+                }
+            }
             _ => {}
         }
     }
@@ -170,6 +185,8 @@ const PMD_REFERENCE: &str = r"((?:[A-Za-z][A-Za-z0-9_]*\.)*(?:[A-Za-z][A-Za-z0-9
 
 static PMD_REFERENCES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
+        // A link in Markdown.
+        format!(r"\[{PMD_REFERENCE}\]"),
         format!(r"@see\s+{PMD_REFERENCE}"),
         format!(r"\{{@link(?:plain)?\s+{PMD_REFERENCE}[\s\}}]"),
         r"\{@value\s+([A-Za-z][A-Za-z0-9_]*)[\s#\}]".to_string(),
@@ -195,6 +212,8 @@ fn pmd_javadoc_references(comment: &str, used: &mut HashSet<String>) {
             used.insert(first.to_string());
         }
     };
+    // Only Markdown has links in brackets.
+    let is_markdown = !comment.starts_with("/*");
     // A reference may be broken over lines; the `*` each line starts with
     // is not part of it.
     let text: String = comment
@@ -202,7 +221,10 @@ fn pmd_javadoc_references(comment: &str, used: &mut HashSet<String>) {
         .map(|line| line.trim_start().trim_start_matches('*'))
         .collect::<Vec<_>>()
         .join("\n");
-    for pattern in PMD_REFERENCES.iter() {
+    for (i, pattern) in PMD_REFERENCES.iter().enumerate() {
+        if i == 0 && !is_markdown {
+            continue;
+        }
         for found in pattern.captures_iter(&text) {
             if let Some(ty) = found.get(1) {
                 add(ty.as_str());
@@ -227,6 +249,14 @@ static BLOCK_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)^@(?:see|throws|exception)\s+([^\n]*)").expect("valid pattern")
 });
 
+/// A link in Markdown: `[Ref]`, or `[text][Ref]`.
+static MARKDOWN_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"\[\s*((?:{NAME_PATTERN})?(?:#[^\[\]()]*(?:\([^()]*\))?)?)\s*\]"
+    ))
+    .expect("valid pattern")
+});
+
 /// The types of a referenced member's parameters: `(A, b.C)`.
 static ARGUMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"[(,]\s*({NAME_PATTERN})")).expect("valid pattern"));
@@ -240,12 +270,18 @@ fn javadoc_references(comment: &str, used: &mut HashSet<String>) {
     let first_part = |name: &str| name.split('.').next().unwrap_or(name).to_string();
     // Without the asterisks that start its lines, so that a reference may
     // run over a line break.
+    let is_markdown = !comment.starts_with("/*");
     let text = javadoc::lines(comment).join("\n");
     // An inline tag may stand in the text of a block tag: each is looked
     // for on its own.
     let references = INLINE_REFERENCE
         .captures_iter(&text)
-        .chain(BLOCK_REFERENCE.captures_iter(&text));
+        .chain(BLOCK_REFERENCE.captures_iter(&text))
+        .chain(
+            MARKDOWN_REFERENCE
+                .captures_iter(&text)
+                .filter(|_| is_markdown),
+        );
     for captures in references {
         let Some(reference) = captures.get(1) else {
             continue;
@@ -273,11 +309,22 @@ mod tests {
              * @param Unrelated x\n */",
             &mut used,
         );
-        let mut names: Vec<_> = used.into_iter().collect();
+        let mut names: Vec<_> = used.drain().collect();
         names.sort();
         assert_eq!(
             names,
             ["Baz", "Foo", "Limits", "Map", "Other", "Problem", "java"]
         );
+
+        // In Markdown, brackets link too. The text of a link counts as well
+        // if it could be a name: better to keep an import too many.
+
+        javadoc_references(
+            "See [Foo#bar(Baz)] and [text][Map.Entry], not [two words].\n@see Other",
+            &mut used,
+        );
+        let mut names: Vec<_> = used.into_iter().collect();
+        names.sort();
+        assert_eq!(names, ["Baz", "Foo", "Map", "Other", "text"]);
     }
 }

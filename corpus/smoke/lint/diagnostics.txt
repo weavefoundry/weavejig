@@ -32443,14 +32443,12 @@ pmd/DanglingDocLines.java:1:1: type-name-mismatch
 pmd/DanglingDocLines.java:4:1: missing-ctor
 pmd/DanglingDocLines.java:4:7: at-least-one-constructor
 pmd/DanglingDocLines.java:6:3: indentation
-pmd/DanglingDocLines.java:6:3: javadoc-variable
 pmd/DanglingDocLines.java:6:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:6:7: google-non-constant-field-name
 pmd/DanglingDocLines.java:6:7: short-variable
 pmd/DanglingDocLines.java:6:7: visibility-modifier
 pmd/DanglingDocLines.java:9:3: empty-line-separator
 pmd/DanglingDocLines.java:9:3: indentation
-pmd/DanglingDocLines.java:9:3: javadoc-variable
 pmd/DanglingDocLines.java:9:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:9:7: google-non-constant-field-name
 pmd/DanglingDocLines.java:9:7: short-variable
@@ -32498,7 +32496,6 @@ pmd/DanglingDocLines.java:24:7: visibility-modifier
 pmd/DanglingDocLines.java:25:3: dangling-javadoc
 pmd/DanglingDocLines.java:28:3: declaration-order
 pmd/DanglingDocLines.java:28:3: indentation
-pmd/DanglingDocLines.java:28:3: javadoc-variable
 pmd/DanglingDocLines.java:28:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:28:7: field-declarations-should-be-at-start-of-class
 pmd/DanglingDocLines.java:28:7: google-non-constant-field-name
@@ -32517,7 +32514,6 @@ pmd/DanglingDocLines.java:29:10: trailing-comment
 pmd/DanglingDocLines.java:30:3: declaration-order
 pmd/DanglingDocLines.java:30:3: empty-line-separator
 pmd/DanglingDocLines.java:30:3: indentation
-pmd/DanglingDocLines.java:30:3: javadoc-variable
 pmd/DanglingDocLines.java:30:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:30:7: field-declarations-should-be-at-start-of-class
 pmd/DanglingDocLines.java:30:7: google-non-constant-field-name
@@ -32526,7 +32522,6 @@ pmd/DanglingDocLines.java:30:7: visibility-modifier
 pmd/DanglingDocLines.java:32:3: declaration-order
 pmd/DanglingDocLines.java:32:3: empty-line-separator
 pmd/DanglingDocLines.java:32:3: indentation
-pmd/DanglingDocLines.java:32:3: javadoc-variable
 pmd/DanglingDocLines.java:33:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:33:7: field-declarations-should-be-at-start-of-class
 pmd/DanglingDocLines.java:33:7: google-non-constant-field-name
@@ -32545,7 +32540,6 @@ pmd/DanglingDocLines.java:36:7: visibility-modifier
 pmd/DanglingDocLines.java:39:3: declaration-order
 pmd/DanglingDocLines.java:39:3: empty-line-separator
 pmd/DanglingDocLines.java:39:3: indentation
-pmd/DanglingDocLines.java:39:3: javadoc-variable
 pmd/DanglingDocLines.java:39:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:39:7: field-declarations-should-be-at-start-of-class
 pmd/DanglingDocLines.java:39:7: google-non-constant-field-name
@@ -32554,7 +32548,6 @@ pmd/DanglingDocLines.java:39:7: visibility-modifier
 pmd/DanglingDocLines.java:42:3: declaration-order
 pmd/DanglingDocLines.java:42:3: empty-line-separator
 pmd/DanglingDocLines.java:42:3: indentation
-pmd/DanglingDocLines.java:42:3: javadoc-variable
 pmd/DanglingDocLines.java:42:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:42:7: field-declarations-should-be-at-start-of-class
 pmd/DanglingDocLines.java:42:7: google-non-constant-field-name
@@ -32563,7 +32556,6 @@ pmd/DanglingDocLines.java:42:7: visibility-modifier
 pmd/DanglingDocLines.java:44:3: declaration-order
 pmd/DanglingDocLines.java:44:3: empty-line-separator
 pmd/DanglingDocLines.java:44:3: indentation
-pmd/DanglingDocLines.java:44:3: javadoc-variable
 pmd/DanglingDocLines.java:44:7: comment-default-access-modifier
 pmd/DanglingDocLines.java:44:7: field-declarations-should-be-at-start-of-class
 pmd/DanglingDocLines.java:44:7: google-non-constant-field-name
