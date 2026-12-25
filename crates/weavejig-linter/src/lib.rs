@@ -143,6 +143,7 @@ impl Severity {
 pub struct Diagnostic {
     /// Id of the rule that produced this diagnostic, or [`SYNTAX_ERROR`].
     pub rule: &'static str,
+    /// One line.
     pub message: String,
     pub range: TextRange,
     pub fix: Option<Fix>,
@@ -160,9 +161,19 @@ impl Diagnostic {
         range: TextRange,
         message: impl Into<String>,
     ) -> Diagnostic {
+        let mut message = message.into();
+        // Code that a message quotes may go over several lines.
+        if message.contains(['\n', '\r']) {
+            message = message
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
         Diagnostic {
             rule: meta.id,
-            message: message.into(),
+            message,
             range,
             fix: None,
             severity: Severity::Warning,

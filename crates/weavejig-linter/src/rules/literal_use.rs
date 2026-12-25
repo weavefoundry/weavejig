@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::rules::util::excerpt;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Underscores in numeric literals -----------------------------------------
@@ -203,7 +204,10 @@ impl Rule for AvoidDuplicateLiterals {
                 out.push(Diagnostic::new(
                     &DUPLICATE_META,
                     first.text_range(),
-                    format!("the string \"{content}\" appears {count} times in this file"),
+                    format!(
+                        "the string \"{}\" appears {count} times in this file",
+                        excerpt(content)
+                    ),
                 ));
             }
         }

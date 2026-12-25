@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::rules::util::excerpt;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
 /// The same string written in several places has to be changed in all of
@@ -111,7 +112,8 @@ impl Rule for MultipleStringLiterals {
                 &META,
                 tokens[0].text_range(),
                 format!(
-                    "the string {text} is written {} times in this file",
+                    "the string {} is written {} times in this file",
+                    excerpt(&text),
                     tokens.len()
                 ),
             ));

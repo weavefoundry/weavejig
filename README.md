@@ -94,6 +94,21 @@ vim.lsp.config("weavejig", {
 vim.lsp.enable("weavejig")
 ```
 
+### Git hooks and CI
+
+For [pre-commit](https://pre-commit.com), with `weavejig` on the `PATH`:
+
+```yaml
+repos:
+  - repo: https://github.com/weavefoundry/weavejig
+    rev: main # better a tag or a commit
+    hooks:
+      - id: weavejig-format
+      - id: weavejig-check
+```
+
+On GitHub Actions, `weavejig check --output-format github` puts each problem on the line of the pull request it is about.
+
 ### Configuration
 
 WeaveJig reads the nearest `weavejig.toml` in the current directory or above it. Without one, it formats in Google style and runs the rules that are on by default.

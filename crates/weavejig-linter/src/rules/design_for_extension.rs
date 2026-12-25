@@ -80,10 +80,11 @@ impl Rule for DesignForExtension {
                 .iter()
                 .any(|ignored| ignored == simple)
         });
-        let documented = ast::javadoc(node).is_some_and(|comment| {
-            ctx.options
-                .matches("required-javadoc-phrase", comment.text())
-        });
+        let comment = ast::javadoc(node)
+            .map(|comment| comment.text().to_string())
+            .or_else(|| ast::markdown(node));
+        let documented =
+            comment.is_some_and(|comment| ctx.options.matches("required-javadoc-phrase", &comment));
         if ignored || documented {
             return;
         }
