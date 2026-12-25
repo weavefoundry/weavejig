@@ -8,6 +8,7 @@
 //! and reports what it could not understand as [`SyntaxError`]s.
 
 mod grammar;
+mod ident;
 mod lexer;
 mod line_index;
 mod parser;
