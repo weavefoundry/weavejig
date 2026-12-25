@@ -38,7 +38,9 @@ mod textblock;
 mod verify;
 mod width;
 
-use weavejig_syntax::{BYTE_ORDER_MARK, SyntaxError, SyntaxNode, TextRange, TextSize, parse};
+use std::borrow::Cow;
+
+use weavejig_syntax::{BYTE_ORDER_MARK, Parse, SyntaxError, TextRange, TextSize, parse};
 
 /// The two styles google-java-format offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -110,11 +112,7 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
         return Err(FormatError::Syntax(parse.errors().to_vec()));
     }
     let original = parse.syntax();
-    let fixed = fix(text, &original);
-    let parse = match &fixed {
-        Some(fixed) => weavejig_syntax::parse(fixed),
-        None => parse,
-    };
+    let parse = fix(text, parse);
     if !parse.is_ok() {
         return Err(FormatError::Internal(
             "fixing modifiers, imports or redundant tokens broke the syntax".to_string(),
@@ -138,15 +136,31 @@ pub(crate) struct Edit {
     pub(crate) text: String,
 }
 
-/// The source with modifiers reordered, unused imports removed and tokens
-/// that do nothing dropped, or `None` if none of that changes anything.
-fn fix(text: &str, root: &SyntaxNode) -> Option<String> {
-    let mut edits = modifiers::reorder(root);
-    edits.extend(imports::fix(text, root));
-    edits.extend(removals(text, redundant::tokens(root)));
-    if edits.is_empty() {
-        return None;
+/// Puts modifiers in order, removes unused imports and tokens that do
+/// nothing, and then sorts the imports that are left.
+fn fix(text: &str, parse: Parse) -> Parse {
+    let root = parse.syntax();
+    let mut edits = modifiers::reorder(&root);
+    edits.extend(imports::remove_unused(text, &root));
+    edits.extend(removals(text, redundant::tokens(&root)));
+    let (text, parse) = if edits.is_empty() {
+        (Cow::Borrowed(text), parse)
+    } else {
+        let fixed = apply(text, edits);
+        let parse = weavejig_syntax::parse(&fixed);
+        (Cow::Owned(fixed), parse)
+    };
+    if !parse.is_ok() {
+        return parse;
     }
+    match imports::sort(&text, &parse.syntax()) {
+        Some(sorted) => weavejig_syntax::parse(&apply(&text, vec![sorted])),
+        None => parse,
+    }
+}
+
+/// The text with edits made, no two of which overlap.
+fn apply(text: &str, mut edits: Vec<Edit>) -> String {
     edits.sort_by_key(|edit| edit.range.start());
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -157,7 +171,7 @@ fn fix(text: &str, root: &SyntaxNode) -> Option<String> {
         at = usize::from(edit.range.end());
     }
     out.push_str(&text[at..]);
-    Some(out)
+    out
 }
 
 /// The edits that remove the tokens at `ranges`, which are in source order.
