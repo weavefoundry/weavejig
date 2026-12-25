@@ -55,7 +55,24 @@ pub(super) fn is_marked_unused(node: &SyntaxNode) -> bool {
 /// Whether `node`, or a declaration around it, is annotated
 /// `@SuppressWarnings` with `warning`, a name of the compiler's.
 pub(super) fn is_suppressed(node: &SyntaxNode, warning: &str) -> bool {
-    node.ancestors().any(|ancestor| {
+    // Expressions can be nested thousands deep, and have no annotations.
+    let may_be_annotated = |kind: SyntaxKind| {
+        kind.is_type_decl()
+            || matches!(
+                kind,
+                ENUM_CONSTANT
+                    | FIELD_DECL
+                    | METHOD_DECL
+                    | CONSTRUCTOR_DECL
+                    | PARAM
+                    | LOCAL_VAR_DECL
+                    | RESOURCE
+            )
+    };
+    let mut around = node
+        .ancestors()
+        .filter(|node| may_be_annotated(node.kind()));
+    around.any(|ancestor| {
         ast::annotations(&ancestor).iter().any(|annotation| {
             classes::simple_name(&ast::annotation_name(annotation)) == "SuppressWarnings"
                 && annotation.descendants_with_tokens().any(|element| {
