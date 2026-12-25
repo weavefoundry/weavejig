@@ -3,7 +3,8 @@
 use weavejig_syntax::{TextRange, TextSize};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Flags, Pattern, Rule, RuleMeta};
+use crate::rules::util::format_pattern;
+use crate::{Context, Diagnostic, Rule, RuleMeta};
 
 /// The default `format`, which no line can match.
 const NEVER: &str = "$.";
@@ -64,31 +65,13 @@ fn check(
     comments: Option<&[TextRange]>,
     out: &mut Vec<Diagnostic>,
 ) {
-    let Some(format) = ctx.options.regex("format") else {
+    let Some(format) = format_pattern(ctx) else {
         return;
     };
     // The default cannot match, so there is nothing to look for.
     if format.as_str() == NEVER {
         return;
     }
-    let insensitive: Pattern;
-    let format = if ctx.options.bool("ignore-case") {
-        match Pattern::with_flags(
-            format.as_str(),
-            Flags {
-                ignore_case: true,
-                ..Flags::default()
-            },
-        ) {
-            Ok(regex) => {
-                insensitive = regex;
-                &insensitive
-            }
-            Err(_) => format,
-        }
-    } else {
-        format
-    };
     let message = match ctx.options.str("message") {
         "" => format!("line matches the forbidden pattern `{}`", format.as_str()),
         message => message.to_string(),

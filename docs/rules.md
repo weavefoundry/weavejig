@@ -190,7 +190,10 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`java-ncss`](#java-ncss) | Checkstyle JavaNCSS |  |  |
 | [`javadoc-block-tag-location`](#javadoc-block-tag-location) | Checkstyle JavadocBlockTagLocation |  |  |
 | [`javadoc-content-location`](#javadoc-content-location) | Checkstyle JavadocContentLocation |  |  |
+| [`javadoc-end-comment-delimiter`](#javadoc-end-comment-delimiter) | Checkstyle JavadocEndCommentDelimiter |  | yes |
 | [`javadoc-leading-asterisk-align`](#javadoc-leading-asterisk-align) | Checkstyle JavadocLeadingAsteriskAlign |  |  |
+| [`javadoc-link-first-occurrence`](#javadoc-link-first-occurrence) | Checkstyle JavadocLinkFirstOccurrence |  |  |
+| [`javadoc-link-well-known-api`](#javadoc-link-well-known-api) | Checkstyle JavadocLinkWellKnownApi |  | yes |
 | [`javadoc-method`](#javadoc-method) | Checkstyle JavadocMethod |  |  |
 | [`javadoc-missing-leading-asterisk`](#javadoc-missing-leading-asterisk) | Checkstyle JavadocMissingLeadingAsterisk |  | yes |
 | [`javadoc-missing-whitespace-after-asterisk`](#javadoc-missing-whitespace-after-asterisk) | Checkstyle JavadocMissingWhitespaceAfterAsterisk |  | yes |
@@ -198,6 +201,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`javadoc-package`](#javadoc-package) | Checkstyle JavadocPackage |  |  |
 | [`javadoc-paragraph`](#javadoc-paragraph) | Checkstyle JavadocParagraph |  | yes |
 | [`javadoc-param-order`](#javadoc-param-order) | Checkstyle JavadocParamOrder |  |  |
+| [`javadoc-regexp`](#javadoc-regexp) | Checkstyle JavadocRegexp |  |  |
 | [`javadoc-see-tag-order`](#javadoc-see-tag-order) | Checkstyle JavadocSeeTagOrder |  |  |
 | [`javadoc-tag-continuation-indentation`](#javadoc-tag-continuation-indentation) | Checkstyle JavadocTagContinuationIndentation |  |  |
 | [`javadoc-throws-order`](#javadoc-throws-order) | Checkstyle JavadocThrowsOrder |  |  |
@@ -297,6 +301,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`paren-pad`](#paren-pad) | Checkstyle ParenPad |  | yes |
 | [`pattern-variable-assignment`](#pattern-variable-assignment) | Checkstyle PatternVariableAssignment |  |  |
 | [`pattern-variable-name`](#pattern-variable-name) | Checkstyle PatternVariableName | yes |  |
+| [`prefer-code-or-snippet-javadoc-inline-tag`](#prefer-code-or-snippet-javadoc-inline-tag) | Checkstyle PreferCodeOrSnippetJavadocInlineTag |  | yes |
+| [`prefer-literal-javadoc-inline-tag`](#prefer-literal-javadoc-inline-tag) | Checkstyle PreferLiteralJavadocInlineTag |  |  |
 | [`primitive-wrapper-instantiation`](#primitive-wrapper-instantiation) | PMD PrimitiveWrapperInstantiation |  |  |
 | [`proper-clone-implementation`](#proper-clone-implementation) | PMD ProperCloneImplementation |  |  |
 | [`protected-member-in-final-class`](#protected-member-in-final-class) | PMD ProtectedMemberInFinalClass |  |  |
@@ -1655,6 +1661,10 @@ The text of a multi-line Javadoc comment should start on its second line.
 |---|---|---|
 | `location` | `"second-line"` | where the text starts: `second-line` or `first-line` |
 
+### javadoc-end-comment-delimiter
+
+A Javadoc comment should end with a single asterisk.
+
 ### javadoc-leading-asterisk-align
 
 The asterisks that start the lines of a Javadoc comment should be lined up.
@@ -1662,6 +1672,19 @@ The asterisks that start the lines of a Javadoc comment should be lined up.
 | Option | Default | |
 |---|---|---|
 | `indentation` | `1` | how many columns to the right of the `/` of `/**` the asterisks stand (negative: to the left) |
+
+### javadoc-link-first-occurrence
+
+Javadoc should link to something only where it is first mentioned.
+
+### javadoc-link-well-known-api
+
+Javadoc should not link to classes everyone knows.
+
+| Option | Default | |
+|---|---|---|
+| `well-known-qualified-packages` | `["java.lang"]` | packages whose classes should not be linked to by their full name |
+| `well-known-simple-names` | `["String"]` | names of classes that should not be linked to |
 
 ### javadoc-method
 
@@ -1708,6 +1731,16 @@ Javadoc paragraphs should be separated by an empty line and start with `<p>`.
 ### javadoc-param-order
 
 `@param` tags should be in the order of the parameters.
+
+### javadoc-regexp
+
+Javadoc comments should not match a pattern of the project's choice.
+
+| Option | Default | |
+|---|---|---|
+| `format` | `"^$"` | the pattern no comment should match |
+| `ignore-case` | `false` | match letters of either case |
+| `ignore-markup` | `false` | match only the text a reader sees, without tags |
 
 ### javadoc-see-tag-order
 
@@ -2415,6 +2448,14 @@ Pattern variables should be named in camel case.
 | Option | Default | |
 |---|---|---|
 | `format` | `"^([a-z][a-zA-Z0-9]*\|_)$"` | what the name must match |
+
+### prefer-code-or-snippet-javadoc-inline-tag
+
+Code in Javadoc should be in `{@code}` or `{@snippet}`, not in HTML elements.
+
+### prefer-literal-javadoc-inline-tag
+
+Javadoc should have `{@literal}` or `{@code}` rather than entities such as `&lt;`.
 
 ### primitive-wrapper-instantiation
 
