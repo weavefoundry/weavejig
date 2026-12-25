@@ -70,8 +70,9 @@ pub(crate) enum Doc {
     /// A line break followed by a document. When flat, a space. Otherwise
     /// the break is taken only if the document, printed flat, does not fit
     /// on the current line. A run of these fills lines with as many items
-    /// as fit, as in a list of numbers.
-    FillBreak(Box<Doc>, bool),
+    /// as fit, as in a list of numbers. It is also taken if the group with
+    /// the tag, if any, was broken.
+    FillBreak(Option<Tag>, Box<Doc>, bool),
     /// A lambda that is the only argument of a call, which may start on the
     /// next line, indented by a number of columns. It stays where it is if it
     /// fits there flat; failing that it moves to the next line if it fits
@@ -107,6 +108,12 @@ pub(crate) struct Lambda {
 pub(crate) type Tag = u32;
 
 impl Doc {
+    /// Whether the code in this is on more than one line for sure, whatever
+    /// the comments in front of it and behind it do.
+    pub(crate) fn has_lines(&self) -> bool {
+        ends_line_before_code(self, &mut Lines::default())
+    }
+
     /// Whether the document contains a mandatory line break, which forces
     /// every enclosing group to break.
     pub(crate) fn forces_break(&self) -> bool {
@@ -128,7 +135,7 @@ impl Doc {
             | Doc::TaggedGroup(_, _, forced)
             | Doc::IndentIf(_, _, _, forced)
             | Doc::GroupIf(_, _, _, forced)
-            | Doc::FillBreak(_, forced)
+            | Doc::FillBreak(_, _, forced)
             | Doc::Align(_, forced)
             | Doc::Lambda(_, _, _, forced) => *forced,
             Doc::LineComment(_) | Doc::BlockComment(..) => false,
@@ -168,7 +175,7 @@ impl Doc {
             | Doc::GroupIf(_, _, doc, _)
             | Doc::Align(doc, _)
             | Doc::Lambda(_, _, doc, _) => doc.flat_width(),
-            Doc::FillBreak(doc, _) => 1 + doc.flat_width(),
+            Doc::FillBreak(_, doc, _) => 1 + doc.flat_width(),
         }
     }
 }
@@ -287,7 +294,14 @@ pub(crate) fn lambda(columns: u16, lambda: Lambda, doc: Doc) -> Doc {
 
 pub(crate) fn fill_break(doc: Doc) -> Doc {
     let forced = doc.forces_break();
-    Doc::FillBreak(Box::new(doc), forced)
+    Doc::FillBreak(None, Box::new(doc), forced)
+}
+
+/// [`fill_break`] after the group with this tag, which is taken if that group
+/// was broken.
+pub(crate) fn fill_break_after(tag: Tag, doc: Doc) -> Doc {
+    let forced = doc.forces_break();
+    Doc::FillBreak(Some(tag), Box::new(doc), forced)
 }
 
 /// Turns every [`Doc::CommentBreak`] into a [`Doc::HardLine`], placed after
@@ -354,7 +368,7 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         | Doc::TaggedGroup(_, inner, forced)
         | Doc::IndentIf(_, _, inner, forced)
         | Doc::GroupIf(_, _, inner, forced)
-        | Doc::FillBreak(inner, forced)
+        | Doc::FillBreak(_, inner, forced)
         | Doc::Align(inner, forced)
         | Doc::Lambda(_, _, inner, forced) => {
             let ends = hoist_comment_break(inner, columns);
@@ -374,6 +388,56 @@ fn hoist_comment_break(doc: &mut Doc, columns: (u16, Option<Tag>)) -> bool {
         | Doc::Javadoc(_)
         | Doc::BlockComment(..)
         | Doc::TextBlock(_) => false,
+    }
+}
+
+/// What [`Doc::has_lines`] has come across.
+#[derive(Default)]
+struct Lines {
+    code: bool,
+    /// A line ended after the code.
+    ended: bool,
+    in_comment: bool,
+}
+
+fn ends_line_before_code(doc: &Doc, lines: &mut Lines) -> bool {
+    match doc {
+        Doc::Text(text) if text.is_empty() => false,
+        // Each line of a block comment is a text.
+        Doc::Text(text) if lines.in_comment || text.starts_with("/*") => {
+            lines.in_comment = !text.ends_with("*/");
+            false
+        }
+        Doc::Text(text) if text.starts_with("//") => false,
+        Doc::Text(_) => {
+            lines.code = true;
+            lines.ended
+        }
+        Doc::TextBlock(_) => true,
+        Doc::HardLine | Doc::CommentLine(..) | Doc::BlankLine | Doc::CommentBreak => {
+            lines.ended |= lines.code;
+            false
+        }
+        Doc::Concat(docs, _) => docs.iter().any(|doc| ends_line_before_code(doc, lines)),
+        Doc::Indent(_, inner, _)
+        | Doc::CommentIndent(_, _, inner, _)
+        | Doc::Group(inner, _)
+        | Doc::TaggedGroup(_, inner, _)
+        | Doc::IndentIf(_, _, inner, _)
+        | Doc::GroupIf(_, _, inner, _)
+        | Doc::FillBreak(_, inner, _)
+        | Doc::Align(inner, _)
+        | Doc::Lambda(_, _, inner, _)
+        | Doc::IfBroken(inner) => ends_line_before_code(inner, lines),
+        Doc::Suffix(_)
+        | Doc::Space
+        | Doc::Line
+        | Doc::SoftLine
+        | Doc::SourceBlank
+        | Doc::ForgetBlank
+        | Doc::LineComment(_)
+        | Doc::Javadoc(_)
+        | Doc::BlockComment(..) => false,
     }
 }
 
@@ -406,7 +470,7 @@ impl Doc {
             | Doc::TaggedGroup(_, inner, _)
             | Doc::IndentIf(_, _, inner, _)
             | Doc::GroupIf(_, _, inner, _)
-            | Doc::FillBreak(inner, _)
+            | Doc::FillBreak(_, inner, _)
             | Doc::Align(inner, _)
             | Doc::Lambda(_, _, inner, _) => inner.has_comment_break(),
             _ => false,
