@@ -1,6 +1,8 @@
 //! Development tasks for WeaveJig. Run with `cargo xtask <command>`.
 
 mod fetch;
+mod fixes;
+
 mod format_diff;
 mod gjf;
 mod java;
@@ -8,7 +10,6 @@ mod lint_score;
 mod manifest;
 mod mutate;
 mod robustness;
-
 mod score;
 mod scramble;
 mod variants;
@@ -19,6 +20,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 
 use weavejig::reference::{MARKER, rules_markdown};
+
+use weavejig_linter::RuleSet;
 
 use crate::manifest::{Manifest, repo_root};
 
@@ -91,6 +94,24 @@ enum Task {
 
         /// How many files to list for each kind of failure
         #[arg(long, default_value_t = 10, value_name = "N")]
+        show: usize,
+    },
+    /// Check that code compiles as before once every lint fix is applied
+    Fixes {
+        /// Corpus to use: `dev`
+        #[arg(long, default_value = "dev")]
+        set: String,
+
+        /// Use these directories instead of a named set
+        #[arg(long, value_name = "DIR")]
+        corpus: Vec<PathBuf>,
+
+        /// Apply the fixes of this rule only
+        #[arg(long, value_name = "RULE")]
+        rule: Option<String>,
+
+        /// How many new errors to list
+        #[arg(long, default_value_t = 40, value_name = "N")]
         show: usize,
     },
     /// Print a file with its whitespace scrambled as the formatter score does,
@@ -197,6 +218,27 @@ fn run(cli: Cli) -> Result<()> {
             }
             Ok(())
         }
+        Task::Fixes {
+            set,
+            corpus,
+            rule,
+            show,
+        } => {
+            if set == "held-out" {
+                bail!("the held-out set is for measuring only");
+            }
+            let rules = match &rule {
+                Some(rule) => RuleSet::from_selection(Some(std::slice::from_ref(rule)), &[])?,
+                None => RuleSet::all(),
+            };
+            let jdk = java::locate(newest_jdk(&manifest)).map_err(anyhow::Error::msg)?;
+            let (_, dirs) = corpus_dirs(&manifest, &set, corpus)?;
+            let (sources, _) = score::load_sources(&dirs)?;
+            if !fixes::check(&sources, &rules, &jdk, show)? {
+                bail!("fixes broke some of the code");
+            }
+            Ok(())
+        }
         Task::Docs => {
             let path = repo_root().join("docs/rules.md");
             let text = std::fs::read_to_string(&path)?;
@@ -213,6 +255,13 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// The JDK to run `javac` of: the newest that one of the tools requires, so
+/// that all parts are judged against the same Java version.
+fn newest_jdk(manifest: &Manifest) -> u32 {
+    let required = manifest.references.values().map(|tool| tool.min_jdk);
+    required.max().unwrap_or(17)
 }
 
 struct ScoreOptions {
@@ -289,15 +338,7 @@ fn score(
     if sources.is_empty() {
         bail!("no Java files found in the {label} corpus");
     }
-    // One JDK for the parser reference: the newest requirement of the tools,
-    // so that all three parts are judged against the same Java version.
-    let min_jdk = manifest
-        .references
-        .values()
-        .map(|r| r.min_jdk)
-        .max()
-        .unwrap_or(17);
-    let jdk = java::locate(min_jdk);
+    let jdk = java::locate(newest_jdk(manifest));
 
     let mut scores = Vec::new();
     if wanted(Part::Parser) {

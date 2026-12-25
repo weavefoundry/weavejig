@@ -20,7 +20,11 @@ cargo xtask score
 cargo xtask robustness
 ```
 
-The last checks what must hold for any input: nothing panics, formatting settles, and fixes come to an end and leave valid Java, each rule's alone and all together. It uses the smoke corpus, and copies of its files with a token changed or comments put in at random; `--set dev --every 20` takes one file in twenty of the development corpus. Copies that fail are kept in `.weavejig/robustness`. To see what each pass of fixing does to a file:
+The last checks what must hold for any input: nothing panics, formatting settles, and fixes come to an end and leave valid Java, each rule's alone and all together. It uses the smoke corpus, and copies of its files with a token changed or comments put in at random; `--set dev --every 20` takes one file in twenty of the development corpus. Copies that fail are kept in `.weavejig/robustness`.
+
+That fixed code also compiles is for `cargo xtask fixes`, which takes a JDK and the development corpus: it runs `javac` on every source directory before and after all fixes, and lists the errors that are new. `--rule use-diamond-operator` applies the fixes of one rule only.
+
+To see what each pass of fixing does to a file:
 
 ```bash
 cargo run -p weavejig-linter --example fixes -- File.java rule-id
