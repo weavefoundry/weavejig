@@ -110,6 +110,10 @@ enum Task {
         #[arg(long, value_name = "RULE")]
         rule: Option<String>,
 
+        /// Libraries to compile the code with, as `javac -cp` takes them
+        #[arg(long, value_name = "PATH")]
+        class_path: Option<String>,
+
         /// How many new errors to list
         #[arg(long, default_value_t = 40, value_name = "N")]
         show: usize,
@@ -222,6 +226,7 @@ fn run(cli: Cli) -> Result<()> {
             set,
             corpus,
             rule,
+            class_path,
             show,
         } => {
             if set == "held-out" {
@@ -234,7 +239,16 @@ fn run(cli: Cli) -> Result<()> {
             let jdk = java::locate(newest_jdk(&manifest)).map_err(anyhow::Error::msg)?;
             let (_, dirs) = corpus_dirs(&manifest, &set, corpus)?;
             let (sources, _) = score::load_sources(&dirs)?;
-            if !fixes::check(&sources, &rules, &jdk, show)? {
+            // `javac` runs in another directory.
+            let class_path = match &class_path {
+                Some(path) => {
+                    let here = std::env::current_dir()?;
+                    let paths = std::env::split_paths(path).map(|path| here.join(path));
+                    Some(std::env::join_paths(paths)?.to_string_lossy().into_owned())
+                }
+                None => None,
+            };
+            if !fixes::check(&sources, &rules, &jdk, class_path.as_deref(), show)? {
                 bail!("fixes broke some of the code");
             }
             Ok(())
