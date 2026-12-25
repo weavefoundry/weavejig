@@ -174,7 +174,13 @@ fn variables_of(types: &Types, value: &SyntaxNode) -> Vec<SyntaxNode> {
 fn reads_variables(types: &Types, value: &SyntaxNode) -> bool {
     value.descendants().any(|part| match part.kind() {
         FIELD_ACCESS => true,
-        NAME_EXPR => types.class_named(&part).is_none(),
+        // An operand is a variable, whatever its name looks like.
+        NAME_EXPR => {
+            let is_operand = part
+                .parent()
+                .is_some_and(|parent| parent.kind() == BINARY_EXPR);
+            is_operand || types.class_named(&part).is_none()
+        }
         _ => false,
     })
 }
