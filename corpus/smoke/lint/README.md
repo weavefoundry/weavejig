@@ -72,9 +72,10 @@ long line and no final newline on purpose, the Javadoc probes are about
 how comments are laid out, and the files of `layout/` are nothing but how
 they are laid out.
 
-Fifty of the probes are also where the formatter's output is not yet
-google-java-format's: twenty-four in the first four directories, mostly in
-how it reflows Javadoc that is malformed or oddly laid out and in how it
-wraps the long lines some probes are made of, and twenty-six in `layout/`,
-nearly all in how it wraps lines that were broken in odd places on purpose.
-`cargo xtask score --part formatter --show 60` lists them.
+google-java-format's output is matched for all of them but
+`javadoc/Malformed.java`, which has a `</ul>` that closes nothing.
+
+Checkstyle does not read Javadoc in Markdown (`///`), so to it, what such a
+comment documents has no Javadoc, and an import that only one refers to is
+unused. WeaveJig reads both kinds, as PMD does; `pmd/DanglingDocLines.java`
+has examples.

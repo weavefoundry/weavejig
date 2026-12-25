@@ -1,5 +1,7 @@
 //! Helpers shared by rules that are about text and edits rather than syntax.
 
+use std::borrow::Cow;
+
 use weavejig_syntax::{TextRange, TextSize};
 
 use crate::{Context, Edit};
@@ -40,6 +42,15 @@ pub(crate) fn expanded_width(line: &str, tab_width: usize) -> usize {
         }
     }
     width
+}
+
+/// Code to quote in a message: its start, if it is long.
+pub(crate) fn excerpt(code: &str) -> Cow<'_, str> {
+    const LONGEST: usize = 60;
+    match code.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}...", &code[..end]).into(),
+        None => code.into(),
+    }
 }
 
 #[cfg(test)]

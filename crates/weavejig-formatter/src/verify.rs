@@ -119,7 +119,8 @@ fn fingerprint<'a>(text: &'a str, root: &SyntaxNode) -> Fingerprint<'a> {
 
 /// Adds the characters of a comment to `chars`, leaving out what re-wrapping
 /// a comment may add or remove: whitespace, `//`, `/*`, `*/`, the `*` that
-/// starts a line, and the tags Javadoc reflow normalises.
+/// starts a line, the tags Javadoc reflow normalises, and the `>` that marks
+/// each line of a quote in Markdown.
 fn comment_words(comment: &str, chars: &mut Vec<char>) {
     // Tags that reflow drops, adds, or rewrites (`<br/>` becomes `<br>`).
     const DROPPED: [&str; 7] = ["<p>", "</p>", "<p/>", "<p />", "</li>", "</dt>", "</dd>"];
@@ -144,6 +145,8 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
             line.strip_prefix('*').unwrap_or(line)
         };
         let mut rest = line;
+        let is_markdown = comment.starts_with("///");
+        let mut starts_word = true;
         'scan: while let Some(first) = rest.chars().next() {
             if first == '<' {
                 let lower: String = rest
@@ -176,7 +179,9 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
                     continue 'scan;
                 }
             }
-            if !first.is_whitespace() {
+            let marks_quote = is_markdown && starts_word && first == '>';
+            starts_word = first.is_whitespace() || marks_quote;
+            if !first.is_whitespace() && !marks_quote {
                 chars.push(first);
             }
             rest = &rest[first.len_utf8()..];

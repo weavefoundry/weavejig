@@ -144,7 +144,7 @@ impl Rule for MissingJavadocMethod {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if ast::javadoc(node).is_some() || !ast::in_tokens(ctx.options.list("tokens"), node) {
+        if ast::is_documented(node) || !ast::in_tokens(ctx.options.list("tokens"), node) {
             return;
         }
         // A method is excluded when it, or a type around it, is declared
@@ -220,7 +220,7 @@ impl Rule for MissingJavadocType {
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl()
-            || ast::javadoc(node).is_some()
+            || ast::is_documented(node)
             || !ast::in_tokens(ctx.options.list("tokens"), node)
         {
             return;
@@ -277,7 +277,7 @@ impl Rule for JavadocVariable {
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if ast::javadoc(node).is_some()
+        if ast::is_documented(node)
             || ast::is_local(node)
             // Fields are checked whatever `tokens` says, as Checkstyle
             // has it.
