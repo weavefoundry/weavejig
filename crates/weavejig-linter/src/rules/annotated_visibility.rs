@@ -68,28 +68,28 @@ fn visibility(node: &SyntaxNode) -> &'static str {
     }
 }
 
-/// Whether an annotation is one of `listed`: written in full, or imported,
-/// also with a `*`.
+/// Whether an annotation is one of `listed`: written in full, imported,
+/// also with a `*`, or known without an import, being of the same package
+/// or of `java.lang`.
 fn is_listed(annotation: &SyntaxNode, listed: &[String], root: &SyntaxNode) -> bool {
     let written = child_node(annotation, NAME)
         .map(|name| ast::compact(&name))
         .unwrap_or_default();
     let is_listed = |name: &str| listed.iter().any(|listed| listed.trim() == name);
-    if written.contains('.') {
-        return is_listed(&written);
-    }
     let names = ast::names(root);
-    match names.imported(&written) {
-        Some(name) => is_listed(name),
-        None => {
-            is_listed(&written)
-                || names.imports.iter().any(|import| {
-                    import.is_wildcard
-                        && !import.is_static
-                        && is_listed(&format!("{}.{written}", import.name))
-                })
-        }
+    if let Some(name) = names.imported(&written) {
+        return is_listed(name);
     }
+    let wildcards = names
+        .imports
+        .iter()
+        .filter(|import| import.is_wildcard && !import.is_static)
+        .map(|import| import.name.as_str());
+    is_listed(&written)
+        || [names.package.as_str(), "java.lang"]
+            .into_iter()
+            .chain(wildcards)
+            .any(|package| is_listed(&format!("{package}.{written}")))
 }
 
 impl Rule for AnnotatedDeclarationVisibility {

@@ -7,7 +7,7 @@
 //! (`plus-assign`, `literal-if`, `generic-start`).
 
 use weavejig_syntax::{
-    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, last_token,
     next_significant_token, prev_significant_token, significant_children,
 };
 
@@ -315,6 +315,11 @@ impl Rule for WhitespaceAround {
 ///
 /// A token at the end of its line is fine. So is a `;` before another `;`
 /// or a `)`, as in `for (;;)`.
+///
+/// Two more tokens can be added. With
+/// `annotations`, the annotation of a type, a package, a constant or a
+/// record component is followed by whitespace: the first, if it has
+/// several. With `single-line-comment`, the `//` or `///` of a comment is.
 pub(crate) struct WhitespaceAfter;
 
 static AFTER_META: RuleMeta = RuleMeta::new(
@@ -348,8 +353,34 @@ static AFTER_META: RuleMeta = RuleMeta::new(
         "lambda",
         "literal-when",
     ]),
-    help: "the tokens to check, by Checkstyle's names in lower case; a `typecast` is checked after its `)`",
+    help: "the tokens to check, by Checkstyle's names in lower case; a `typecast` is checked after its `)`. `annotations` and `single-line-comment` can be added",
 }]);
+
+/// The end of an annotation, given its `@`, if it is one of those that
+/// Checkstyle does not count among modifiers, and the first of them.
+fn end_of_annotation(at: &SyntaxToken) -> Option<SyntaxToken> {
+    let annotation = at.parent().filter(|parent| parent.kind() == ANNOTATION)?;
+    let holder = annotation.parent()?;
+    let is_checked = match holder.kind() {
+        MODIFIERS => {
+            let declaration = holder.parent()?;
+            matches!(
+                declaration.kind(),
+                PACKAGE_DECL | MODULE_DECL | ENUM_CONSTANT
+            ) || crate::ast::declaration_kind(&declaration) == Some("record-component")
+        }
+        // Within another annotation.
+        ANNOTATION_ARGS | ANNOTATION_PAIR | ARRAY_INIT | DEFAULT_VALUE => false,
+        _ => true,
+    };
+    let is_first = significant_children(&holder)
+        .take_while(|element| element.as_node() != Some(&annotation))
+        .last()
+        .is_none_or(|before| before.kind() != ANNOTATION);
+    (is_checked && is_first)
+        .then(|| last_token(&annotation))
+        .flatten()
+}
 
 impl Rule for WhitespaceAfter {
     fn meta(&self) -> &'static RuleMeta {
@@ -360,7 +391,43 @@ impl Rule for WhitespaceAfter {
         true
     }
 
+    /// Reports the comments, which are not offered as tokens. There is no
+    /// fix: tools read `//$NON-NLS-1$` and the like as it is.
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if !ctx.checks(Cs::SingleLineComment) {
+            return;
+        }
+        let comments = ctx
+            .root
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == LINE_COMMENT);
+        for comment in comments {
+            // `///` and longer runs count as one.
+            let text = comment.text();
+            let slashes = text.len() - text.trim_start_matches('/').len();
+            let slashes =
+                TextRange::at(comment.text_range().start(), TextSize::of(&text[..slashes]));
+            if char_after(ctx.text, slashes.end()).is_some_and(|after| !is_whitespace(after)) {
+                out.push(Diagnostic::new(
+                    &AFTER_META,
+                    slashes,
+                    "`//` is not followed by whitespace",
+                ));
+            }
+        }
+    }
+
     fn check_token(&self, token: &SyntaxToken, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if token.kind() == AT && ctx.checks(Cs::Annotations) {
+            if let Some(end) = end_of_annotation(token)
+                && char_after(ctx.text, end.text_range().end())
+                    .is_some_and(|after| !is_whitespace(after))
+            {
+                out.push(not_followed(&AFTER_META, end.text_range(), end.text()));
+            }
+            return;
+        }
         let kind = cs(token);
         if kind == Cs::Other || !ctx.checks(kind) {
             return;

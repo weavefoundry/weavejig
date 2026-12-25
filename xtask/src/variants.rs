@@ -1482,6 +1482,10 @@ pub const CHECKSTYLE: &[Variant] = &[
     ("SingleSpaceSeparator", &[("validateComments", "true")]),
     ("TypecastParenPad", &[("option", "space")]),
     ("WhitespaceAfter", &[("tokens", "COMMA,SEMI")]),
+    (
+        "WhitespaceAfter",
+        &[("tokens", "ANNOTATIONS,SINGLE_LINE_COMMENT")],
+    ),
     ("WhitespaceAround", &[("allowEmptyCatches", "true")]),
     ("WhitespaceAround", &[("allowEmptyConstructors", "true")]),
     ("WhitespaceAround", &[("allowEmptyLambdas", "true")]),

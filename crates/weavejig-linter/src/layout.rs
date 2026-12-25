@@ -48,6 +48,7 @@ cs_kinds! {
     AnnotationArrayInit = "annotation-array-init",
     AnnotationDef = "annotation-def",
     AnnotationFieldDef = "annotation-field-def",
+    Annotations = "annotations",
     ArrayDeclarator = "array-declarator",
     ArrayInit = "array-init",
     Assign = "assign",

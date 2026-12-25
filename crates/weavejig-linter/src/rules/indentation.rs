@@ -688,9 +688,14 @@ impl Walk<'_, '_> {
         let (annotations, _) = self.modifier_lines(node);
         let after = self.after_annotations(node);
         let throws = child_node(node, THROWS_CLAUSE);
+        // The `)` of a method without a body can be anywhere.
+        let free_paren = child_node(node, PARAM_LIST)
+            .filter(|_| body.is_none())
+            .and_then(|list| child_token(&list, R_PAREN));
         for token in self.later_header(node, body_start) {
             if annotations.contains(&token)
                 || after.as_ref() == Some(&token)
+                || free_paren.as_ref() == Some(&token)
                 || self.annotation_line(node, &token)
             {
                 continue;
