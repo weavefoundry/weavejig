@@ -78,3 +78,8 @@ how it reflows Javadoc that is malformed or oddly laid out and in how it
 wraps the long lines some probes are made of, and twenty-six in `layout/`,
 nearly all in how it wraps lines that were broken in odd places on purpose.
 `cargo xtask score --part formatter --show 60` lists them.
+
+Checkstyle does not read Javadoc in Markdown (`///`), so to it, what such a
+comment documents has no Javadoc, and an import that only one refers to is
+unused. WeaveJig reads both kinds, as PMD does; `pmd/DanglingDocLines.java`
+has examples.

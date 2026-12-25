@@ -665,7 +665,7 @@ impl Rule for UnnecessaryConstructor {
             || child_node(node, THROWS_CLAUSE).is_some()
             || has_listed_annotation(node, ctx.options.list("ignored-annotations"))
             // A documented constructor is there to carry its documentation.
-            || ast::javadoc(node).is_some()
+            || ast::is_documented(node)
         {
             return;
         }
