@@ -143,7 +143,10 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "VisibilityModifier",
         ],
     ),
-    ("header", &["Header", "RegexpHeader"]),
+    (
+        "header",
+        &["Header", "MultiFileRegexpHeader", "RegexpHeader"],
+    ),
     (
         "imports",
         &[
@@ -317,13 +320,14 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
 /// The checks that are given a file and not its syntax tree: those a
 /// configuration puts under `Checker`, not under `TreeWalker`. The filters
 /// of `TreeWalker` do not see what they report. Sorted.
-pub const CHECKSTYLE_FILE_CHECKS: [&str; 12] = [
+pub const CHECKSTYLE_FILE_CHECKS: [&str; 13] = [
     "FileLength",
     "FileTabCharacter",
     "Header",
     "JavadocPackage",
     "LineEnding",
     "LineLength",
+    "MultiFileRegexpHeader",
     "NewlineAtEndOfFile",
     "RegexpHeader",
     "RegexpMultiline",

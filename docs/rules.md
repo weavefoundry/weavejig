@@ -304,6 +304,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`module-directive-order`](#module-directive-order) | Checkstyle ModuleDirectiveOrder |  | yes |
 | [`module-import-order`](#module-import-order) | Checkstyle ModuleImportOrder |  |  |
 | [`more-than-one-logger`](#more-than-one-logger) | PMD MoreThanOneLogger |  |  |
+| [`multi-file-regexp-header`](#multi-file-regexp-header) | Checkstyle MultiFileRegexpHeader | yes |  |
 | [`multiline-comment-leading-asterisk-presence`](#multiline-comment-leading-asterisk-presence) | Checkstyle MultilineCommentLeadingAsteriskPresence |  |  |
 | [`multiple-string-literals`](#multiple-string-literals) | Checkstyle MultipleStringLiterals |  |  |
 | [`multiple-variable-declarations`](#multiple-variable-declarations) | Checkstyle MultipleVariableDeclarations | yes |  |
@@ -2524,6 +2525,14 @@ Module imports should be sorted, and before or after all other imports.
 ### more-than-one-logger
 
 A class should have one logger.
+
+### multi-file-regexp-header
+
+Files should start with lines that match one of the headers.
+
+| Option | Default | |
+|---|---|---|
+| `headers` | `[]` | the headers, each a regular expression for each of its lines |
 
 ### multiline-comment-leading-asterisk-presence
 

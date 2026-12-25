@@ -47,10 +47,9 @@ fn line_numbers(ctx: &Context<'_>, option: &str) -> Vec<usize> {
         .collect()
 }
 
-/// The lines of the `header` option. One line break at its end is the end
-/// of the last line, not a line of its own.
-fn header_lines<'a>(ctx: &Context<'a>) -> Vec<&'a str> {
-    let header = ctx.options.str("header");
+/// The lines of a header given as an option. One line break at its end is
+/// the end of the last line, not a line of its own.
+fn header_lines(header: &str) -> Vec<&str> {
     let header = header.strip_suffix('\n').unwrap_or(header);
     if header.is_empty() {
         return Vec::new();
@@ -92,7 +91,7 @@ impl Rule for Header {
     }
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        let header = header_lines(ctx);
+        let header = header_lines(ctx.options.str("header"));
         if header.is_empty() {
             return;
         }
@@ -161,7 +160,7 @@ impl Rule for RegexpHeader {
     }
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        let header = header_lines(ctx);
+        let header = header_lines(ctx.options.str("header"));
         if header.is_empty() {
             return;
         }
@@ -218,6 +217,84 @@ impl Rule for RegexpHeader {
                 return;
             }
         }
+    }
+}
+
+/// A file starts with lines that match one of `headers`, for code that
+/// comes from more than one place. Each is the lines of a header, as in
+/// `regexp-header`: regular expressions that are looked for in their lines,
+/// an empty one standing for an empty line.
+///
+/// What is reported about a file that matches none of them is how it
+/// differs from the first, so the usual header goes first.
+///
+/// Without `headers`, the rule does nothing.
+pub(crate) struct MultiFileRegexpHeader;
+
+static MULTI_FILE_REGEXP_HEADER_META: RuleMeta = RuleMeta::new(
+    "multi-file-regexp-header",
+    "files should start with lines that match one of the headers",
+)
+.checkstyle("MultiFileRegexpHeader")
+.options(&[OptionSpec {
+    name: "headers",
+    default: OptionDefault::List(&[]),
+    help: "the headers, each a regular expression for each of its lines",
+}]);
+
+impl Rule for MultiFileRegexpHeader {
+    fn meta(&self) -> &'static RuleMeta {
+        &MULTI_FILE_REGEXP_HEADER_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let lines = lines(ctx.text);
+        // Where the file first differs from each header, and what should be
+        // there; nothing if it is shorter than the header.
+        let mut first = None;
+        for header in ctx.options.list("headers") {
+            let header = header_lines(header);
+            if header.is_empty() {
+                continue;
+            }
+            let differs = if lines.len() < header.len() {
+                Some(None)
+            } else {
+                header
+                    .iter()
+                    .map(|line| if line.is_empty() { "^$" } else { line })
+                    .enumerate()
+                    .find(|(index, pattern)| {
+                        // A line that is not a regular expression matches
+                        // nothing.
+                        !Pattern::new(pattern)
+                            .is_ok_and(|pattern| pattern.is_match(lines[*index].1))
+                    })
+                    .map(|(index, pattern)| Some((index, pattern.to_string())))
+            };
+            let Some(differs) = differs else {
+                return;
+            };
+            first.get_or_insert(differs);
+        }
+        let Some(first) = first else {
+            return;
+        };
+        out.push(match first {
+            None => Diagnostic::new(
+                &MULTI_FILE_REGEXP_HEADER_META,
+                line_range(&lines, 0),
+                "the file is shorter than the header it should start with",
+            ),
+            Some((index, pattern)) => Diagnostic::new(
+                &MULTI_FILE_REGEXP_HEADER_META,
+                line_range(&lines, index),
+                format!(
+                    "line should match line {} of the header: `{pattern}`",
+                    index + 1
+                ),
+            ),
+        });
     }
 }
 
