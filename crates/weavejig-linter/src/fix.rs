@@ -3,9 +3,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use weavejig_syntax::TextSize;
+use weavejig_syntax::{SyntaxNode, SyntaxToken, TextSize};
 
-use crate::{Diagnostic, Edit, RuleSet, Source, lint};
+use crate::{Diagnostic, Edit, Fix, RuleSet, Source, lint};
 
 /// Fixes can enable or conflict with other fixes, so they are applied in
 /// passes. Real code settles in two or three; the cap is there for the
@@ -57,6 +57,53 @@ pub fn apply_fixes(text: &str, diagnostics: &[Diagnostic]) -> (String, usize) {
     }
     out.push_str(&text[usize::from(last)..]);
     (out, applied)
+}
+
+/// Whether a fix would throw away a comment, such as one between a cast and
+/// what is cast. What someone wrote for people to read is not a fix's to
+/// delete, whatever else would be better without it.
+pub(crate) fn drops_comment(root: &SyntaxNode, text: &str, fix: &Fix) -> bool {
+    let deleted: Vec<SyntaxToken> = fix
+        .edits
+        .iter()
+        .filter(|edit| {
+            let old = &text[edit.range];
+            old.contains("//") || old.contains("/*")
+        })
+        .flat_map(|edit| {
+            let first = root.token_at_offset(edit.range.start()).right_biased();
+            std::iter::successors(first, SyntaxToken::next_token)
+                .take_while(|token| token.text_range().start() < edit.range.end())
+                .filter(|token| {
+                    token.kind().is_comment() && edit.range.contains_range(token.text_range())
+                })
+        })
+        .collect();
+    if deleted.is_empty() {
+        return false;
+    }
+    // A fix may move a comment, or lay it out anew.
+    let words = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
+    // What of the replacements may be in comments.
+    let comments = fix.edits.iter().filter_map(|edit| {
+        let text = &edit.replacement;
+        let start = text.find("//").into_iter().chain(text.find("/*")).min()?;
+        Some(&text[start..])
+    });
+    let mut kept = words(&comments.collect::<String>());
+    deleted.iter().any(|comment| {
+        let comment_words = words(comment.text());
+        // The words of Javadoc change along with its tags.
+        if comment.text().starts_with("/**") {
+            return kept.is_empty() && !comment_words.is_empty();
+        }
+        // The same comment may be there twice.
+        let Some(at) = kept.find(&comment_words) else {
+            return true;
+        };
+        kept.replace_range(at..at + comment_words.len(), "");
+        false
+    })
 }
 
 #[derive(Debug, Clone)]
