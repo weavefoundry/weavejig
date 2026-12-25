@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use crate::ast::{self, Exclude, Scope};
 use crate::javadoc::Javadoc;
@@ -102,6 +102,10 @@ fn expected_params(node: &SyntaxNode) -> Vec<(String, bool)> {
 impl Rule for JavadocType {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

@@ -2,7 +2,9 @@
 //! as one file shows. Private members and local variables cannot be used
 //! from anywhere else, so one file is enough to tell.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
+};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::usages::{self, Access};
@@ -296,6 +298,10 @@ impl Rule for UnusedLocalVariable {
         &LOCAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[VARIABLE_DECLARATOR, RESOURCE, TYPE_PATTERN]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_local_declaration(node) {
             return;
@@ -361,8 +367,12 @@ impl Rule for UnusedPrivateField {
         &FIELD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL || !ast::has_modifier(node, PRIVATE_KW) {
+        if !ast::has_modifier(node, PRIVATE_KW) {
             return;
         }
         let Some(owner) = ast::owner(node) else {
@@ -641,8 +651,12 @@ impl Rule for UnusedPrivateMethod {
         &METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || !ast::has_modifier(node, PRIVATE_KW) {
+        if !ast::has_modifier(node, PRIVATE_KW) {
             return;
         }
         let (Some(name), Some(owner)) = (ast::name(node), ast::owner(node)) else {
@@ -711,6 +725,10 @@ fn is_proxy_read_object(method: &SyntaxNode) -> bool {
 impl Rule for UnusedFormalParameter {
     fn meta(&self) -> &'static RuleMeta {
         &PARAM_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -904,8 +922,12 @@ impl Rule for LocalVariableCouldBeFinal {
         &LOCAL_FINAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LOCAL_VAR_DECL || ast::has_modifier(node, FINAL_KW) {
+        if ast::has_modifier(node, FINAL_KW) {
             return;
         }
         let parent = node.parent().map(|parent| parent.kind());
@@ -960,6 +982,10 @@ static ARGUMENT_FINAL_META: RuleMeta = RuleMeta::new(
 impl Rule for MethodArgumentCouldBeFinal {
     fn meta(&self) -> &'static RuleMeta {
         &ARGUMENT_FINAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1159,6 +1185,10 @@ impl Rule for FinalLocalVariable {
         &FINAL_LOCAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let wants = |token: &str| {
             ctx.options
@@ -1251,6 +1281,10 @@ impl Rule for PatternVariableAssignment {
         &PATTERN_ASSIGNMENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TYPE_PATTERN]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // The patterns of `case` labels are let be, as Checkstyle has it.
         let tested = node.kind() == TYPE_PATTERN
@@ -1310,10 +1344,11 @@ impl Rule for UnusedCatchParameterShouldBeUnnamed {
         &UNUSED_CATCH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         let Some(param) = child_node(node, PARAM) else {
             return;
         };
@@ -1352,10 +1387,11 @@ impl Rule for UnusedLambdaParameterShouldBeUnnamed {
         &UNUSED_LAMBDA_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LAMBDA_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LAMBDA_EXPR {
-            return;
-        }
         let params: Vec<SyntaxNode> = match child_node(node, LAMBDA_PARAMS) {
             Some(list) => list
                 .children()

@@ -1,4 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, first_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token, first_token,
+};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
@@ -101,6 +103,10 @@ impl Rule for EqualsHashCode {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == CLASS_BODY {
             check_body(&META, node, false, out);
@@ -139,10 +145,11 @@ impl Rule for OverrideBothEqualsAndHashcode {
         &PMD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         if node
             .parent()
             .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root, 0))

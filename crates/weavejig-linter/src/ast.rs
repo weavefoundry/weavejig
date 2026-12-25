@@ -13,6 +13,15 @@ use weavejig_syntax::{
     significant_children,
 };
 
+/// The kinds of node that declare a type.
+pub(crate) const TYPE_DECLS: &[SyntaxKind] = &[
+    CLASS_DECL,
+    INTERFACE_DECL,
+    ENUM_DECL,
+    RECORD_DECL,
+    ANNOTATION_TYPE_DECL,
+];
+
 /// The direct child tokens of `node` that are not whitespace or comments.
 pub(crate) fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     node.children_with_tokens()

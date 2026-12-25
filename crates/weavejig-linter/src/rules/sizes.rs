@@ -3,7 +3,9 @@
 //! method, methods per class, record components, top-level types, and the
 //! length of anonymous classes and lambdas.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node, child_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node, child_token,
+};
 
 use super::complexity;
 use crate::ast;
@@ -134,8 +136,12 @@ impl Rule for NestedIfDepth {
         &NESTED_IF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == IF_STMT && !is_else_if(node) {
+        if !is_else_if(node) {
             let max = limit(ctx, "max");
             report_depth(
                 &NESTED_IF_META,
@@ -171,10 +177,11 @@ impl Rule for NestedForDepth {
         &NESTED_FOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT, FOREACH_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), FOR_STMT | FOREACH_STMT) {
-            return;
-        }
         let depth = node
             .ancestors()
             .skip(1)
@@ -213,10 +220,11 @@ impl Rule for NestedTryDepth {
         &NESTED_TRY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let depth = node
             .ancestors()
             .skip(1)
@@ -278,6 +286,10 @@ static RETURN_COUNT_META: RuleMeta = RuleMeta::new(
 impl Rule for ReturnCount {
     fn meta(&self) -> &'static RuleMeta {
         &RETURN_COUNT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL, LAMBDA_EXPR]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -372,10 +384,11 @@ impl Rule for ThrowsCount {
         &THROWS_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROWS_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROWS_CLAUSE {
-            return;
-        }
         let Some(method) = node.parent() else {
             return;
         };
@@ -443,8 +456,12 @@ impl Rule for RecordComponentNumber {
         &RECORD_COMPONENTS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RECORD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RECORD_DECL || !lists(ctx, "access-modifiers", access(node)) {
+        if !lists(ctx, "access-modifiers", access(node)) {
             return;
         }
         let count = ast::params(node).len();
@@ -579,6 +596,15 @@ impl Rule for ExecutableStatementCount {
         &STATEMENT_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+            INITIALIZER_BLOCK,
+            LAMBDA_EXPR,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(token) = statement_count_token(node) else {
             return;
@@ -676,6 +702,17 @@ impl Rule for MethodCount {
         &METHOD_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            ENUM_CONSTANT,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_enum_constant =
             node.kind() == ENUM_CONSTANT && child_node(node, CLASS_BODY).is_some();
@@ -756,10 +793,11 @@ impl Rule for AnonInnerLength {
         &ANON_LENGTH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR {
-            return;
-        }
         let Some(new) = child_token(node, NEW_KW) else {
             return;
         };
@@ -803,10 +841,11 @@ impl Rule for LambdaBodyLength {
         &LAMBDA_LENGTH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LAMBDA_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LAMBDA_EXPR {
-            return;
-        }
         let Some(body) = node
             .children()
             .last()

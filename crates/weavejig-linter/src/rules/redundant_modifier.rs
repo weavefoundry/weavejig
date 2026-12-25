@@ -108,6 +108,10 @@ impl Rule for RedundantModifier {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let kind = node.kind();
         let token = match kind {

@@ -1,6 +1,8 @@
 //! Rules that keep named classes out of declarations and `new`.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, child_token,
+};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -187,6 +189,10 @@ impl Rule for IllegalType {
         &TYPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let kind = node.kind();
         let checked = matches!(
@@ -321,6 +327,10 @@ static INSTANTIATION_META: RuleMeta = RuleMeta::new(
 impl Rule for IllegalInstantiation {
     fn meta(&self) -> &'static RuleMeta {
         &INSTANTIATION_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

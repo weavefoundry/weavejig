@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -93,6 +93,10 @@ impl Rule for ExplicitInitialization {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check(
             &META,
@@ -107,6 +111,10 @@ impl Rule for ExplicitInitialization {
 impl Rule for RedundantFieldInitializer {
     fn meta(&self) -> &'static RuleMeta {
         &PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

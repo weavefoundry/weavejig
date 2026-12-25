@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_token, first_token};
 
 use crate::ast;
 use crate::javadoc;
@@ -18,6 +18,21 @@ static META: RuleMeta = RuleMeta::new(
 impl Rule for MissingDeprecated {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+            FIELD_DECL,
+            ENUM_CONSTANT,
+            PACKAGE_DECL,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
