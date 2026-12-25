@@ -282,6 +282,36 @@ fn is_needless(types: &Types, cast: &SyntaxNode, from: &Type, to: &Type) -> bool
     }
 }
 
+/// Whether something else needs a cast that makes no difference by itself.
+fn is_relied_on(types: &Types, cast: &SyntaxNode) -> bool {
+    match place(types, cast) {
+        // Of the two in `(double) a / (double) b`, one has to stay, or it is
+        // whole numbers that are divided. The fixes are made together.
+        Place::Operand {
+            other,
+            is_left: true,
+            ..
+        } => other.descendants().any(|node| node.kind() == CAST_EXPR),
+        // What is private is not a member of the classes that extend its
+        // own, though they are in the same file.
+        Place::Receiver(access) => {
+            let member = match access.kind() {
+                METHOD_CALL => types
+                    .resolve(&access, false)
+                    .and_then(|call| call.method.node),
+                _ => types.referenced(&access).and_then(|field| field.node),
+            };
+            let declaration = member.and_then(|member| {
+                member
+                    .ancestors()
+                    .find(|node| matches!(node.kind(), FIELD_DECL | METHOD_DECL))
+            });
+            declaration.is_some_and(|member| ast::has_modifier(&member, PRIVATE_KW))
+        }
+        _ => false,
+    }
+}
+
 impl Rule for UnnecessaryCast {
     fn meta(&self) -> &'static RuleMeta {
         &CAST_META
@@ -324,13 +354,15 @@ impl Rule for UnnecessaryCast {
                     ast::compact(&written)
                 ),
             );
-            out.push(diagnostic.with_fix(
-                "remove the cast",
-                vec![Edit::delete(weavejig_syntax::TextRange::new(
+            out.push(if is_relied_on(types, node) {
+                diagnostic
+            } else {
+                let cast = weavejig_syntax::TextRange::new(
                     node.text_range().start(),
                     operand.text_range().start(),
-                ))],
-            ));
+                );
+                diagnostic.with_fix("remove the cast", vec![Edit::delete(cast)])
+            });
         }
     }
 }
