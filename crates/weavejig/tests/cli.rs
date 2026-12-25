@@ -198,7 +198,7 @@ fn an_unreadable_file_does_not_stop_the_others() {
     let output = weavejig(&dir, &["format"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(
-        stderr(&output).contains("cannot read B.java"),
+        stderr(&output).contains("cannot read B.java: it is not UTF-8: byte 0xE9 on line 1"),
         "{}",
         stderr(&output)
     );
