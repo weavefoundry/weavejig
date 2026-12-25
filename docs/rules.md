@@ -249,6 +249,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`junit-use-expected`](#junit-use-expected) | PMD JUnitUseExpected |  |  |
 | [`labeled-statement`](#labeled-statement) | PMD LabeledStatement |  |  |
 | [`lambda-body-length`](#lambda-body-length) | Checkstyle LambdaBodyLength |  |  |
+| [`lambda-can-be-method-reference`](#lambda-can-be-method-reference) | PMD LambdaCanBeMethodReference |  | yes |
 | [`lambda-parameter-name`](#lambda-parameter-name) | Checkstyle LambdaParameterName | yes |  |
 | [`left-curly`](#left-curly) | Checkstyle LeftCurly |  | yes |
 | [`line-ending`](#line-ending) | Checkstyle LineEnding |  | yes |
@@ -350,6 +351,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`pattern-variable-name`](#pattern-variable-name) | Checkstyle PatternVariableName | yes |  |
 | [`prefer-code-or-snippet-javadoc-inline-tag`](#prefer-code-or-snippet-javadoc-inline-tag) | Checkstyle PreferCodeOrSnippetJavadocInlineTag |  | yes |
 | [`prefer-literal-javadoc-inline-tag`](#prefer-literal-javadoc-inline-tag) | Checkstyle PreferLiteralJavadocInlineTag |  |  |
+| [`premature-declaration`](#premature-declaration) | PMD PrematureDeclaration |  |  |
 | [`preserve-stack-trace`](#preserve-stack-trace) | PMD PreserveStackTrace |  |  |
 | [`primitive-wrapper-instantiation`](#primitive-wrapper-instantiation) | PMD PrimitiveWrapperInstantiation |  |  |
 | [`proper-clone-implementation`](#proper-clone-implementation) | PMD ProperCloneImplementation |  |  |
@@ -507,6 +509,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`useless-string-value-of`](#useless-string-value-of) | PMD UselessStringValueOf |  |  |
 | [`variable-can-be-inlined`](#variable-can-be-inlined) | PMD VariableCanBeInlined |  |  |
 | [`variable-declaration-usage-distance`](#variable-declaration-usage-distance) | Checkstyle VariableDeclarationUsageDistance |  |  |
+| [`variable-declaration-usage-distance-pmd`](#variable-declaration-usage-distance-pmd) | PMD VariableDeclarationUsageDistance |  |  |
 | [`visibility-modifier`](#visibility-modifier) | Checkstyle VisibilityModifier |  |  |
 | [`when-should-be-used`](#when-should-be-used) | Checkstyle WhenShouldBeUsed |  |  |
 | [`while-loop-with-literal-boolean`](#while-loop-with-literal-boolean) | PMD WhileLoopWithLiteralBoolean |  |  |
@@ -2079,6 +2082,15 @@ Lambdas should not be too long.
 |---|---|---|
 | `max` | `10` | the most lines the body of a lambda may span |
 
+### lambda-can-be-method-reference
+
+A lambda that only calls a method should be a method reference.
+
+| Option | Default | |
+|---|---|---|
+| `ignore-if-may-npe` | `false` | allow lambdas that call a method on something that may be null: the reference would fail right there, the lambda when it is run |
+| `ignore-if-receiver-is-method` | `true` | allow lambdas that call a method on the result of another: the reference would call that other method only once |
+
 ### lambda-parameter-name
 
 Lambda parameters should be named in camel case.
@@ -2774,6 +2786,10 @@ Code in Javadoc should be in `{@code}` or `{@snippet}`, not in HTML elements.
 ### prefer-literal-javadoc-inline-tag
 
 Javadoc should have `{@literal}` or `{@code}` rather than entities such as `&lt;`.
+
+### premature-declaration
+
+Variables should not be declared before a statement that may return without using them.
 
 ### preserve-stack-trace
 
@@ -3722,6 +3738,14 @@ Local variables should be declared close to where they are first used.
 | `ignore-variable-pattern` | `"^$"` | variables with a matching name are not checked |
 | `validate-between-scopes` | `false` | also count the statements of the block a variable is first used in, where that is inside another |
 | `ignore-final` | `true` | do not check `final` variables |
+
+### variable-declaration-usage-distance-pmd
+
+Local variables should be declared close to where they are first used, as PMD counts.
+
+| Option | Default | |
+|---|---|---|
+| `max-distance` | `7` | the greatest distance that is not reported, in statements |
 
 ### visibility-modifier
 
