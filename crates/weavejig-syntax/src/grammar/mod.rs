@@ -526,7 +526,7 @@ fn class_body(p: &mut Parser<'_>) {
 fn unnamed_class_body(p: &mut Parser<'_>) {
     let outer = p.type_name.take();
     let outer_body = std::mem::replace(&mut p.body, Body::Class);
-    class_body(p);
+    p.in_brackets(class_body);
     p.type_name = outer;
     p.body = outer_body;
 }
