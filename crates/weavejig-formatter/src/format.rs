@@ -48,9 +48,9 @@ pub(crate) struct Formatter<'a> {
 /// a way of its own.
 #[derive(Clone, Copy, PartialEq)]
 enum LambdaPlace {
-    /// In the head of a chain that goes on after it. A block lambda is an
-    /// ordinary argument there: `new Thread(() -> {` is not left hanging
-    /// before `.start()`.
+    /// In the head of a chain that goes on after it, or before the body of an
+    /// anonymous class. A block lambda is an ordinary argument there:
+    /// `new Thread(() -> {` is not left hanging before `.start()`.
     InChain,
     /// At the start of a condition, `if (f(() -> {`, where every lambda is an
     /// ordinary argument.
@@ -615,6 +615,8 @@ impl<'a> Formatter<'a> {
             LAMBDA_EXPR => self.lambda(node),
 
             ARRAY_TYPE => self.array_type(node),
+            WILDCARD_TYPE => self.wildcard_type(node),
+
             NAMED_TYPE => self.named_type(node),
 
             INTERSECTION_TYPE => self.intersection_type(node),
@@ -1393,7 +1395,7 @@ impl<'a> Formatter<'a> {
                 .collect();
             let (name, array) = match parts.as_slice() {
                 [name @ .., array] if array.kind() == ARRAY_INIT => {
-                    (self.spaced(name), Some(self.element(array)))
+                    (self.spaced(name), Some(self.array_after_assign(array)))
                 }
                 _ => (self.element(first), None),
             };
@@ -1402,10 +1404,7 @@ impl<'a> Formatter<'a> {
                 continuation,
                 comment_indent_unless(after_type, continuation, name),
             ));
-            if let Some(array) = array {
-                declaration.push(space());
-                declaration.push(array);
-            }
+            declaration.extend(array);
         } else {
             // Of several variables, the first starts a line if it does not
             // fit after the type.
@@ -1429,6 +1428,10 @@ impl<'a> Formatter<'a> {
 
     /// `A | B` in a `catch`: wraps before every `|` or before none.
     fn union_type(&self, node: &SyntaxNode) -> Option<Doc> {
+        Some(group(self.union_parts(node)))
+    }
+
+    fn union_parts(&self, node: &SyntaxNode) -> Doc {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let mut docs = Vec::new();
         for element in &elements {
@@ -1440,7 +1443,7 @@ impl<'a> Formatter<'a> {
                 docs.push(self.element(element));
             }
         }
-        Some(group(indent(self.continuation_indent(), concat(docs))))
+        indent(self.continuation_indent(), concat(docs))
     }
 
     /// A parameter: the name moves to the next line if the type leaves no
@@ -1473,20 +1476,36 @@ impl<'a> Formatter<'a> {
         name: &SyntaxElement,
     ) -> Doc {
         let continuation = self.continuation_indent();
-        let is_union = ty[0].kind() == UNION_TYPE;
-        let declaration = if is_union {
-            concat(vec![self.spaced(ty), space(), self.element(name)])
+        let union = ty[0].as_node().filter(|ty| ty.kind() == UNION_TYPE);
+        let declaration = if let Some(union) = union {
+            // The types and the annotations in front of them wrap together.
+            concat(vec![self.union_parts(union), space(), self.element(name)])
         } else {
+            // `Type...`
+            let ty = match ty.split_last() {
+                Some((dots, ty))
+                    if dots.kind() == ELLIPSIS
+                        && ty.last().is_some_and(|ty| ty.kind() != ANNOTATION)
+                        && !self.is_commented(ty) =>
+                {
+                    concat(vec![
+                        self.spaced(ty),
+                        self.behind_type(std::slice::from_ref(dots)),
+                    ])
+                }
+                _ => self.spaced(ty),
+            };
             concat(vec![
-                group(indent(
-                    continuation,
-                    concat(vec![self.spaced(ty), Doc::Line]),
-                )),
+                group(indent(continuation, concat(vec![ty, Doc::Line]))),
                 self.element(name),
             ])
         };
         let Some(modifiers) = modifiers else {
-            return declaration;
+            return if union.is_some() {
+                group(declaration)
+            } else {
+                declaration
+            };
         };
         let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
         // Annotations after a keyword, and known type annotations, belong
@@ -1497,9 +1516,9 @@ impl<'a> Formatter<'a> {
         } else {
             concat(vec![self.spaced(others), space(), declaration])
         };
-        if is_union {
+        if union.is_some() {
             return if annotations.is_empty() {
-                declaration
+                group(declaration)
             } else {
                 group(concat(vec![
                     self.spaced(annotations),
@@ -2438,9 +2457,7 @@ impl<'a> Formatter<'a> {
                 .parent()
                 .is_some_and(|parent| declares_several(&parent));
         if value.kind() == ARRAY_INIT && !is_one_of_several {
-            // `int[] a = {` keeps the brace on the first line.
-            docs.push(space());
-            docs.push(self.element(value));
+            docs.push(self.array_after_assign(value));
         } else if node.kind() == VARIABLE_DECLARATOR && self.has_only_comments(value) {
             docs.push(space());
             docs.push(indent(self.continuation_indent(), self.element(value)));
@@ -2465,13 +2482,25 @@ impl<'a> Formatter<'a> {
         })
     }
 
-    /// Whether this creates an object of an anonymous class with nothing but
-    /// comments in it.
+    /// The `{...}` after `int[] a =`, whose brace stays on that line. After a
+    /// comment on a line of its own, it is not indented either.
+    fn array_after_assign(&self, array: &SyntaxElement) -> Doc {
+        let (mut docs, array) = self.split_comments(array);
+        docs.insert(0, space());
+        docs.push(array);
+        concat(docs)
+    }
+
+    /// Whether this creates an array, or an object of an anonymous class,
+    /// with nothing but comments in it.
     fn has_only_comments(&self, value: &SyntaxElement) -> bool {
         value
             .as_node()
-            .filter(|value| value.kind() == NEW_EXPR)
-            .and_then(|value| child_node(value, CLASS_BODY))
+            .and_then(|value| match value.kind() {
+                NEW_EXPR => child_node(value, CLASS_BODY),
+                ARRAY_CREATION_EXPR => child_node(value, ARRAY_INIT),
+                _ => None,
+            })
             .is_some_and(|body| {
                 significant_children(&body).count() == 2
                     && body
@@ -2584,6 +2613,16 @@ impl<'a> Formatter<'a> {
         if !simple && let Some(first) = links.first_mut() {
             first.before = std::mem::take(&mut base_indexes);
         }
+        // `new int[] {..}[i]` and `(a)[i]`: the indexes have a line of their
+        // own if it wraps.
+        if !simple && links.is_empty() && !base_indexes.is_empty() {
+            let base = self.spaced(&base_parts);
+            let indexes = self.indexes(&base_indexes);
+            return self.continued(group(indent(
+                continuation,
+                concat(vec![base, Doc::SoftLine, indexes]),
+            )));
+        }
 
         // Up to where the links stay with the base.
         let mut head = self.name_links(&base.node, &base_indexes, &links);
@@ -2597,7 +2636,11 @@ impl<'a> Formatter<'a> {
         if let Some(last) = streams.last() {
             // A short name holds on to its first link, unless a `.stream()`
             // further on decides how the head wraps.
-            if base_kind == NAME_EXPR && !is_class_name(base.node.to_string().trim()) && head == 1 {
+            if base_is_call
+                || (base_kind == NAME_EXPR
+                    && !is_class_name(base.node.to_string().trim())
+                    && head == 1)
+            {
                 (head, names) = (0, 0);
             }
             head = head.max(last + 1);
@@ -2696,7 +2739,7 @@ impl<'a> Formatter<'a> {
             let after_head = self.tag();
             let around = (!rest.is_empty()).then_some(after_head);
             let head = if streams.is_empty() {
-                self.filled_head(self.link(&head[0]), &head[1..], 0, false, around)
+                self.filled_head(self.link(&head[0]), &head[1..], 0, false, false, around)
             } else {
                 self.stream_head(concat(Vec::new()), head, around)
             };
@@ -2726,8 +2769,10 @@ impl<'a> Formatter<'a> {
                     !is_class_name(base.node.to_string().trim())
                         && head[0].name().is_some_and(|name| !is_class_name(&name))
                 }
-                _ => matches!(base_kind, THIS_EXPR | SUPER_EXPR),
+                _ => matches!(base_kind, THIS_EXPR | SUPER_EXPR | METHOD_CALL),
             };
+        // The arguments in `a.b(..)[i]` and `f().b(..)`.
+        let pushed_in = glued && (base_is_call || (base_kind == NAME_EXPR && head[0].has(L_BRACK)));
         let around = (!rest.is_empty()).then_some(whole);
         let head_doc = if after_body > 0 {
             let mut docs = vec![base_doc];
@@ -2737,10 +2782,10 @@ impl<'a> Formatter<'a> {
             }
             concat(docs)
         } else if streams.is_empty() {
-            self.filled_head(base_doc, head, names, glued, around)
+            self.filled_head(base_doc, head, names, glued, pushed_in, around)
         } else {
             let (named, others) = head.split_at(names.min(streams[0]));
-            let named = self.filled_head(base_doc, named, names, glued, around);
+            let named = self.filled_head(base_doc, named, names, glued, false, around);
             self.stream_head(named, others, around)
         };
         if rest.is_empty() {
@@ -2802,7 +2847,12 @@ impl<'a> Formatter<'a> {
     /// name so short that a line break would not gain anything.
     fn name_links(&self, base: &SyntaxNode, indexes: &[SyntaxElement], links: &[Link]) -> usize {
         if !indexes.is_empty() {
-            return 0;
+            // `a[0].b()`
+            let length = |element: &SyntaxElement| usize::from(element.text_range().len());
+            let is_short = base.kind() == NAME_EXPR
+                && usize::from(base.text_range().len()) + indexes.iter().map(length).sum::<usize>()
+                    <= 4;
+            return usize::from(is_short).min(links.len());
         }
         let head = match base.kind() {
             NAME_EXPR => {
@@ -2823,6 +2873,9 @@ impl<'a> Formatter<'a> {
             // it may wrap.
             THIS_EXPR | SUPER_EXPR if links.len() == 1 && links[0].is_plain_name() => 0,
             THIS_EXPR | SUPER_EXPR => usize::from(significant_children(base).count() == 1),
+            // `f().b()`
+            METHOD_CALL => usize::from(width(base.to_string().trim()) <= 4),
+
             _ => 0,
         };
         head.min(links.len())
@@ -2832,13 +2885,15 @@ impl<'a> Formatter<'a> {
     /// Those past the first `named` ones start a line if the ones before
     /// have wrapped. `around` is the tag of the group of the links that
     /// follow, if any. If they are `glued`, not even the first can
-    /// start a line.
+    /// start a line. The arguments of the last are always indented once more
+    /// if they are `pushed_in`.
     fn filled_head(
         &self,
         start: Doc,
         links: &[Link],
         named: usize,
         glued: bool,
+        pushed_in: bool,
         around: Option<Tag>,
     ) -> Doc {
         let continuation = self.continuation_indent();
@@ -2879,7 +2934,11 @@ impl<'a> Formatter<'a> {
             if i + 1 == named {
                 docs = vec![tagged_group(of_names, concat(docs))];
             }
-            docs.push(indent_if(around.unwrap_or(tag), continuation, arguments));
+            docs.push(if pushed_in && !link.parts.iter().any(has_lone_lambda) {
+                indent(continuation, arguments)
+            } else {
+                indent_if(around.unwrap_or(tag), continuation, arguments)
+            });
             docs.push(indent(continuation, indexes));
         }
         concat(docs)
@@ -3050,17 +3109,27 @@ impl<'a> Formatter<'a> {
         )))
     }
 
-    /// `outer.new Inner(..)`: wraps before the `.`, which is not indented.
+    /// `outer.new Inner(..)`: wraps before the `.`, which is not indented. The
+    /// body of an anonymous class does not make it.
     fn inner_creation(&self, node: &SyntaxNode) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         if elements.get(1)?.kind() != DOT {
             return None;
         }
-        Some(group(concat(vec![
-            self.element(&elements[0]),
+        let (body, creation) = match elements.split_last() {
+            Some((body, creation)) if body.kind() == CLASS_BODY => (Some(body), creation),
+            _ => (None, elements.as_slice()),
+        };
+        let mut docs = vec![group(concat(vec![
+            self.element(&creation[0]),
             Doc::SoftLine,
-            self.spaced(&elements[1..]),
-        ])))
+            self.spaced(&creation[1..]),
+        ]))];
+        if let Some(body) = body {
+            docs.push(space());
+            docs.push(self.element(body));
+        }
+        Some(concat(docs))
     }
 
     /// `new Type[a][b]` or `new Type[] {..}`: a dimension that does not fit
@@ -3127,7 +3196,8 @@ impl<'a> Formatter<'a> {
         Some(concat(docs))
     }
 
-    /// `Type[][]`: the brackets move to the next line if the type wraps.
+    /// `Type[][]`: the brackets move to the next line if the type wraps. Those
+    /// of a variable only do if they do not fit.
     fn array_type(&self, node: &SyntaxNode) -> Option<Doc> {
         let mut element = node.clone();
         let mut dimensions = Vec::new();
@@ -3141,11 +3211,60 @@ impl<'a> Formatter<'a> {
         if brackets.first()?.kind() != L_BRACK {
             return None;
         }
+        let continuation = self.continuation_indent();
+        let parent = node.parent().map(|parent| parent.kind());
+        if matches!(
+            parent,
+            Some(FIELD_DECL | LOCAL_VAR_DECL | PARAM | FOREACH_STMT)
+        ) {
+            return Some(concat(vec![
+                self.node(&element),
+                self.behind_type(&brackets),
+            ]));
+        }
         let tag = self.tag();
-        Some(concat(vec![
+        let doc = concat(vec![
             tagged_group(tag, self.node(&element)),
             group_if(tag, concat(vec![Doc::SoftLine, self.spaced(&brackets)])),
-        ]))
+        ]);
+        Some(match parent {
+            Some(METHOD_DECL) => doc,
+            _ => indent(continuation, doc),
+        })
+    }
+
+    /// Something short after a type that starts a line, indented, if it does
+    /// not fit behind the type.
+    fn behind_type(&self, elements: &[SyntaxElement]) -> Doc {
+        group(indent(
+            self.continuation_indent(),
+            concat(vec![Doc::SoftLine, self.spaced(elements)]),
+        ))
+    }
+
+    /// `? extends Type`: the type moves to the next line if it does not fit.
+    /// If it does not fit behind annotations, it moves there as a whole.
+    fn wildcard_type(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let question = elements.iter().position(|el| el.kind() == QUESTION)?;
+        let (annotations, wildcard) = elements.split_at(question);
+        let mut docs = Vec::new();
+        if !annotations.is_empty() {
+            docs.push(self.annotations_together(annotations));
+            docs.push(Doc::Line);
+        }
+        if let [question, keyword, bound] = wildcard {
+            docs.push(self.element(question));
+            docs.push(space());
+            docs.push(self.element(keyword));
+            docs.push(group(indent(
+                self.continuation_indent(),
+                concat(vec![Doc::Line, self.element(bound)]),
+            )));
+        } else {
+            docs.push(self.spaced(wildcard));
+        }
+        Some(group(concat(docs)))
     }
 
     /// `A & B`: wraps before each `&` whose type does not fit on the line.
@@ -3338,11 +3457,16 @@ impl<'a> Formatter<'a> {
             })
         {
             let block = is_block_lambda(only);
+            // The body of an anonymous class goes on after its arguments, too.
             let place = self
                 .lambda_places
                 .borrow()
                 .get(&node.text_range().start())
-                .copied();
+                .copied()
+                .or_else(|| {
+                    let parent = node.parent()?;
+                    child_node(&parent, CLASS_BODY).map(|_| LambdaPlace::InChain)
+                });
             if !block {
                 // A comment after the lambda puts the `)` on a line of its
                 // own, and then the lambda is an ordinary argument.
@@ -3647,9 +3771,16 @@ impl<'a> Formatter<'a> {
         let (open, rest) = elements.split_first()?;
         let (close, items) = rest.split_last()?;
         let close = close.as_token()?;
+        let ends_line = self.ends_in_line_comment(open);
         let (open, opening_comments) = self.open_brace(open.as_token()?);
         if items.is_empty() && opening_comments.is_none() && !self.has_dangling_comments(close) {
-            return Some(concat(vec![open, self.token(close)]));
+            let line = ends_line.then_some(Doc::HardLine);
+            return Some(concat(
+                [Some(open), line, Some(self.token(close))]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            ));
         }
         // `{,}`
         if let [comma] = items
@@ -3810,6 +3941,16 @@ impl<'a> Formatter<'a> {
             .and_then(|last| self.trivia(&last))
             .is_some_and(|trivia| trivia.trailing.iter().any(|comment| comment.is_line))
     }
+}
+
+/// Whether these are the arguments of a call with a lambda as the only one.
+fn has_lone_lambda(arguments: &SyntaxElement) -> bool {
+    arguments
+        .as_node()
+        .filter(|arguments| arguments.kind() == ARG_LIST)
+        .is_some_and(|arguments| {
+            arguments.children().count() == 1 && child_node(arguments, LAMBDA_EXPR).is_some()
+        })
 }
 
 /// Whether a value is an array of two values or more, or one that has only
