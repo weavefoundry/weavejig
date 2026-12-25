@@ -26,6 +26,9 @@ macro_rules! syntax_kinds {
                 $(SyntaxKind::$n,)*
             ];
 
+                        /// Every kind of node.
+            pub const NODES: &'static [SyntaxKind] = &[$(SyntaxKind::$n,)*];
+
             /// The reserved word `text` names, if any. Contextual keywords
             /// (`var`, `record`, `sealed`, ...) are lexed as identifiers.
             pub fn from_keyword(text: &str) -> Option<SyntaxKind> {

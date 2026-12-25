@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -70,10 +70,11 @@ impl Rule for DeclarationOrder {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         let ignore_modifiers = ctx.options.bool("ignore-modifiers");
         let in_annotation_type = node
             .parent()

@@ -1,6 +1,6 @@
 //! Assignments in places where they are easy to miss.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -63,6 +63,10 @@ fn target(expr: &SyntaxNode) -> String {
 impl Rule for AssignmentInOperand {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR, PREFIX_EXPR, POSTFIX_EXPR]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -30,10 +30,11 @@ impl Rule for StringLiteralEquality {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
         let Some(operator) =
             ast::tokens(node).find(|token| matches!(token.kind(), EQ_EQ | BANG_EQ))
         else {

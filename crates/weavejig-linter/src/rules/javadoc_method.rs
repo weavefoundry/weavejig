@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::ast::{self, Scope};
 use crate::javadoc::Javadoc;
@@ -207,10 +207,12 @@ impl Rule for JavadocMethod {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
-            || !ast::in_tokens(ctx.options.list("tokens"), node)
-        {
+        if !ast::in_tokens(ctx.options.list("tokens"), node) {
             return;
         }
         let Some(comment) = ast::javadoc(node) else {

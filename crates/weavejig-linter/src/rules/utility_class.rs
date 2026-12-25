@@ -1,7 +1,7 @@
 //! Utility classes, as PMD draws the line: classes that hold only static
 //! members, nested ones included.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
@@ -23,6 +23,10 @@ static META: RuleMeta = RuleMeta::new(
 impl Rule for InstantiableUtilityClass {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

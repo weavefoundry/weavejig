@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_token};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -36,10 +36,11 @@ impl Rule for SimplifyBooleanReturn {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
         // Children: the condition, the `then` branch and the `else` one.
         let branches: Vec<SyntaxNode> = node.children().skip(1).collect();
         if branches.len() != 2 || !branches.iter().all(returns_boolean_literal) {

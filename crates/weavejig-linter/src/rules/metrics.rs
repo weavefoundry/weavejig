@@ -5,7 +5,7 @@
 //! both have rules for most of them; where the two count alike one rule
 //! here mirrors both, and where they do not there are two.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
 use super::complexity::{self, Cyclo, NPath};
 use crate::ast;
@@ -85,6 +85,18 @@ static CYCLO_PMD_META: RuleMeta = RuleMeta::new(
 impl Rule for CyclomaticComplexityPmd {
     fn meta(&self) -> &'static RuleMeta {
         &CYCLO_PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -224,6 +236,10 @@ impl Rule for CyclomaticComplexity {
         &CYCLO_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL, INITIALIZER_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_checkstyle_operation(node) {
             return;
@@ -272,6 +288,18 @@ impl Rule for NPathComplexityPmd {
         &NPATH_PMD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl() && !is_anonymous(node) {
             return;
@@ -316,6 +344,10 @@ static NPATH_META: RuleMeta = RuleMeta::new(
 impl Rule for NPathComplexity {
     fn meta(&self) -> &'static RuleMeta {
         &NPATH_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL, INITIALIZER_BLOCK]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -402,10 +434,11 @@ impl Rule for TooManyMethods {
         &TOO_MANY_METHODS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let count = ast::members(node)
             .iter()
             .filter(|member| member.kind() == METHOD_DECL && !is_accessor(member))
@@ -526,10 +559,11 @@ impl Rule for ExcessivePublicCount {
         &EXCESSIVE_PUBLIC_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !node.kind().is_type_decl() {
-            return;
-        }
         // A declaration counts once, however many variables it declares.
         let count = ast::members(node)
             .iter()
@@ -573,10 +607,11 @@ impl Rule for TooManyFields {
         &TOO_MANY_FIELDS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL {
-            return;
-        }
         // A declaration counts once, however many variables it declares.
         let count = ast::members(node)
             .iter()
@@ -631,8 +666,12 @@ impl Rule for AvoidDeeplyNestedIfStmts {
         &DEEPLY_NESTED_IF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT || is_else_if(node) {
+        if is_else_if(node) {
             return;
         }
         let depth = node
@@ -674,6 +713,18 @@ static COGNITIVE_META: RuleMeta = RuleMeta::new(
 impl Rule for CognitiveComplexity {
     fn meta(&self) -> &'static RuleMeta {
         &COGNITIVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -739,6 +790,18 @@ static NCSS_PMD_META: RuleMeta = RuleMeta::new(
 impl Rule for NcssCount {
     fn meta(&self) -> &'static RuleMeta {
         &NCSS_PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -860,6 +923,10 @@ impl Rule for JavaNcss {
                 format!("this file has {value} statements; the limit is {max}"),
             ));
         }
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1028,17 +1095,22 @@ impl Rule for BooleanExpressionComplexity {
         &BOOLEAN_COMPLEXITY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Checkstyle measures only expressions in methods and constructors,
         // and not in `equals` methods, which compare field after field.
+        if !is_whole_expression(node) {
+            return;
+        }
         let operation = node
             .ancestors()
             .find(|ancestor| matches!(ancestor.kind(), METHOD_DECL | CONSTRUCTOR_DECL));
-        if !is_whole_expression(node)
-            || operation.is_none_or(|operation| {
-                operation.kind() == METHOD_DECL && ast::name_text(&operation) == "equals"
-            })
-        {
+        if operation.is_none_or(|operation| {
+            operation.kind() == METHOD_DECL && ast::name_text(&operation) == "equals"
+        }) {
             return;
         }
         let tokens = ctx.options.list("tokens");
@@ -1356,6 +1428,10 @@ impl Rule for ClassDataAbstractionCoupling {
         &DATA_ABSTRACTION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl() || node.kind() == ANNOTATION_TYPE_DECL {
             return;
@@ -1414,6 +1490,10 @@ static FAN_OUT_META: RuleMeta = RuleMeta::new(
 impl Rule for ClassFanOutComplexity {
     fn meta(&self) -> &'static RuleMeta {
         &FAN_OUT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

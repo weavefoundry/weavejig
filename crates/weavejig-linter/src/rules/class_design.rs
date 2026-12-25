@@ -1,7 +1,7 @@
 //! Rules about how a class is put together: its constructors, its fields,
 //! what it leaves abstract and what it locks.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
@@ -83,10 +83,11 @@ impl Rule for CallSuperInConstructor {
         &CALL_SUPER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONSTRUCTOR_DECL {
-            return;
-        }
         let extends = ast::owner(node).is_some_and(|class| {
             class.kind() == CLASS_DECL && child_node(&class, EXTENDS_CLAUSE).is_some()
         });
@@ -118,10 +119,11 @@ impl Rule for AvoidFieldNameMatchingMethodName {
         &FIELD_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(owner) = ast::owner(node) else {
             return;
         };
@@ -160,6 +162,10 @@ impl Rule for AvoidSynchronizedStatement {
         &SYNC_STMT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SYNCHRONIZED_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == SYNCHRONIZED_STMT {
             out.push(Diagnostic::new(
@@ -188,8 +194,12 @@ impl Rule for AvoidSynchronizedAtMethodLevel {
         &SYNC_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == METHOD_DECL && ast::has_modifier(node, SYNCHRONIZED_KW) {
+        if ast::has_modifier(node, SYNCHRONIZED_KW) {
             out.push(Diagnostic::new(
                 &SYNC_METHOD_META,
                 name_range(node),
@@ -217,8 +227,12 @@ impl Rule for AvoidUsingVolatile {
         &VOLATILE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == FIELD_DECL && ast::has_modifier(node, VOLATILE_KW) {
+        if ast::has_modifier(node, VOLATILE_KW) {
             out.push(Diagnostic::new(
                 &VOLATILE_META,
                 declarators(node)
@@ -281,9 +295,12 @@ impl Rule for EmptyMethodInAbstractClassShouldBeAbstract {
         &EMPTY_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::has_modifier(node, ABSTRACT_KW)
+        if ast::has_modifier(node, ABSTRACT_KW)
             || ast::has_modifier(node, FINAL_KW)
             || !ast::owner(node).is_some_and(|owner| is_abstract_class(&owner))
         {
@@ -316,6 +333,10 @@ static NO_ABSTRACT_METHOD_META: RuleMeta = RuleMeta::new(
 impl Rule for AbstractClassWithoutAbstractMethod {
     fn meta(&self) -> &'static RuleMeta {
         &NO_ABSTRACT_METHOD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -356,6 +377,10 @@ static NO_METHOD_META: RuleMeta = RuleMeta::new(
 impl Rule for AbstractClassWithoutAnyMethod {
     fn meta(&self) -> &'static RuleMeta {
         &NO_METHOD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -546,9 +571,12 @@ impl Rule for FinalFieldCouldBeStatic {
         &FINAL_STATIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL
-            || !ast::has_modifier(node, FINAL_KW)
+        if !ast::has_modifier(node, FINAL_KW)
             || ast::has_modifier(node, STATIC_KW)
             || ast::owner(node).is_none_or(|owner| ast::is_interface(&owner))
         {
@@ -614,10 +642,11 @@ impl Rule for UnnecessaryConstructor {
         &UNNECESSARY_CONSTRUCTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONSTRUCTOR_DECL {
-            return;
-        }
         let Some(owner) = ast::owner(node) else {
             return;
         };
@@ -700,11 +729,14 @@ impl Rule for MissingStaticMethodInNonInstantiatableClass {
         &UNUSABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL
-            || !node
-                .parent()
-                .is_some_and(|parent| parent.kind() == COMPILATION_UNIT)
+        if !node
+            .parent()
+            .is_some_and(|parent| parent.kind() == COMPILATION_UNIT)
         {
             return;
         }
@@ -775,10 +807,11 @@ impl Rule for AvoidStringBufferField {
         &STRING_BUFFER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(ty) = ast::declared_type(node).filter(|ty| ty.kind() == NAMED_TYPE) else {
             return;
         };
@@ -815,10 +848,11 @@ impl Rule for AvoidMessageDigestField {
         &MESSAGE_DIGEST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let is_digest = ast::declared_type(node).is_some_and(|ty| {
             ty.kind() == NAMED_TYPE && classes::type_refers_to(&ty, "java.security.MessageDigest")
         });
@@ -847,10 +881,11 @@ impl Rule for AvoidFieldNameMatchingTypeName {
         &FIELD_TYPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(owner) =
             ast::owner(node).filter(|owner| matches!(owner.kind(), CLASS_DECL | INTERFACE_DECL))
         else {
@@ -899,11 +934,12 @@ impl Rule for NonStaticInitializer {
         &INITIALIZER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INITIALIZER_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == INITIALIZER_BLOCK
-            && !is_static_initializer(node)
-            && !in_anonymous_class(node)
-        {
+        if !is_static_initializer(node) && !in_anonymous_class(node) {
             out.push(Diagnostic::new(
                 &INITIALIZER_META,
                 name_range(node),
@@ -930,10 +966,11 @@ impl Rule for DoubleBraceInitialization {
         &DOUBLE_BRACE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR {
-            return;
-        }
         let members = ast::members(node);
         if let [only] = members.as_slice()
             && only.kind() == INITIALIZER_BLOCK
@@ -971,10 +1008,11 @@ impl Rule for ConstantsInInterface {
         &CONSTANTS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(owner) = ast::owner(node).filter(|owner| owner.kind() == INTERFACE_DECL) else {
             return;
         };
@@ -1009,6 +1047,19 @@ static PROTECTED_META: RuleMeta = RuleMeta::new(
 impl Rule for ProtectedMemberInFinalClass {
     fn meta(&self) -> &'static RuleMeta {
         &PROTECTED_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1054,8 +1105,12 @@ impl Rule for FinalParameterInAbstractMethod {
         &FINAL_PARAMETER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::body(node).is_some() {
+        if ast::body(node).is_some() {
             return;
         }
         let finals: Vec<String> = ast::params(node)
@@ -1096,10 +1151,11 @@ impl Rule for SingleMethodSingleton {
         &SINGLE_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let count = members_of(node, METHOD_DECL)
             .iter()
             .filter(|method| ast::name_text(method) == GET_INSTANCE)
@@ -1186,8 +1242,12 @@ impl Rule for SingletonClassReturningNewInstance {
         &NEW_INSTANCE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::name_text(node) != GET_INSTANCE {
+        if ast::name_text(node) != GET_INSTANCE {
             return;
         }
         let fresh = own_code(node).any(|statement| {
@@ -1263,10 +1323,11 @@ impl Rule for NonThreadSafeSingleton {
         &THREAD_SAFE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
         let Some(method) = node
             .ancestors()
             .find(|ancestor| {
@@ -1362,6 +1423,10 @@ impl Rule for AtLeastOneConstructor {
         &ONE_CONSTRUCTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // A static class is skipped, and so is a class nested in an
         // interface, which is static without saying so.
@@ -1429,10 +1494,11 @@ impl Rule for FieldDeclarationsShouldBeAtStartOfClass {
         &FIELDS_FIRST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         let mut seen_other = false;
         for member in node.children() {
             match member.kind() {
@@ -1487,9 +1553,12 @@ impl Rule for MutableStaticState {
         &MUTABLE_STATIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == FIELD_DECL
-            && ast::has_modifier(node, STATIC_KW)
+        if ast::has_modifier(node, STATIC_KW)
             && !ast::has_modifier(node, FINAL_KW)
             && !ast::has_modifier(node, PRIVATE_KW)
             && !ast::owner(node).is_some_and(|owner| ast::is_interface(&owner))
@@ -1739,6 +1808,18 @@ impl Rule for PublicMemberInNonPublicType {
         &PUBLIC_MEMBER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            ANNOTATION_TYPE_DECL,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_member = matches!(
             node.kind(),
@@ -1878,6 +1959,19 @@ impl Rule for CommentDefaultAccessModifier {
         &DEFAULT_ACCESS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_type = node.kind().is_type_decl();
         if !(is_type || matches!(node.kind(), FIELD_DECL | METHOD_DECL | CONSTRUCTOR_DECL))
@@ -1994,6 +2088,17 @@ static TYPE_NAME_META: RuleMeta = RuleMeta::new(
 impl Rule for TypeNameMismatch {
     fn meta(&self) -> &'static RuleMeta {
         &TYPE_NAME_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            PACKAGE_DECL,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
