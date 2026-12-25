@@ -169,3 +169,82 @@ class C {
 ";
     assert_eq!(lines("identical-conditional-branches", text), [2, 4]);
 }
+
+#[test]
+fn casts() {
+    let text = "\
+import java.util.*;
+class C {
+  int a(int i) { return (int) i; }
+  double b(int i) { return (double) i / 2; }
+  long c(int i) { long l = (long) i; return l; }
+  int d(char c) { return -(int) c; }
+  void e(Object o) {} void e(String s) {}
+  void f(String s) { e((Object) s); }
+  String g(List<String> l) { return (String) l.get(0); }
+}
+";
+    let rule = "unnecessary-cast";
+    assert_eq!(lines(rule, text), [3, 5, 6, 9]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("{ return i; }"), "{fixed}");
+    assert!(fixed.contains("long l = i;"), "{fixed}");
+    assert!(fixed.contains("{ return l.get(0); }"), "{fixed}");
+}
+
+#[test]
+fn boxing() {
+    let text = "\
+import java.util.*;
+class C {
+  Integer a(int i) { return Integer.valueOf(i); }
+  int b(Integer i) { return i.intValue(); }
+  Object c(int i) { return Long.valueOf(i); }
+  void d(List<Integer> l, int i) { l.remove(Integer.valueOf(i)); }
+  boolean e(Integer i, Integer j) { return i.intValue() == j.intValue(); }
+}
+";
+    let rule = "unnecessary-boxing";
+    // One of the two in the comparison has to stay.
+    assert_eq!(lines(rule, text), [3, 4, 7]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("Integer a(int i) { return i; }"), "{fixed}");
+    assert!(fixed.contains("int b(Integer i) { return i; }"), "{fixed}");
+}
+
+#[test]
+fn arrays_for_varargs() {
+    let text = "\
+import java.util.*;
+class C {
+  List<String> a() { return Arrays.asList(new String[] { \"a\", \"b\" }); }
+  void b(Object... o) { b(new Object[] { null }); b(new Object[] { o, 1 }); }
+  void c(String[] s) { c(new String[] { \"a\" }); }
+}
+";
+    let rule = "unnecessary-varargs-array-creation";
+    assert_eq!(lines(rule, text), [3, 4]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("Arrays.asList(\"a\", \"b\")"), "{fixed}");
+}
+
+#[test]
+fn comments_on_overriding_methods_and_accessors() {
+    let text = "\
+/** A class. */
+public class C implements Comparable<C> {
+  /// The size.
+  private int size;
+  public int getSize() { return size; }
+  public int compareTo(C other) { return 0; }
+  public boolean equals(Object other) { return true; }
+  public int compute() { return 1; }
+  /* Not Javadoc. */
+  protected void walk() {}
+  void rest() {}
+  private static final long serialVersionUID = 1L;
+}
+";
+    let rule = "comment-required";
+    assert_eq!(lines(rule, text), [8, 10]);
+}

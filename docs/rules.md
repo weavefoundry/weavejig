@@ -84,7 +84,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`clone-method-return-type-must-match-class-name`](#clone-method-return-type-must-match-class-name) | PMD CloneMethodReturnTypeMustMatchClassName |  |  |
 | [`cognitive-complexity`](#cognitive-complexity) | PMD CognitiveComplexity |  |  |
 | [`collapsible-if-statements`](#collapsible-if-statements) | PMD CollapsibleIfStatements |  |  |
+| [`comment-content`](#comment-content) | PMD CommentContent |  |  |
 | [`comment-default-access-modifier`](#comment-default-access-modifier) | PMD CommentDefaultAccessModifier |  |  |
+| [`comment-required`](#comment-required) | PMD CommentRequired |  |  |
 | [`comment-size`](#comment-size) | PMD CommentSize |  |  |
 | [`comments-indentation`](#comments-indentation) | Checkstyle CommentsIndentation |  | yes |
 | [`comparison-with-nan`](#comparison-with-nan) | PMD ComparisonWithNaN |  |  |
@@ -375,7 +377,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-annotation-value-element`](#unnecessary-annotation-value-element) | PMD UnnecessaryAnnotationValueElement |  |  |
 | [`unnecessary-block`](#unnecessary-block) | PMD UnnecessaryBlock |  |  |
 | [`unnecessary-boolean-assertion`](#unnecessary-boolean-assertion) | PMD UnnecessaryBooleanAssertion |  |  |
+| [`unnecessary-boxing`](#unnecessary-boxing) | PMD UnnecessaryBoxing |  | yes |
 | [`unnecessary-case-change`](#unnecessary-case-change) | PMD UnnecessaryCaseChange |  |  |
+| [`unnecessary-cast`](#unnecessary-cast) | PMD UnnecessaryCast |  | yes |
 | [`unnecessary-constructor`](#unnecessary-constructor) | PMD UnnecessaryConstructor |  |  |
 | [`unnecessary-conversion-temporary`](#unnecessary-conversion-temporary) | PMD UnnecessaryConversionTemporary |  |  |
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
@@ -388,6 +392,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-semicolon-after-type-member-declaration`](#unnecessary-semicolon-after-type-member-declaration) | Checkstyle UnnecessarySemicolonAfterTypeMemberDeclaration |  |  |
 | [`unnecessary-semicolon-in-enumeration`](#unnecessary-semicolon-in-enumeration) | Checkstyle UnnecessarySemicolonInEnumeration |  |  |
 | [`unnecessary-semicolon-in-try-with-resources`](#unnecessary-semicolon-in-try-with-resources) | Checkstyle UnnecessarySemicolonInTryWithResources |  |  |
+| [`unnecessary-varargs-array-creation`](#unnecessary-varargs-array-creation) | PMD UnnecessaryVarargsArrayCreation |  | yes |
 | [`unsynchronized-static-formatter`](#unsynchronized-static-formatter) | PMD UnsynchronizedStaticFormatter |  |  |
 | [`unused-catch-parameter-should-be-unnamed`](#unused-catch-parameter-should-be-unnamed) | Checkstyle UnusedCatchParameterShouldBeUnnamed |  |  |
 | [`unused-formal-parameter`](#unused-formal-parameter) | PMD UnusedFormalParameter |  |  |
@@ -904,6 +909,14 @@ Methods should not be too hard to understand.
 
 An `if` that is all another `if` contains should be joined to it with `&&`.
 
+### comment-content
+
+Comments should not have words in them that a project does not want.
+
+| Option | Default | |
+|---|---|---|
+| `forbidden-regex` | `"idiot\|jerk"` | what no line of a comment should match |
+
 ### comment-default-access-modifier
 
 Package-private members should say so in a comment.
@@ -913,6 +926,22 @@ Package-private members should say so in a comment.
 | `regex` | `'^/\*\s*(default\|package)\s*\*/$'` | what the comment must match |
 | `check-top-level-types` | `false` | ask for the comment on top-level types too |
 | `ignored-annotations` | `["com.google.common.annotations.VisibleForTesting", "android.support.annotation.VisibleForTesting", "co.elastic.clients.util.VisibleForTesting", "org.junit.jupiter.api.Test", "org.junit.jupiter.api.extension.RegisterExtension", "org.junit.jupiter.params.ParameterizedTest", "org.junit.jupiter.api.RepeatedTest", "org.junit.jupiter.api.TestFactory", "org.junit.jupiter.api.TestTemplate", "org.junit.jupiter.api.BeforeEach", "org.junit.jupiter.api.BeforeAll", "org.junit.jupiter.api.AfterEach", "org.junit.jupiter.api.AfterAll", "org.testng.annotations.Test", "org.testng.annotations.AfterClass", "org.testng.annotations.AfterGroups", "org.testng.annotations.AfterMethod", "org.testng.annotations.AfterSuite", "org.testng.annotations.AfterTest", "org.testng.annotations.BeforeClass", "org.testng.annotations.BeforeGroups", "org.testng.annotations.BeforeMethod", "org.testng.annotations.BeforeSuite", "org.testng.annotations.BeforeTest"]` | annotations of a member that explain why it is package-private |
+
+### comment-required
+
+Classes, fields and methods should have a Javadoc comment, or should not.
+
+| Option | Default | |
+|---|---|---|
+| `class-comment-requirement` | `"required"` | for classes and interfaces: `required`, `ignored` or `unwanted` |
+| `enum-comment-requirement` | `"required"` | for enums |
+| `field-comment-requirement` | `"required"` | for fields |
+| `public-method-comment-requirement` | `"required"` | for public methods and constructors |
+| `protected-method-comment-requirement` | `"required"` | for protected methods and constructors |
+| `accessor-comment-requirement` | `"ignored"` | for the getters and setters of fields |
+| `method-with-override-comment-requirement` | `"ignored"` | for methods that override or implement another |
+| `serial-version-uid-comment-required` | `"ignored"` | for `serialVersionUID` |
+| `serial-persistent-fields-comment-required` | `"ignored"` | for `serialPersistentFields` |
 
 ### comment-size
 
@@ -2906,9 +2935,17 @@ A nested block should be needed for the scope of what it declares.
 
 An assertion should not assert a boolean literal.
 
+### unnecessary-boxing
+
+Boxing and unboxing that the compiler does by itself should be left to it.
+
 ### unnecessary-case-change
 
 Compare with `equalsIgnoreCase`, not by changing the case first.
+
+### unnecessary-cast
+
+Casts that the compiler does not need should be left out.
 
 ### unnecessary-constructor
 
@@ -2982,6 +3019,10 @@ The last resource of a `try` needs no semicolon after it.
 | Option | Default | |
 |---|---|---|
 | `allow-when-no-brace-after-semicolon` | `true` | whether the semicolon may stay when the closing parenthesis is on a later line |
+
+### unnecessary-varargs-array-creation
+
+Arguments for a varargs method should not be put in an array first.
 
 ### unsynchronized-static-formatter
 

@@ -12,6 +12,8 @@ mod jdk;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use exprs::{binary_promoted, promoted};
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -150,7 +152,7 @@ impl Type {
 
     /// What a value of a wildcard type can be used as: `T` for `? extends
     /// T`, `Object` for the others.
-    fn upper(self) -> Type {
+    pub(crate) fn upper(self) -> Type {
         match self {
             Type::Extends(bound) => *bound,
             Type::Any | Type::Super(_) => Type::object(),
@@ -235,6 +237,7 @@ pub(crate) struct Method {
     /// The full name of the class that declares it.
     pub(crate) owner: Rc<str>,
     pub(crate) is_static: bool,
+    is_private: bool,
     pub(crate) is_abstract: bool,
     pub(crate) is_varargs: bool,
     /// Its own type parameters, with their bounds.
