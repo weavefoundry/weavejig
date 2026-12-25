@@ -19,6 +19,10 @@ const MAX_DEPTH: usize = 50;
 /// Reflows a comment of `///` lines that will be printed at `column`.
 /// Returns its lines.
 pub(super) fn format(comment: &str, column: usize, line_width: usize) -> Vec<String> {
+    // One character is too little for google-java-format to do anything.
+    if comment.chars().count() <= "///x".len() {
+        return vec![comment.trim_end().to_string()];
+    }
     let lines = content(comment);
     let mut blocks = Vec::new();
     // A line of more slashes than three is most likely a rule, or code

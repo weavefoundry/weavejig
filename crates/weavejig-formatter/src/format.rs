@@ -1226,20 +1226,20 @@ impl<'a> Formatter<'a> {
         let Some((declaration, semi, true)) = parts else {
             return false;
         };
-        // `@A // why`, with the declaration on the line under it.
-        let ends_annotation = |comment: &SyntaxToken| {
-            comment.kind() == LINE_COMMENT
-                && comment
-                    .prev_token()
-                    .filter(|space| space.kind() == WHITESPACE)
-                    .is_some_and(|space| !space.text().contains('\n'))
-        };
-        if child_node(field, MODIFIERS)
+        // `@A // why` and `@A /** why */`: the declaration is under it
+        // because of the comment.
+        let after = child_node(field, MODIFIERS)
             .and_then(|modifiers| last_token(&modifiers))
-            .and_then(|last| last.next_token())
-            .and_then(|space| space.next_token())
-            .is_some_and(|comment| ends_annotation(&comment))
-        {
+            .and_then(|last| last.next_token());
+        let comment = match after {
+            Some(space) if space.kind() == WHITESPACE && !space.text().contains('\n') => {
+                space.next_token()
+            }
+            after => after,
+        };
+        if comment.is_some_and(|comment| {
+            comment.kind() == LINE_COMMENT || comment.text().starts_with("/**")
+        }) {
             return false;
         }
         // Fields sit in class bodies, so their indentation is known.
