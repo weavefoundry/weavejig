@@ -1,0 +1,100 @@
+package a;
+import java.util.*;
+class VarargsMistaken<T> { Object[] oa; String[] sa; Object o; String s; int[] ia; T[] ta; Object[][] oaa; String[][] saa; Integer[] ina; List<String>[] la; Unknown[] ua; T t; Comparable<?>[] ca; java.io.Serializable sr; Cloneable cl;
+ static void ob(Object... x) { } static void st(String... x) { } static <X> void ge(X... x) { } static void in(int... x) { } static void ob2(String a, Object... x) { } static <X extends Number> void gn(X... x) { } static void oaa(Object[]... x) { } void tv(T... x) { } static void li(List<?>... x) { } static void sz(java.io.Serializable... x) { } VarargsMistaken(Object... x) { } static void un(Unknown... x) { }
+ void m() {
+  ob(oa);
+  ob(sa);
+  ob(ia);
+  ob(null);
+  ob(o);
+  ob(saa);
+  ob(oaa);
+  ob(ta);
+  ob((Object) sa);
+  ob((Object[]) sa);
+  ob((String[]) oa);
+  ob(new String[0]);
+  ob(new String[] { "a" });
+  ob(new Object[] { "a" });
+  ob(new Integer[1]);
+  ob(new int[1]);
+  ob(sa, sa);
+  ob(null, null);
+  ob();
+  ob(ua);
+  ob(la);
+  ob(ca);
+  ob(sr);
+  ob(cl);
+  st(null);
+  st(sa);
+  st((String) null);
+  st((String[]) null);
+  st(s);
+  ge(sa);
+  ge(null);
+  ge(oa);
+  ge(ia);
+  ge(saa);
+  VarargsMistaken.<Object>ge(sa);
+  gn(ina);
+  gn(null);
+  in(null);
+  in(ia);
+  ob2("a", sa);
+  ob2("a", null);
+  ob2("a", oa);
+  ob2(null);
+  ob2("a");
+  oaa(oa);
+  oaa(sa);
+  oaa(saa);
+  oaa(oaa);
+  oaa(null);
+  tv(ta);
+  tv(null);
+  tv(t);
+  li(la);
+  li(null);
+  sz(sa);
+  sz(saa);
+  sz(ina);
+  un(null);
+  un(ua);
+  new VarargsMistaken<String>(sa);
+  new VarargsMistaken<String>(null);
+  new VarargsMistaken<String>(null) { };
+  new VarargsMistaken(oa);
+  String.format("a", sa);
+  String.format("a", oa);
+  String.format("a", null);
+  String.format("a", ia);
+  "a".formatted(sa);
+  "a".formatted((Object[]) sa);
+  System.out.printf("a", sa);
+  Arrays.asList(sa);
+  Arrays.asList(null);
+  List.of(sa);
+  Objects.hash(sa);
+  Objects.hash(null);
+  String.join(",", sa);
+  Arrays.<Object>asList(sa);
+  List<Object> l1 = Arrays.asList(sa);
+  EnumSet.of(E.A, null);
+  try { Class.forName("a").getMethod("x", null); } catch (Exception e) { }
+  try { Class.forName("a").getMethod("x", new Class[0]); } catch (Exception e) { }
+  try { Class.forName("a").getMethod("x", new Class<?>[0]); } catch (Exception e) { }
+  java.nio.file.Paths.get("a", null);
+  java.nio.file.Paths.get("a", sa);
+  ob(s == null ? sa : oa);
+  ob(s == null ? sa : null);
+  ob(sa.clone());
+  ob((sa));
+  ob((null));
+  ob(l2().toArray(new String[0]));
+  ob(l2().toArray());
+ }
+ enum E { A; E(Object... x) { } E() { this(null); } } List<String> l2() { return null; }
+ class Sub extends VarargsMistaken<String> { Sub() { super(null); } Sub(String[] a) { super(a); } }
+}

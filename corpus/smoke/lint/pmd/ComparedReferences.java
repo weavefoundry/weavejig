@@ -1,0 +1,87 @@
+package a;
+import java.util.*;
+import org.x.Other;
+class ComparedReferences<T> { static final Object SENTINEL = null; final Object K_2 = null; static final Object lower = null; Object f; String s; Integer i; int n; Other o; Unknown u; E e; Class<?> c; T t; Thread th; int[] arr; List<String> l; Boolean b; char ch; ComparedReferences<T> self; Object NULL; Rec r; Runnable run;
+ enum E { A, B } record Rec(int a) { }
+ void a(Object p, String q, Other x, E y, Class<?> z, T w, T w2, Integer j, Object[] arr2, Unknown v) {
+  use(p == f);
+  use(p != f);
+  use(q == s);
+  use(p == null);
+  use(null == p);
+  use(p == this);
+  use(this == p);
+  use(p == SENTINEL);
+  use(SENTINEL == p);
+  use(p == K_2);
+  use(p == lower);
+  use(p == NULL);
+  use(i == 1);
+  use(i == n);
+  use(i == j);
+  use(o == x);
+  use(o == p);
+  use(u == v);
+  use(u == p);
+  use(y == e);
+  use(y == E.A);
+  use(p == E.A);
+  use(y == p);
+  use(z == c);
+  use(z == String.class);
+  use(p.getClass() == f.getClass());
+  use(p.getClass() == String.class);
+  use(w == t);
+  use(w == p);
+  use(th == Thread.currentThread());
+  use(arr == arr2);
+  use(arr == new int[0]);
+  use(arr2 == p);
+  use(l == p);
+  use(b == Boolean.TRUE);
+  use(b == true);
+  use(ch == 'a');
+  use(q == "a");
+  use("a" == "b");
+  use(q.length() == s.length());
+  use(q.trim() == s);
+  use(self == this);
+  use(self.f == f);
+  use(self.self == p);
+  use(foo() == p);
+  use(foo() == foo());
+  use(bar() == p);
+  use(new Object() == p);
+  use((Object) q == s);
+  use((p) == (f));
+  use(r == p);
+  use(r == new Rec(1));
+  use(run == p);
+  use(o.x == p);
+  use(o.X == p);
+  use(Other.X == p);
+  use(Other.x == p);
+  use(o.get() == p);
+  use(o.get() == o.get());
+  use(p == f && q == s);
+  use(p == (q == s ? f : p));
+  use(System.out == p);
+  use(l.get(0) == q);
+  use(arr2[0] == p);
+  use(this.f == p);
+  use(super.toString() == s);
+  assert p == f;
+  if (p == f) return;
+  while (p != f) { }
+  Object z1 = null, SENT = null; use(z1 == p); use(SENT == p); final Object FOO = p; use(FOO == p);
+  for (Object q1 : l) use(q1 == p);
+  l.forEach(k -> use(k == p));
+  l.stream().filter(k -> k == q);
+  var vv = o.y; use(vv == p); use(vv == vv);
+  use(Optional.empty() == p);
+  use(Integer.valueOf(1) == i);
+  use(i == 1L); use(i.intValue() == j);
+ }
+ public boolean equals(Object other) { if (this == other) return true; if (other == this) return true; if (f == ((ComparedReferences<?>) other).f) return true; return s == other; }
+ Object foo() { return null; } void use(boolean b) { }
+}
