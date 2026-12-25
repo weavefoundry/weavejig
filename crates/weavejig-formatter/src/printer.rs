@@ -51,6 +51,15 @@ impl Output {
         self.newline(1, indent);
     }
 
+    /// The column of the next text.
+    fn next_column(&self) -> usize {
+        if self.pending > 0 {
+            self.pending_indent
+        } else {
+            self.column
+        }
+    }
+
     /// Writes a space, unless the next text will start a line.
     fn space(&mut self) {
         if self.pending == 0 && !self.text.is_empty() && !self.text.ends_with(' ') {
@@ -128,6 +137,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 stack.extend(docs.iter().rev().map(|doc| (indent, flat, doc)));
             }
             Doc::Indent(columns, doc, _) => stack.push((indent + *columns as usize, flat, doc)),
+            Doc::Align(doc, _) => stack.push((out.next_column(), flat, doc)),
             Doc::CommentIndent(_, _, doc, _) => stack.push((indent, flat, doc)),
             Doc::IndentIf(tag, columns, doc, _) => {
                 let extra = if broken.contains(tag) {
@@ -153,12 +163,10 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 }
                 None => out.write(token),
             },
+            Doc::BlockComment(comment, _) if flat => out.write(comment),
+            Doc::BlockComment(_, doc) => stack.push((indent, false, doc)),
             Doc::Javadoc(comment) => {
-                let column = if out.pending > 0 {
-                    out.pending_indent
-                } else {
-                    out.column
-                };
+                let column = out.next_column();
                 for (i, line) in crate::javadoc::format(comment, column, line_width)
                     .iter()
                     .enumerate()
@@ -172,11 +180,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             // A trailing comment that runs past the line width continues on
             // `//` lines of its own, lined up under where it starts.
             Doc::LineComment(comment) | Doc::Suffix(comment) => {
-                let column = if out.pending > 0 {
-                    out.pending_indent
-                } else {
-                    out.column
-                };
+                let column = out.next_column();
                 for (i, line) in wrap_comment(comment, line_width.saturating_sub(column))
                     .iter()
                     .enumerate()
@@ -228,11 +232,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             Doc::GroupIf(tag, own, doc, forced) => {
                 let flat = flat
                     || (!forced && !broken.contains(tag) && {
-                        let column = if out.pending > 0 {
-                            out.pending_indent
-                        } else {
-                            out.column
-                        };
+                        let column = out.next_column();
                         fits(doc, &stack, line_width as isize - column as isize)
                     });
                 if let (false, Some(own)) = (flat, own) {
@@ -243,11 +243,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             Doc::Group(doc, forced) | Doc::TaggedGroup(_, doc, forced) => {
                 let flat = flat
                     || (!forced && {
-                        let column = if out.pending > 0 {
-                            out.pending_indent
-                        } else {
-                            out.column
-                        };
+                        let column = out.next_column();
                         fits(doc, &stack, line_width as isize - column as isize)
                     });
                 if let (false, Doc::TaggedGroup(tag, ..)) = (flat, whole) {
@@ -320,6 +316,7 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
                 Some(newline) => return remaining >= width(&text[..newline]) as isize,
                 None => remaining -= width(text) as isize,
             },
+            Doc::BlockComment(..) => remaining -= doc.flat_width() as isize,
             // The line ends after the opening delimiter.
             Doc::TextBlock(_) => return remaining >= 3,
             // A trailing comment counts: code wraps to make room for it.
@@ -343,6 +340,7 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
             }
             Doc::Concat(docs, _) => stack.extend(docs.iter().rev().map(|doc| (flat, doc))),
             Doc::Indent(_, doc, _)
+            | Doc::Align(doc, _)
             | Doc::CommentIndent(_, _, doc, _)
             | Doc::IndentIf(_, _, doc, _) => stack.push((flat, doc)),
             Doc::Group(doc, forced)
