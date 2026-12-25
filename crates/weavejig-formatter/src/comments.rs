@@ -4,7 +4,7 @@
 //! with tokens: a comment on the line of a token trails that token, and one on
 //! a line of its own leads the next token. Some comments that have code on both
 //! sides lead as well: after an opening bracket, one that names a parameter
-//! (`/* name= */ value`), one of several lines, and Javadoc.
+//! (`/* name= */ value`), and Javadoc.
 
 use std::collections::HashMap;
 
@@ -17,9 +17,17 @@ pub(crate) struct Comment {
     pub(crate) is_line: bool,
     /// Line breaks between the previous token or comment and this comment.
     pub(crate) newlines_before: u32,
+    /// Starts a line in the source, but code follows it there: `/* a */ b`.
+    /// It only has to start a line if what it is part of does not fit on one.
+    pub(crate) before_code: bool,
 }
 
 impl Comment {
+    /// Whether the comment has to start a line.
+    pub(crate) fn starts_line(&self) -> bool {
+        self.newlines_before > 0 && !self.before_code
+    }
+
     pub(crate) fn is_javadoc(&self) -> bool {
         self.text.starts_with("/**") && self.text.len() > 4
     }
@@ -95,6 +103,7 @@ impl Comments {
                         text: current.text().to_string(),
                         is_line: kind == SyntaxKind::LINE_COMMENT,
                         newlines_before: newlines,
+                        before_code: false,
                     });
                     newlines = 0;
                 }
@@ -105,6 +114,7 @@ impl Comments {
                         let trivia = comments.tokens.entry(start).or_default();
                         trivia.leading = std::mem::take(&mut pending);
                         trivia.newlines_before = newlines;
+                        note_comments_before_code(trivia);
                     }
                     previous = Some((start, current.kind()));
                     newlines = 0;
@@ -150,12 +160,31 @@ impl Comments {
     }
 }
 
+/// Finds the comments in front of a token that share its line.
+fn note_comments_before_code(trivia: &mut TokenTrivia) {
+    let Some(last) = trivia.leading.last() else {
+        return;
+    };
+    if last.names_argument() {
+        trivia.newlines_before = 0;
+    }
+    if trivia.newlines_before > 0 {
+        return;
+    }
+    for comment in trivia.leading.iter_mut().rev() {
+        if comment.is_line || comment.is_javadoc() {
+            break;
+        }
+        comment.before_code = comment.newlines_before > 0;
+    }
+}
+
 /// How many of the `pending` comments trail the token of kind `previous` that
 /// comes before them.
 fn count_trailing(previous: SyntaxKind, pending: &[Comment], newlines_after: u32) -> usize {
     let same_line = pending
         .iter()
-        .take_while(|c| c.newlines_before == 0)
+        .take_while(|c| c.newlines_before == 0 && !c.names_argument())
         .count();
     let line_ends = match pending.get(same_line) {
         Some(next) => next.newlines_before > 0,
@@ -171,7 +200,7 @@ fn count_trailing(previous: SyntaxKind, pending: &[Comment], newlines_after: u32
     } else {
         pending
             .iter()
-            .take_while(|c| !c.is_javadoc() && !c.names_argument() && !c.text.contains('\n'))
+            .take_while(|c| !c.is_javadoc() && !c.names_argument())
             .count()
     }
 }

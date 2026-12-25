@@ -23,8 +23,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::files;
 use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node, ParsingOptions};
+
 use weavejig_linter::{
     CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_NEAR_RULES,
     PMD_TYPE_RULES, Pattern, RuleMeta, all_rules, checkstyle_class_name, layout_token,
@@ -190,12 +192,11 @@ fn expanded(value: &str, known: &[(String, String)]) -> String {
 /// directory of the configuration file. A value that names another takes
 /// the property's `default`, if it has one.
 fn properties(module: Node<'_, '_>, path: &Path, plan: &mut Plan) -> Vec<(String, String)> {
-    let config_loc = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .display()
-        .to_string();
+    let config_loc = files::name(
+        path.parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    );
     let mut found = Vec::new();
     for property in module
         .children()
@@ -1575,10 +1576,7 @@ fn toml_value(value: &Value) -> String {
 }
 
 fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
-    let sources: Vec<String> = inputs
-        .iter()
-        .map(|(path, _)| path.display().to_string())
-        .collect();
+    let sources: Vec<String> = inputs.iter().map(|(path, _)| files::name(path)).collect();
     let mut toml = format!(
         "# Converted from {} by `weavejig migrate`.\n\n[lint]\nselect = [\n",
         sources.join(" and ")

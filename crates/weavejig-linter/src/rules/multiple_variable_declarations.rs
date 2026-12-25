@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -50,6 +50,10 @@ impl Rule for MultipleVariableDeclarations {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL, LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_declaration(node) {
             return;
@@ -86,6 +90,10 @@ impl Rule for MultipleVariableDeclarations {
 impl Rule for OneDeclarationPerLine {
     fn meta(&self) -> &'static RuleMeta {
         &PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL, LOCAL_VAR_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

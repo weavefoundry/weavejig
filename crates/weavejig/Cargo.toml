@@ -26,6 +26,7 @@ clap.workspace = true
 clap_complete.workspace = true
 globset.workspace = true
 ignore.workspace = true
+mimalloc.workspace = true
 rayon.workspace = true
 roxmltree.workspace = true
 serde.workspace = true

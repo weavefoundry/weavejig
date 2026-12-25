@@ -148,10 +148,11 @@ impl Rule for ForLoopVariableCount {
         &FOR_LOOP_VARIABLE_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         let declared = for_parts(node)
             .init
             .iter()
@@ -354,10 +355,11 @@ impl Rule for ForLoopCanBeForeach {
         &FOR_LOOP_CAN_BE_FOREACH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         let parts = for_parts(node);
         let [init] = parts.init.as_slice() else {
             return;
@@ -448,6 +450,10 @@ fn last_statement(body: &SyntaxNode) -> Option<SyntaxNode> {
 impl Rule for AvoidBranchingStatementAsLastInLoop {
     fn meta(&self) -> &'static RuleMeta {
         &AVOID_BRANCHING_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT, FOREACH_STMT, WHILE_STMT, DO_STMT]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -625,10 +631,11 @@ impl Rule for TooFewBranchesForSwitch {
         &TOO_FEW_BRANCHES_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let labels = label_count(node);
         let minimum = ctx.options.int("minimum-number-case-for-a-switch");
         if labels > 0
@@ -685,10 +692,11 @@ impl Rule for SwitchDensity {
         &SWITCH_DENSITY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let labels = label_count(node);
         if labels == 0 {
             return;
@@ -785,6 +793,10 @@ impl Rule for AvoidArrayLoops {
         &AVOID_ARRAY_LOOPS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT, WHILE_STMT, DO_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_for = match node.kind() {
             FOR_STMT => true,
@@ -855,10 +867,11 @@ impl Rule for LabeledStatement {
         &LABELED_STATEMENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LABELED_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LABELED_STMT {
-            return;
-        }
         let Some(label) = ast::name(node) else {
             return;
         };
@@ -922,10 +935,11 @@ impl Rule for UnusedLabel {
         &UNUSED_LABEL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LABELED_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LABELED_STMT {
-            return;
-        }
         let (Some(label), Some(statement)) = (ast::name(node), node.children().next()) else {
             return;
         };
@@ -972,10 +986,11 @@ impl Rule for UnnecessaryBlock {
         &UNNECESSARY_BLOCK_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BLOCK {
-            return;
-        }
         let Some(parent) = node.parent().filter(|parent| parent.kind() == BLOCK) else {
             return;
         };
@@ -1023,6 +1038,10 @@ fn boolean_literal(expr: &SyntaxNode) -> Option<bool> {
 impl Rule for WhileLoopWithLiteralBoolean {
     fn meta(&self) -> &'static RuleMeta {
         &WHILE_LOOP_LITERAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[DO_STMT, WHILE_STMT]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1113,10 +1132,11 @@ impl Rule for OnlyOneReturn {
         &ONLY_ONE_RETURN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let name = ast::name_text(node);
         if ctx.options.list("ignored-method-names").contains(&name) {
             return;
@@ -1309,6 +1329,10 @@ impl Rule for AvoidInstantiatingObjectsInLoops {
         &AVOID_INSTANTIATING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR, ARRAY_CREATION_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let creates = match node.kind() {
             NEW_EXPR => true,
@@ -1401,10 +1425,11 @@ impl Rule for VariableCanBeInlined {
         &VARIABLE_CAN_BE_INLINED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT, THROW_STMT, YIELD_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), RETURN_STMT | THROW_STMT | YIELD_STMT) {
-            return;
-        }
         let Some(name) = node.children().next().and_then(|value| variable(&value)) else {
             return;
         };
@@ -1492,6 +1517,10 @@ fn is_list_variable(expr: &SyntaxNode) -> bool {
 impl Rule for UseArraysAsList {
     fn meta(&self) -> &'static RuleMeta {
         &USE_ARRAYS_AS_LIST_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

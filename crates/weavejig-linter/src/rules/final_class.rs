@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -41,6 +41,10 @@ impl Rule for FinalClass {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check(&META, node, ctx, false, out);
     }
@@ -49,6 +53,10 @@ impl Rule for FinalClass {
 impl Rule for ClassWithOnlyPrivateConstructorsShouldBeFinal {
     fn meta(&self) -> &'static RuleMeta {
         &PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

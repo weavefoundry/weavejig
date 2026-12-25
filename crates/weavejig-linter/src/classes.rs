@@ -89,16 +89,17 @@ fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> boo
         return true;
     }
     let simple = name.split('<').next().unwrap_or_default();
-    let declared: Vec<SyntaxNode> = root
-        .descendants()
-        .filter(|node| node.kind() == CLASS_DECL && ast::name_text(node) == simple)
-        .collect();
-    if declared.is_empty() {
+    let names = ast::names(root);
+    let mut declared = names
+        .types(simple)
+        .iter()
+        .filter(|declared| declared.kind() == CLASS_DECL)
+        .peekable();
+    if declared.peek().is_none() {
         return simple == "TestCase";
     }
     depth < 8
         && declared
-            .iter()
             .any(|superclass| superclass != class && extends_test_case(superclass, root, depth + 1))
 }
 
@@ -187,9 +188,9 @@ pub(crate) fn refers_to(root: &SyntaxNode, written: &str, qualified: &str) -> bo
     if written != simple {
         return false;
     }
-    let imports = ast::imports(root);
+    let names = ast::names(root);
     let mut on_demand = package == "java.lang";
-    for (_, import) in &imports {
+    for import in &names.imports {
         if import.is_static {
             continue;
         }
@@ -199,10 +200,7 @@ pub(crate) fn refers_to(root: &SyntaxNode, written: &str, qualified: &str) -> bo
             return import.name == qualified;
         }
     }
-    on_demand
-        && !root
-            .descendants()
-            .any(|node| node.kind().is_type_decl() && ast::name_text(&node) == simple)
+    on_demand && names.types(simple).is_empty()
 }
 
 /// Whether a declared type is the class `qualified`, as [`refers_to`] tells.

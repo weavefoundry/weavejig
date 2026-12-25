@@ -1,6 +1,6 @@
 //! Rules about loggers: how they are declared, and what is passed to them.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use super::strings::{self, expr_type};
 use crate::options::{OptionDefault, OptionSpec};
@@ -36,7 +36,7 @@ fn level_constant(ctx: &Context<'_>, expr: &SyntaxNode) -> Option<String> {
         FIELD_ACCESS => names(ctx, &ast::compact(&ast::receiver(&expr)?), JUL_LEVEL),
         NAME_EXPR => {
             scope::resolve(&expr, &name).is_none()
-                && ast::imports(ctx.root).iter().any(|(_, import)| {
+                && ast::names(ctx.root).imports.iter().any(|import| {
                     import.is_static
                         && import.qualifier() == JUL_LEVEL
                         && import.simple_name().is_none_or(|simple| simple == name)
@@ -251,11 +251,14 @@ impl Rule for GuardLogStatement {
         &GUARD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EXPR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != EXPR_STMT
-            || node
-                .parent()
-                .is_some_and(|parent| parent.kind() == SWITCH_RULE)
+        if node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SWITCH_RULE)
         {
             return;
         }
@@ -367,10 +370,11 @@ impl Rule for ProperLogger {
         &PROPER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let (Some(ty), Some(owner)) = (ast::declared_type(node), ast::owner(node)) else {
             return;
         };
@@ -430,10 +434,11 @@ impl Rule for MoreThanOneLogger {
         &MORE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let loggers = ast::members(node)
             .iter()
             .filter(|member| member.kind() == FIELD_DECL)
@@ -622,6 +627,10 @@ impl Rule for InvalidLogMessageFormat {
         &FORMAT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, list)) = ast::call(node) else {
             return;
@@ -707,6 +716,10 @@ static EXCEPTION_META: RuleMeta = RuleMeta::new(
 impl Rule for UseCorrectExceptionLogging {
     fn meta(&self) -> &'static RuleMeta {
         &EXCEPTION_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

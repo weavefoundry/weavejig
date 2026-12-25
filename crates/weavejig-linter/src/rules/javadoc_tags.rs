@@ -28,7 +28,7 @@ impl Rule for RequireEmptyLineBeforeBlockTagGroup {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -171,7 +171,7 @@ impl Rule for AtclauseOrder {
             if !targets.iter().any(|allowed| allowed.trim() == name) || is_out_of_reach(target) {
                 continue;
             }
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -264,7 +264,7 @@ impl Rule for NonEmptyAtclauseDescription {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -322,7 +322,7 @@ impl Rule for JavadocTagContinuationIndentation {
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let offset = usize::try_from(ctx.options.int("offset")).unwrap_or(0);
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -411,7 +411,7 @@ impl Rule for SingleLineJavadoc {
                 .any(|tag| tag.trim().strip_prefix('@') == Some(name))
         };
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }

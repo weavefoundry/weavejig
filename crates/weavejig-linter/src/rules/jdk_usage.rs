@@ -2,7 +2,8 @@
 //! tie code to more than it needs.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, TextRange, WalkEvent, child_node, child_token, first_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, WalkEvent, child_node, child_token,
+    first_token,
 };
 
 use super::unused::is_suppressed;
@@ -40,8 +41,7 @@ fn root_of(node: &SyntaxNode) -> SyntaxNode {
 /// The class, interface, enum or record of this file that `written` names.
 fn declared_in_file(root: &SyntaxNode, written: &str) -> Option<SyntaxNode> {
     let simple = classes::simple_name(written);
-    root.descendants()
-        .find(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
+    ast::names(root).types(simple).first().cloned()
 }
 
 /// The types a declaration extends and implements, as written.
@@ -63,10 +63,12 @@ pub(super) fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
 /// in this file with one of them among its supertypes.
 pub(super) fn is_a(ctx: &Context<'_>, written: &str, known: &[&[&str]]) -> bool {
     fn within(ctx: &Context<'_>, written: &str, known: &[&[&str]], depth: u8) -> bool {
+        let simple = classes::simple_name(written);
+
         if known.iter().any(|names| {
             names
                 .iter()
-                .any(|name| names_class(ctx.root, written, name))
+                .any(|name| name.ends_with(simple) && names_class(ctx.root, written, name))
         }) {
             return true;
         }
@@ -328,6 +330,8 @@ static LOOSE_COUPLING_META: RuleMeta = RuleMeta::new(
 /// collection interface.
 fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
     let root = ctx.root;
+    // Few types are named like a collection at all.
+    let simple = classes::simple_name(written);
     let libraries: [&[&str]; 5] = [
         &JDK_COLLECTIONS,
         &GUAVA_COLLECTIONS,
@@ -335,10 +339,11 @@ fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
         &OTHER_COLLECTIONS,
         &NESTED_COLLECTIONS,
     ];
-    if libraries
-        .iter()
-        .any(|names| names.iter().any(|name| names_class(root, written, name)))
-    {
+    if libraries.iter().any(|names| {
+        names
+            .iter()
+            .any(|name| name.ends_with(simple) && names_class(root, written, name))
+    }) {
         return true;
     }
     // A class of this file that is a collection.
@@ -389,10 +394,11 @@ impl Rule for LooseCoupling {
         &LOOSE_COUPLING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NAMED_TYPE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NAMED_TYPE {
-            return;
-        }
         let outer = outermost_type(node);
         // Where an object is made, cast or tested, its class has to be named.
         if outer.parent().is_none_or(|parent| {
@@ -471,10 +477,11 @@ impl Rule for UseVarargs {
         &USE_VARARGS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
-            return;
-        }
         if ast::has_annotation(node, "Override") {
             return;
         }
@@ -540,10 +547,11 @@ impl Rule for UseConcurrentHashMap {
         &USE_CONCURRENT_HASH_MAP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL, LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), FIELD_DECL | LOCAL_VAR_DECL) {
-            return;
-        }
         let Some(ty) = ast::declared_type(node).filter(|ty| ty.kind() == NAMED_TYPE) else {
             return;
         };
@@ -639,6 +647,10 @@ impl Rule for ReplaceJavaUtilDate {
         &REPLACE_DATE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_legacy_type(
             node,
@@ -665,6 +677,10 @@ static REPLACE_CALENDAR_META: RuleMeta = RuleMeta::new(
 impl Rule for ReplaceJavaUtilCalendar {
     fn meta(&self) -> &'static RuleMeta {
         &REPLACE_CALENDAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -697,8 +713,12 @@ impl Rule for UseShortArrayInitializer {
         &USE_SHORT_ARRAY_INITIALIZER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[VARIABLE_DECLARATOR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != VARIABLE_DECLARATOR || child_token(node, EQ).is_none() {
+        if child_token(node, EQ).is_none() {
             return;
         }
         let Some(declaration) = node
@@ -764,6 +784,10 @@ impl Rule for UseProperClassLoader {
         &USE_PROPER_CLASS_LOADER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, arguments)) = ast::call(node) else {
             return;
@@ -813,6 +837,10 @@ static SYSTEM_PRINTLN_META: RuleMeta = RuleMeta::new(
 impl Rule for SystemPrintln {
     fn meta(&self) -> &'static RuleMeta {
         &SYSTEM_PRINTLN_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -905,8 +933,12 @@ impl Rule for ArrayIsStoredDirectly {
         &ARRAY_IS_STORED_DIRECTLY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ASSIGN_EXPR || ast::operator(node) != "=" {
+        if ast::operator(node) != "=" {
             return;
         }
         let mut sides = node.children();
@@ -1112,10 +1144,11 @@ impl Rule for MethodReturnsInternalArray {
         &METHOD_RETURNS_INTERNAL_ARRAY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RETURN_STMT {
-            return;
-        }
         let Some(value) = node.children().next() else {
             return;
         };
@@ -1223,6 +1256,10 @@ impl Rule for AvoidThreadGroup {
         &AVOID_THREAD_GROUP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         const MESSAGE: &str = "avoid `ThreadGroup`; it is not thread safe";
         if let Some((name, _, args)) = call_parts(node)
@@ -1261,6 +1298,10 @@ static DO_NOT_CALL_GC_META: RuleMeta = RuleMeta::new(
 impl Rule for DoNotCallGarbageCollectionExplicitly {
     fn meta(&self) -> &'static RuleMeta {
         &DO_NOT_CALL_GC_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1307,6 +1348,10 @@ impl Rule for OptimizableToArrayCall {
         &OPTIMIZABLE_TO_ARRAY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, Some(_), args)) = call_parts(node) else {
             return;
@@ -1350,10 +1395,11 @@ impl Rule for ClassCastExceptionWithToArray {
         &CLASS_CAST_TO_ARRAY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CAST_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CAST_EXPR {
-            return;
-        }
         let Some(ty) = ast::declared_type(node).filter(|ty| ty.kind() == ARRAY_TYPE) else {
             return;
         };
@@ -1399,6 +1445,10 @@ impl Rule for InstantiationToGetClass {
         &INSTANTIATION_TO_GET_CLASS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, Some(_), args)) = call_parts(node) else {
             return;
@@ -1441,6 +1491,10 @@ fn is_privileged(node: &SyntaxNode) -> bool {
 impl Rule for AvoidAccessibilityAlteration {
     fn meta(&self) -> &'static RuleMeta {
         &AVOID_ACCESSIBILITY_ALTERATION_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1513,10 +1567,11 @@ impl Rule for AvoidFileStream {
         &AVOID_FILE_STREAM_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR {
-            return;
-        }
         let known = [
             "java.io.FileInputStream",
             "java.io.FileOutputStream",
@@ -1552,6 +1607,10 @@ impl Rule for ReplaceJavaUtilVector {
         &REPLACE_VECTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NAMED_TYPE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_type_use(
             node,
@@ -1576,6 +1635,10 @@ static REPLACE_HASHTABLE_META: RuleMeta =
 impl Rule for ReplaceHashtableWithMap {
     fn meta(&self) -> &'static RuleMeta {
         &REPLACE_HASHTABLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NAMED_TYPE]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1604,6 +1667,10 @@ static PRIMITIVE_WRAPPER_META: RuleMeta = RuleMeta::new(
 impl Rule for PrimitiveWrapperInstantiation {
     fn meta(&self) -> &'static RuleMeta {
         &PRIMITIVE_WRAPPER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1662,8 +1729,12 @@ impl Rule for BigIntegerInstantiation {
         &BIG_INTEGER_INSTANTIATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR || child_node(node, CLASS_BODY).is_some() {
+        if child_node(node, CLASS_BODY).is_some() {
             return;
         }
         let Some(class) = instantiates(node, &["java.math.BigInteger", "java.math.BigDecimal"])
@@ -1772,6 +1843,10 @@ impl Rule for UseStandardCharsets {
         &USE_STANDARD_CHARSETS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Methods and constructors that also take a `Charset` where they
         // take its name.
@@ -1824,9 +1899,12 @@ impl Rule for OverridingThreadRun {
         &OVERRIDING_THREAD_RUN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::name_text(node) != "run"
+        if ast::name_text(node) != "run"
             || !ast::params(node).is_empty()
             || ast::has_modifier(node, STATIC_KW)
         {
@@ -1910,7 +1988,7 @@ fn terminator(call: &SyntaxNode, ctx: &Context<'_>) -> Option<&'static str> {
     }
     let is_system = |written: &str| names_class(ctx.root, written, "java.lang.System");
     let Some(receiver) = ast::receiver(call) else {
-        let is_imported = ast::imports(ctx.root).iter().any(|(_, import)| {
+        let is_imported = ast::names(ctx.root).imports.iter().any(|import| {
             import.is_static
                 && import.qualifier() == "java.lang.System"
                 && import.simple_name().is_none_or(|name| name == "exit")
@@ -1944,10 +2022,11 @@ impl Rule for DoNotTerminateVm {
         &DO_NOT_TERMINATE_VM_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_CALL {
-            return;
-        }
         let Some(method) = terminator(node, ctx) else {
             return;
         };
@@ -2154,10 +2233,11 @@ impl Rule for UseTryWithResources {
         &USE_TRY_WITH_RESOURCES_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let Some(finally) = child_node(node, FINALLY_CLAUSE) else {
             return;
         };
@@ -2412,9 +2492,13 @@ impl Rule for MissingSerialVersionUid {
         &MISSING_SERIAL_VERSION_UID_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Enums and records are serialized without it.
-        if node.kind() != CLASS_DECL || scope::field(node, "serialVersionUID").is_some() {
+        if scope::field(node, "serialVersionUID").is_some() {
             return;
         }
         let is_serializable = supertypes(node).iter().any(|supertype| {

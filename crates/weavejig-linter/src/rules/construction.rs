@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use super::{exceptions, jdk_usage};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
@@ -356,7 +356,7 @@ impl Calls<'_, '_> {
         // Without `this.`, it may be a method of a class around this one, or
         // an imported one.
         let is_of_class = has_receiver || {
-            let is_imported = ast::imports(self.ctx.root).iter().any(|(_, import)| {
+            let is_imported = ast::names(self.ctx.root).imports.iter().any(|import| {
                 import.is_static && import.simple_name().is_none_or(|imported| imported == name)
             });
             let is_around = class.ancestors().skip(1).any(|around| {
@@ -484,6 +484,10 @@ impl Rule for ConstructorCallsOverridableMethod {
         &OVERRIDABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, ENUM_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_extensible(node) {
             return;
@@ -574,11 +578,14 @@ impl Rule for AssignmentToNonFinalStatic {
         &STATIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR, PREFIX_EXPR, POSTFIX_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), ASSIGN_EXPR | PREFIX_EXPR | POSTFIX_EXPR)
-            || !node
-                .ancestors()
-                .any(|around| around.kind() == CONSTRUCTOR_DECL)
+        if !node
+            .ancestors()
+            .any(|around| around.kind() == CONSTRUCTOR_DECL)
         {
             return;
         }

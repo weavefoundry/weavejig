@@ -1,6 +1,6 @@
 //! `if` statements that only choose between two `return`s of a boolean.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 
@@ -177,10 +177,11 @@ impl Rule for SimplifyBooleanReturns {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
         let mut parts = node.children();
         let (Some(condition), Some(then_branch)) = (parts.next(), parts.next()) else {
             return;

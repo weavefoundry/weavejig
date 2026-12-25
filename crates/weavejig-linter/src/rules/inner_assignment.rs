@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -73,8 +73,12 @@ impl Rule for InnerAssignment {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ASSIGN_EXPR || is_allowed(node) {
+        if is_allowed(node) {
             return;
         }
         if let Some(operator) = ast::tokens(node).find(|token| token.kind().is_assignment_op()) {

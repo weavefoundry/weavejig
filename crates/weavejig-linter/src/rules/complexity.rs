@@ -645,10 +645,12 @@ fn is_exhaustive(node: &SyntaxNode, groups: &[SyntaxNode]) -> bool {
     let Some(root) = node.ancestors().last() else {
         return false;
     };
-    root.descendants()
-        .find(|decl| decl.kind() == ENUM_DECL && ast::name_text(decl) == simple)
+    ast::names(&root)
+        .types(&simple)
+        .iter()
+        .find(|decl| decl.kind() == ENUM_DECL)
         .is_some_and(|decl| {
-            ast::members(&decl)
+            ast::members(decl)
                 .iter()
                 .filter(|member| member.kind() == ENUM_CONSTANT)
                 .all(|constant| listed.contains(&ast::name_text(constant)))

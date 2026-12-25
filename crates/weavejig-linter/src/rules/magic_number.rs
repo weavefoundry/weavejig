@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -171,6 +171,10 @@ fn only_builds_value(number: &SyntaxNode, definition: &SyntaxNode, waived: &[Str
 impl Rule for MagicNumber {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LITERAL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
