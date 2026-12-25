@@ -115,14 +115,14 @@ fn is_string_constant(declared: &scope::Declared, depth: u8) -> bool {
             .is_some_and(|init| is_constant_string(&init, depth + 1))
 }
 
-/// Whether the receiver of a call is evidently a `String`.
-fn is_string(expr: &SyntaxNode) -> bool {
+/// Whether an expression is a `String`; `toString` returns one, whatever it
+/// is called on.
+fn is_string(types: &Types, expr: &SyntaxNode) -> bool {
     let expr = ast::unparenthesized(expr);
-    if let Some((name, arguments)) = ast::call(&expr) {
-        return name.text() == "toString" && ast::arguments(&arguments).is_empty();
-    }
-    scope::evident_type(&expr)
-        .is_some_and(|ty| matches!(ty.as_str(), "String" | "java.lang.String"))
+    types.of(&expr).is_string()
+        || ast::call(&expr).is_some_and(|(name, arguments)| {
+            name.text() == "toString" && ast::arguments(&arguments).is_empty()
+        })
 }
 
 impl Rule for LiteralsFirstInComparisons {
@@ -157,7 +157,7 @@ impl Rule for LiteralsFirstInComparisons {
                 let ty = ctx.types().of(&receiver);
                 ty.is_string() || !ty.is_known()
             }
-            "compareTo" | "compareToIgnoreCase" => is_string(&receiver),
+            "compareTo" | "compareToIgnoreCase" => is_string(ctx.types(), &receiver),
             _ => false,
         };
         if !is_reported {

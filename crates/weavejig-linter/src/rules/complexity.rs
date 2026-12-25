@@ -10,6 +10,7 @@ use weavejig_syntax::{
 };
 
 use crate::ast;
+use crate::types::Types;
 
 /// Calls `visit` on each descendant of `node`, in the order of the text.
 /// Where it answers `false`, what is inside that node is passed over.
@@ -282,23 +283,6 @@ pub(crate) fn cyclomatic_tokens(
 
 // --- NPath --------------------------------------------------------------------
 
-/// Whose NPath: the two tools follow the same paper and differ in the
-/// details.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NPath {
-    Checkstyle,
-    Pmd,
-}
-
-/// The number of acyclic paths through `body`. Statements one after the
-/// other multiply; the branches of a statement add up.
-pub(crate) fn npath(body: &SyntaxNode, how: NPath) -> u128 {
-    match how {
-        NPath::Pmd => pmd_paths(body),
-        NPath::Checkstyle => checkstyle_paths(body),
-    }
-}
-
 fn product(values: impl Iterator<Item = u128>) -> u128 {
     values.fold(1, u128::saturating_mul)
 }
@@ -410,8 +394,8 @@ impl Paths {
 }
 
 /// NPath of a method body as PMD counts it.
-fn pmd_paths(body: &SyntaxNode) -> u128 {
-    pmd_statement(body, None).total()
+pub(super) fn pmd_paths(types: &Types, body: &SyntaxNode) -> u128 {
+    pmd_statement(types, body, None).total()
 }
 
 fn label_of(node: &SyntaxNode) -> Option<String> {
@@ -421,20 +405,21 @@ fn label_of(node: &SyntaxNode) -> Option<String> {
 }
 
 /// The paths through a list of statements, one after the other.
-fn pmd_sequence(statements: impl Iterator<Item = SyntaxNode>) -> Paths {
+fn pmd_sequence(types: &Types, statements: impl Iterator<Item = SyntaxNode>) -> Paths {
     statements.fold(Paths::normal(1), |so_far, statement| {
         if so_far.normal == 0 {
             so_far
         } else {
-            so_far.then(pmd_statement(&statement, None))
+            so_far.then(pmd_statement(types, &statement, None))
         }
     })
 }
 
 /// The paths through a loop body, with the jumps the loop takes up counted
 /// as reaching the end of the body.
-fn pmd_loop_body(node: &SyntaxNode, label: Option<&str>) -> Paths {
-    let mut body = loop_body(node).map_or(Paths::normal(1), |body| pmd_statement(&body, None));
+fn pmd_loop_body(types: &Types, node: &SyntaxNode, label: Option<&str>) -> Paths {
+    let mut body =
+        loop_body(node).map_or(Paths::normal(1), |body| pmd_statement(types, &body, None));
     let taken = body.take(|jump| {
         jump.kind != JumpKind::Yield && (jump.label.is_none() || jump.label.as_deref() == label)
     });
@@ -444,37 +429,41 @@ fn pmd_loop_body(node: &SyntaxNode, label: Option<&str>) -> Paths {
 
 /// The paths through a statement. `label` is the label of the statement,
 /// if it has one.
-fn pmd_statement(node: &SyntaxNode, label: Option<&str>) -> Paths {
+fn pmd_statement(types: &Types, node: &SyntaxNode, label: Option<&str>) -> Paths {
     match node.kind() {
-        BLOCK => pmd_sequence(node.children()),
+        BLOCK => pmd_sequence(types, node.children()),
         LOCAL_VAR_DECL => Paths::normal(product(
             node.children()
                 .filter(|child| child.kind() == VARIABLE_DECLARATOR)
                 .filter_map(|declarator| declarator.children().last())
-                .map(|init| pmd_statement_value(&init)),
+                .map(|init| pmd_statement_value(types, &init)),
         )),
-        EXPR_STMT | ASSERT_STMT => Paths::normal(product(node.children().map(|e| pmd_value(&e)))),
+        EXPR_STMT | ASSERT_STMT => {
+            Paths::normal(product(node.children().map(|e| pmd_value(types, &e))))
+        }
         IF_STMT => {
-            let (holds, fails) = condition(node).map_or((1, 1), |test| pmd_condition(&test));
+            let (holds, fails) = condition(node).map_or((1, 1), |test| pmd_condition(types, &test));
             let (then, otherwise) = if_branches(node);
             let branch = |branch: Option<SyntaxNode>| {
-                branch.map_or(Paths::normal(1), |branch| pmd_statement(&branch, None))
+                branch.map_or(Paths::normal(1), |branch| {
+                    pmd_statement(types, &branch, None)
+                })
             };
             branch(then)
                 .times(holds)
                 .plus(branch(otherwise).times(fails))
         }
         WHILE_STMT => {
-            let (holds, fails) = pmd_loop_condition(condition(node));
-            let mut body = pmd_loop_body(node, label).times(holds);
+            let (holds, fails) = pmd_loop_condition(types, condition(node));
+            let mut body = pmd_loop_body(types, node, label).times(holds);
             body.normal = body.normal.saturating_add(fails);
             body
         }
         DO_STMT => {
             // The body runs first; going round again counts as a path of
             // its own, which what follows the loop does not multiply.
-            let (holds, fails) = condition(node).map_or((1, 1), |test| pmd_condition(&test));
-            let mut body = pmd_loop_body(node, label);
+            let (holds, fails) = condition(node).map_or((1, 1), |test| pmd_condition(types, &test));
+            let mut body = pmd_loop_body(types, node, label);
             let reached = body.normal;
             body.normal = reached.saturating_mul(fails);
             body.exits = body.exits.saturating_add(reached.saturating_mul(holds));
@@ -484,12 +473,12 @@ fn pmd_statement(node: &SyntaxNode, label: Option<&str>) -> Paths {
             let (init, test, update) = for_parts(node);
             let value = |parts: Vec<SyntaxNode>| {
                 product(parts.iter().map(|part| match part.kind() {
-                    LOCAL_VAR_DECL => pmd_statement(part, None).normal,
-                    _ => pmd_value(part),
+                    LOCAL_VAR_DECL => pmd_statement(types, part, None).normal,
+                    _ => pmd_value(types, part),
                 }))
             };
-            let (holds, fails) = pmd_loop_condition(test);
-            let mut body = pmd_loop_body(node, label);
+            let (holds, fails) = pmd_loop_condition(types, test);
+            let mut body = pmd_loop_body(types, node, label);
             body.normal = body.normal.saturating_mul(value(update));
             let mut body = body.times(holds);
             body.normal = body.normal.saturating_add(fails);
@@ -503,29 +492,30 @@ fn pmd_statement(node: &SyntaxNode, label: Option<&str>) -> Paths {
                 .filter(|child| {
                     !is_statement(child.kind()) || loop_body(node).as_ref() != Some(child)
                 })
-                .map_or(1, |expr| pmd_value(&expr));
-            let mut body = pmd_loop_body(node, label);
+                .map_or(1, |expr| pmd_value(types, &expr));
+            let mut body = pmd_loop_body(types, node, label);
             body.normal = body.normal.saturating_add(1);
             body.times(iterated.saturating_mul(iterated))
         }
-        SWITCH_STMT => pmd_switch(node),
+        SWITCH_STMT => pmd_switch(types, node),
         TRY_STMT => {
             // The blocks of a `try` count as if they ran one after another.
-            let resources = child_node(node, RESOURCE_LIST).map_or(1, |list| pmd_value(&list));
+            let resources =
+                child_node(node, RESOURCE_LIST).map_or(1, |list| pmd_value(types, &list));
             let blocks = node.children().filter_map(|child| match child.kind() {
                 BLOCK => Some(child),
                 CATCH_CLAUSE | FINALLY_CLAUSE => child_node(&child, BLOCK),
                 _ => None,
             });
-            pmd_sequence(blocks).times(resources)
+            pmd_sequence(types, blocks).times(resources)
         }
         SYNCHRONIZED_STMT => {
             let lock = node
                 .children()
                 .find(|child| child.kind() != BLOCK)
-                .map_or(1, |lock| pmd_value(&lock));
+                .map_or(1, |lock| pmd_value(types, &lock));
             child_node(node, BLOCK)
-                .map_or(Paths::normal(1), |block| pmd_statement(&block, None))
+                .map_or(Paths::normal(1), |block| pmd_statement(types, &block, None))
                 .times(lock)
         }
         LABELED_STMT => {
@@ -533,7 +523,7 @@ fn pmd_statement(node: &SyntaxNode, label: Option<&str>) -> Paths {
             let Some(inner) = node.children().last() else {
                 return Paths::normal(1);
             };
-            let mut paths = pmd_statement(&inner, name.as_deref());
+            let mut paths = pmd_statement(types, &inner, name.as_deref());
             let taken = paths.take(|jump| jump.label.is_some() && jump.label == name);
             // A `break` out of a labeled block is not counted at all; out of
             // any other statement, it goes on after it.
@@ -545,15 +535,17 @@ fn pmd_statement(node: &SyntaxNode, label: Option<&str>) -> Paths {
         RETURN_STMT | THROW_STMT => Paths::exits(
             node.children()
                 .next()
-                .map_or(1, |expr| pmd_statement_value(&expr)),
+                .map_or(1, |expr| pmd_statement_value(types, &expr)),
         ),
-        CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL => pmd_local_class(node),
+        CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL => pmd_local_class(types, node),
         BREAK_STMT => Paths::jump(JumpKind::Break, label_of(node), 1),
         CONTINUE_STMT => Paths::jump(JumpKind::Continue, label_of(node), 1),
         YIELD_STMT => Paths::jump(
             JumpKind::Yield,
             None,
-            node.children().next().map_or(1, |expr| pmd_value(&expr)),
+            node.children()
+                .next()
+                .map_or(1, |expr| pmd_value(types, &expr)),
         ),
         _ => Paths::normal(1),
     }
@@ -561,8 +553,11 @@ fn pmd_statement(node: &SyntaxNode, label: Option<&str>) -> Paths {
 
 /// The paths through a `switch`: one for each constant a case lists and
 /// one for `default`, each followed through the cases it falls into.
-fn pmd_switch(node: &SyntaxNode) -> Paths {
-    let selector = node.children().next().map_or(1, |expr| pmd_value(&expr));
+fn pmd_switch(types: &Types, node: &SyntaxNode) -> Paths {
+    let selector = node
+        .children()
+        .next()
+        .map_or(1, |expr| pmd_value(types, &expr));
     let groups: Vec<SyntaxNode> = child_node(node, SWITCH_BLOCK)
         .map(|block| block.children().collect())
         .unwrap_or_default();
@@ -587,10 +582,13 @@ fn pmd_switch(node: &SyntaxNode) -> Paths {
                 .children()
                 .find(|child| child.kind() != CASE_LABEL)
                 .map_or(Paths::normal(1), |body| match body.kind() {
-                    EXPR_STMT => Paths::normal(product(body.children().map(|e| pmd_value(&e)))),
-                    _ => pmd_statement(&body, None),
+                    EXPR_STMT => {
+                        Paths::normal(product(body.children().map(|e| pmd_value(types, &e))))
+                    }
+                    _ => pmd_statement(types, &body, None),
                 }),
             _ => pmd_sequence(
+                types,
                 groups[index..]
                     .iter()
                     .flat_map(|group| group.children())
@@ -600,7 +598,7 @@ fn pmd_switch(node: &SyntaxNode) -> Paths {
         all = all.plus(from_here.times(entries));
     }
     // Where no case need match, passing the `switch` by is one more path.
-    if !has_default && !is_exhaustive(node, &groups) {
+    if !has_default && !is_exhaustive(types, node, &groups) {
         all.normal = all.normal.saturating_add(1);
     }
     let taken = all.take(|jump| {
@@ -612,8 +610,8 @@ fn pmd_switch(node: &SyntaxNode) -> Paths {
 
 /// Whether a `switch` without `default` is sure to match all the same: a
 /// `switch` expression, one over patterns, or one that lists every
-/// constant of an enum the file declares.
-fn is_exhaustive(node: &SyntaxNode, groups: &[SyntaxNode]) -> bool {
+/// constant of an enum that is known.
+fn is_exhaustive(types: &Types, node: &SyntaxNode, groups: &[SyntaxNode]) -> bool {
     if node.kind() == SWITCH_EXPR {
         return true;
     }
@@ -635,31 +633,15 @@ fn is_exhaustive(node: &SyntaxNode, groups: &[SyntaxNode]) -> bool {
         .filter(|constant| constant.kind() == NAME_EXPR)
         .map(|constant| ast::name_text(&constant))
         .collect();
-    let Some(selector) = node.children().next() else {
-        return false;
-    };
-    let Some(ty) = crate::scope::evident_type(&selector) else {
-        return false;
-    };
-    let simple = ty.rsplit('.').next().unwrap_or(&ty).to_string();
-    let Some(root) = node.ancestors().last() else {
-        return false;
-    };
-    ast::names(&root)
-        .types(&simple)
-        .iter()
-        .find(|decl| decl.kind() == ENUM_DECL)
-        .is_some_and(|decl| {
-            ast::members(decl)
-                .iter()
-                .filter(|member| member.kind() == ENUM_CONSTANT)
-                .all(|constant| listed.contains(&ast::name_text(constant)))
-        })
+    node.children()
+        .next()
+        .and_then(|selector| types.covers(&types.of(&selector), &listed))
+        .unwrap_or(false)
 }
 
 /// The paths through a class declared among statements. PMD goes through
 /// the bodies of its methods as if they were statements in a row.
-fn pmd_local_class(class: &SyntaxNode) -> Paths {
+fn pmd_local_class(types: &Types, class: &SyntaxNode) -> Paths {
     let mut bodies = Vec::new();
     walk(class, &mut |node| match node.kind() {
         METHOD_DECL | CONSTRUCTOR_DECL | INITIALIZER_BLOCK => {
@@ -668,21 +650,21 @@ fn pmd_local_class(class: &SyntaxNode) -> Paths {
         }
         _ => true,
     });
-    pmd_sequence(bodies.into_iter())
+    pmd_sequence(types, bodies.into_iter())
 }
 
 /// The paths of the expression a declaration, `return` or `throw` has:
 /// only there does PMD look into a `switch` expression.
-fn pmd_statement_value(expr: &SyntaxNode) -> u128 {
+fn pmd_statement_value(types: &Types, expr: &SyntaxNode) -> u128 {
     let inner = ast::unparenthesized(expr);
     if inner.kind() == SWITCH_EXPR {
-        return pmd_switch(&inner).total();
+        return pmd_switch(types, &inner).total();
     }
-    pmd_value(expr)
+    pmd_value(types, expr)
 }
 
 /// The paths through an expression taken for its value.
-fn pmd_value(expr: &SyntaxNode) -> u128 {
+fn pmd_value(types: &Types, expr: &SyntaxNode) -> u128 {
     match expr.kind() {
         LAMBDA_EXPR | CLASS_BODY | SWITCH_EXPR => 1,
         BINARY_EXPR if is_short_circuit(expr) => {
@@ -690,13 +672,13 @@ fn pmd_value(expr: &SyntaxNode) -> u128 {
             let (Some(left), Some(right)) = (operands.next(), operands.next()) else {
                 return 1;
             };
-            let (holds, fails) = pmd_condition(&left);
+            let (holds, fails) = pmd_condition(types, &left);
             let goes_on = if ast::operator(expr) == "&&" {
                 holds
             } else {
                 fails
             };
-            pmd_value(&left).saturating_add(goes_on.saturating_mul(pmd_value(&right)))
+            pmd_value(types, &left).saturating_add(goes_on.saturating_mul(pmd_value(types, &right)))
         }
         CONDITIONAL_EXPR => {
             let mut parts = expr.children();
@@ -705,18 +687,18 @@ fn pmd_value(expr: &SyntaxNode) -> u128 {
             else {
                 return 1;
             };
-            let (holds, fails) = pmd_condition(&test);
+            let (holds, fails) = pmd_condition(types, &test);
             holds
-                .saturating_mul(pmd_value(&then))
-                .saturating_add(fails.saturating_mul(pmd_value(&otherwise)))
+                .saturating_mul(pmd_value(types, &then))
+                .saturating_add(fails.saturating_mul(pmd_value(types, &otherwise)))
         }
-        _ => product(expr.children().map(|child| pmd_value(&child))),
+        _ => product(expr.children().map(|child| pmd_value(types, &child))),
     }
 }
 
 /// The paths through an expression taken as a condition: those on which
 /// it holds, and those on which it does not.
-fn pmd_condition(expr: &SyntaxNode) -> (u128, u128) {
+fn pmd_condition(types: &Types, expr: &SyntaxNode) -> (u128, u128) {
     let expr = ast::unparenthesized(expr);
     let mut operands = expr.children();
     match expr.kind() {
@@ -724,7 +706,7 @@ fn pmd_condition(expr: &SyntaxNode) -> (u128, u128) {
             let (Some(left), Some(right)) = (operands.next(), operands.next()) else {
                 return (1, 1);
             };
-            let (left, right) = (pmd_condition(&left), pmd_condition(&right));
+            let (left, right) = (pmd_condition(types, &left), pmd_condition(types, &right));
             if ast::operator(&expr) == "&&" {
                 (
                     left.0.saturating_mul(right.0),
@@ -740,7 +722,7 @@ fn pmd_condition(expr: &SyntaxNode) -> (u128, u128) {
         PREFIX_EXPR if ast::operator(&expr) == "!" => {
             let (holds, fails) = operands
                 .next()
-                .map_or((1, 1), |inner| pmd_condition(&inner));
+                .map_or((1, 1), |inner| pmd_condition(types, &inner));
             (fails, holds)
         }
         CONDITIONAL_EXPR => {
@@ -750,9 +732,9 @@ fn pmd_condition(expr: &SyntaxNode) -> (u128, u128) {
                 return (1, 1);
             };
             let (test, then, otherwise) = (
-                pmd_condition(&test),
-                pmd_condition(&then),
-                pmd_condition(&otherwise),
+                pmd_condition(types, &test),
+                pmd_condition(types, &then),
+                pmd_condition(types, &otherwise),
             );
             let both = |a: u128, b: u128, c: u128, d: u128| {
                 a.saturating_mul(b).saturating_add(c.saturating_mul(d))
@@ -763,7 +745,7 @@ fn pmd_condition(expr: &SyntaxNode) -> (u128, u128) {
             )
         }
         _ => {
-            let value = pmd_value(&expr);
+            let value = pmd_value(types, &expr);
             (value, value)
         }
     }
@@ -771,11 +753,11 @@ fn pmd_condition(expr: &SyntaxNode) -> (u128, u128) {
 
 /// The condition of a loop: `while (true)`, like a `for` without a
 /// condition, never fails.
-fn pmd_loop_condition(test: Option<SyntaxNode>) -> (u128, u128) {
+fn pmd_loop_condition(types: &Types, test: Option<SyntaxNode>) -> (u128, u128) {
     match test {
         None => (1, 0),
         Some(test) if ast::is_literal(&ast::unparenthesized(&test), TRUE_KW) => (1, 0),
-        Some(test) => pmd_condition(&test),
+        Some(test) => pmd_condition(types, &test),
     }
 }
 
@@ -819,7 +801,7 @@ fn checkstyle_range(nodes: impl Iterator<Item = SyntaxNode>, in_expression: bool
     range
 }
 
-fn checkstyle_paths(body: &SyntaxNode) -> u128 {
+pub(super) fn checkstyle_paths(body: &SyntaxNode) -> u128 {
     checkstyle_range(body.children(), false)
 }
 

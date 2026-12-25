@@ -54,12 +54,12 @@ pub struct Settings<'a> {
     /// Reuse a reference tool's earlier output for the same checks and files.
     pub use_cache: bool,
     /// Score this rule only.
-    pub only_rule: Option<&'a str>,
+    pub only_rules: &'a [String],
 }
 
 impl Settings<'_> {
     fn wants(&self, meta: &RuleMeta) -> bool {
-        self.only_rule.is_none_or(|only| only == meta.id)
+        self.only_rules.is_empty() || self.only_rules.iter().any(|only| only == meta.id)
     }
 }
 
@@ -302,7 +302,9 @@ fn compare_with(
         .collect();
     let mut mismatches = Vec::new();
     let mut differing: BTreeSet<usize> = BTreeSet::new();
-    let listed = |rule: &str| settings.only_rule.is_none_or(|only| only == rule);
+    let listed = |rule: &str| {
+        settings.only_rules.is_empty() || settings.only_rules.iter().any(|only| only == rule)
+    };
     let keys: BTreeSet<(usize, &'static str)> = ours.keys().chain(theirs.keys()).copied().collect();
     for key @ (i, rule) in keys {
         let Some(score) = per_rule.get_mut(rule) else {
@@ -739,7 +741,6 @@ pub fn checkstyle(
 }
 
 use weavejig_linter::CHECKSTYLE_LAYOUT_CHECKS as LAYOUT_CHECKS;
-use weavejig_linter::PMD_TYPE_RULES as TYPE_RULES;
 
 /// How much of what one of Checkstyle's own configurations reports comes
 /// from checks WeaveJig has a rule for.
@@ -1860,23 +1861,18 @@ pub fn pmd_coverage(
     };
 
     let mirrored_rules = mirrored(|meta| meta.pmd.map(|rule| rule.name));
-    let (mut mirrored, mut typed, mut other) = (0, 0, 0);
+    let (mut mirrored, mut other) = (0, 0);
     let mut missing: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, rule, _) in &report.violations {
         if mirrored_rules.contains_key(rule.as_str()) {
             mirrored += 1;
-        } else if TYPE_RULES.contains(&rule.as_str()) {
-            typed += 1;
         } else {
             other += 1;
             *missing.entry(rule).or_default() += 1;
         }
     }
     let considered = mirrored + other;
-    let detail = format!(
-        "{mirrored}/{considered} diagnostics are from rules WeaveJig mirrors \
-         ({typed} more are from rules that need types, which WeaveJig does not analyse)"
-    );
+    let detail = format!("{mirrored}/{considered} diagnostics are from rules WeaveJig mirrors");
     let mut missing: Vec<(&str, usize)> = missing.into_iter().collect();
     missing.sort_by_key(|(rule, count)| (std::cmp::Reverse(*count), *rule));
     let mismatches = missing
@@ -2024,6 +2020,8 @@ pub fn render_rules(score: &Score) -> String {
 
 #[cfg(test)]
 mod tests {
+    use weavejig_linter::{PMD_KEYWORD_RULES, PMD_TYPE_RULES};
+
     use super::*;
 
     #[test]
@@ -2087,7 +2085,7 @@ mod tests {
     fn pmd_rules_set_aside_have_no_rule() {
         // A PMD rule is mirrored, or set aside: one of the two.
         let mirrored = mirrored(|meta| meta.pmd.map(|pmd| pmd.name));
-        for rules in [&TYPE_RULES[..], &weavejig_linter::PMD_KEYWORD_RULES] {
+        for rules in [&PMD_TYPE_RULES[..], &PMD_KEYWORD_RULES] {
             for rule in rules {
                 assert!(!mirrored.contains_key(rule), "{rule}");
             }
@@ -2254,7 +2252,7 @@ This statement should have braces
         };
         let settings = Settings {
             use_cache: false,
-            only_rule: Some("upper-ell"),
+            only_rules: &["upper-ell".to_string()],
         };
         let compared = |line_match| {
             compare(
@@ -2294,7 +2292,7 @@ This statement should have braces
         };
         let settings = Settings {
             use_cache: false,
-            only_rule: Some("need-braces"),
+            only_rules: &["need-braces".to_string()],
         };
         let matched = |line_match| {
             let score = compare(

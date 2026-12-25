@@ -10,6 +10,7 @@ use weavejig_syntax::{
 };
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::usages::{self, Access};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
@@ -185,67 +186,22 @@ enum Whose {
 
 /// Whether `receiver`, in `receiver.member`, is evidently an object or the
 /// name of the class `owner`, or evidently something else.
-fn whose(receiver: &SyntaxNode, owner: &SyntaxNode) -> Whose {
-    let owner_name = if owner.kind().is_type_decl() {
-        ast::name_text(owner)
-    } else {
-        String::new()
-    };
-    let is_owner = |written: &str| {
-        !owner_name.is_empty() && classes::simple_name(written.trim_end_matches("[]")) == owner_name
-    };
-    let ours = |yes: bool| if yes { Whose::Ours } else { Whose::Theirs };
+fn whose(types: &Types, receiver: &SyntaxNode, owner: &SyntaxNode) -> Whose {
     let receiver = ast::unparenthesized(receiver);
-    match receiver.kind() {
-        THIS_EXPR => match receiver.children().next() {
-            // `Outer.this`
-            Some(qualifier) => ours(is_owner(&ast::compact(&qualifier))),
-            None => ours(ast::enclosing_type(&receiver).as_ref() == Some(owner)),
-        },
-        // A class nested in `owner` may extend it.
-        SUPER_EXPR => Whose::Unknown,
-        NAME_EXPR => {
-            let name = ast::name_text(&receiver);
-            match scope::resolve(&receiver, &name) {
-                Some(declared) => match scope::declared_type_text(&declared) {
-                    Some(ty) => ours(is_owner(&ty)),
-                    None => Whose::Unknown,
-                },
-                None if is_constant_of(owner, &name) => Whose::Ours,
-                // The name of a class, or a variable from somewhere else,
-                // such as an inherited field or constant.
-                None if name.starts_with(char::is_uppercase)
-                    && name.contains(char::is_lowercase) =>
-                {
-                    ours(is_owner(&name))
-                }
-                None if is_owner(&name) => Whose::Ours,
-                None => Whose::Unknown,
-            }
-        }
-        // `Outer.Inner.member`
-        FIELD_ACCESS => {
-            let last = ast::tokens(&receiver)
-                .filter(|token| token.kind() == IDENT)
-                .last();
-            match last {
-                Some(last) if is_owner(last.text()) => Whose::Ours,
-                _ => Whose::Unknown,
-            }
-        }
-        _ => match scope::evident_type(&receiver) {
-            Some(ty) => ours(is_owner(&ty)),
-            None => Whose::Unknown,
-        },
+    // A class nested in `owner` may extend it.
+    if receiver.kind() == SUPER_EXPR {
+        return Whose::Unknown;
     }
-}
-
-/// Whether `name` is a constant of the enum `owner`.
-fn is_constant_of(owner: &SyntaxNode, name: &str) -> bool {
-    owner.kind() == ENUM_DECL
-        && owner
-            .descendants()
-            .any(|node| node.kind() == ENUM_CONSTANT && ast::name_text(&node) == name)
+    let ty = types
+        .class_named(&receiver)
+        .unwrap_or_else(|| types.of(&receiver));
+    if types.bound_of(&ty).class_name() == types.class_of(owner).class_name() {
+        Whose::Ours
+    } else if matches!(ty, Type::Unknown | Type::Var(_)) {
+        Whose::Unknown
+    } else {
+        Whose::Theirs
+    }
 }
 
 /// The last identifier of a field access or method reference: the member
@@ -273,13 +229,19 @@ fn mentions(root: &SyntaxNode) -> HashMap<String, Vec<SyntaxNode>> {
 /// Whether something that has the name of a field may be that field: its
 /// simple name where that means the field, and `x.name` where `x` may be an
 /// object of its class.
-fn may_be_field(mention: &SyntaxNode, declarator: &SyntaxNode, owner: &SyntaxNode) -> bool {
+fn may_be_field(
+    types: &Types,
+    mention: &SyntaxNode,
+    declarator: &SyntaxNode,
+    owner: &SyntaxNode,
+) -> bool {
     if mention.kind() == NAME_EXPR {
         owner.text_range().contains_range(mention.text_range())
             && scope::resolve(mention, &ast::name_text(declarator))
                 .is_some_and(|found| found.node == *declarator)
     } else {
-        ast::receiver(mention).is_some_and(|receiver| whose(&receiver, owner) != Whose::Theirs)
+        ast::receiver(mention)
+            .is_some_and(|receiver| whose(types, &receiver, owner) != Whose::Theirs)
     }
 }
 
@@ -475,7 +437,8 @@ impl Rule for UnusedPrivateField {
                 let is_read = || {
                     mentions.get(name.text()).is_some_and(|mentions| {
                         mentions.iter().any(|mention| {
-                            reads(mention) && may_be_field(mention, &declarator, &owner)
+                            reads(mention)
+                                && may_be_field(ctx.types(), mention, &declarator, &owner)
                         })
                     })
                 };
@@ -527,132 +490,6 @@ const SERIALIZATION_METHODS: [&str; 5] = [
     "writeReplace",
 ];
 
-const NUMERIC: [&str; 7] = ["byte", "short", "char", "int", "long", "float", "double"];
-
-/// The primitive a wrapper class wraps.
-fn unboxed(ty: &str) -> Option<&'static str> {
-    Some(match ty.strip_prefix("java.lang.").unwrap_or(ty) {
-        "Byte" => "byte",
-        "Short" => "short",
-        "Character" => "char",
-        "Integer" => "int",
-        "Long" => "long",
-        "Float" => "float",
-        "Double" => "double",
-        "Boolean" => "boolean",
-        _ => return None,
-    })
-}
-
-fn is_primitive(ty: &str) -> bool {
-    ty == "boolean" || NUMERIC.contains(&ty)
-}
-
-/// Whether a primitive widens to another, as an argument does.
-fn widens(from: &str, to: &str) -> bool {
-    let rank = |ty: &str| NUMERIC.iter().position(|numeric| *numeric == ty);
-    match (rank(from), rank(to)) {
-        (Some(from_rank), Some(to_rank)) => from == to || (from_rank < to_rank && to != "char"),
-        _ => from == to,
-    }
-}
-
-/// Whether an argument evidently of type `arg` may be passed for a
-/// parameter of type `param`. Only what cannot fit is ruled out: any class
-/// may extend most others, but nothing extends `String` or `int`.
-fn fits(arg: &str, param: &str, type_params: &[String]) -> bool {
-    let arg = arg.strip_prefix("java.lang.").unwrap_or(arg);
-    let param = param.strip_prefix("java.lang.").unwrap_or(param);
-    if type_params.iter().any(|name| name == param) {
-        return true;
-    }
-    const ANY: [&str; 3] = ["Object", "Serializable", "java.io.Serializable"];
-    if is_primitive(param) {
-        return match unboxed(arg) {
-            Some(primitive) => widens(primitive, param),
-            None => is_primitive(arg) && widens(arg, param),
-        };
-    }
-    if param.ends_with("[]") {
-        return arg.ends_with("[]") && {
-            let (arg, param) = (arg.trim_end_matches("[]"), param.trim_end_matches("[]"));
-            (!is_primitive(arg) && !is_primitive(param)) || arg == param
-        };
-    }
-    if arg.ends_with("[]") {
-        return ANY.contains(&param) || param == "Cloneable";
-    }
-    if ANY.contains(&param) {
-        return true;
-    }
-    if is_primitive(arg) {
-        return unboxed(param) == Some(arg)
-            || param == "Comparable"
-            || (param == "Number" && arg != "boolean" && arg != "char");
-    }
-    if unboxed(arg).is_some() {
-        return arg == param
-            || param == "Comparable"
-            || (param == "Number" && arg != "Boolean" && arg != "Character");
-    }
-    if arg == "String" {
-        return matches!(param, "String" | "CharSequence" | "Comparable");
-    }
-    // Some other class: it is not a `String` or a wrapper.
-    param != "String" && unboxed(param).is_none()
-        || classes::simple_name(arg) == classes::simple_name(param)
-}
-
-/// The type parameters in scope at a method: its own and those of the
-/// classes around it.
-fn type_params_at(method: &SyntaxNode) -> Vec<String> {
-    method
-        .ancestors()
-        .filter_map(|node| child_node(&node, TYPE_PARAMS))
-        .flat_map(|list| {
-            list.children()
-                .filter(|child| child.kind() == TYPE_PARAM)
-                .map(|param| ast::name_text(&param))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-/// Whether a call with these arguments can be a call of `method`.
-fn accepts(method: &SyntaxNode, args: &[SyntaxNode]) -> bool {
-    let params = ast::params(method);
-    let varargs = params
-        .last()
-        .is_some_and(|last| ast::tokens(last).any(|token| token.kind() == ELLIPSIS));
-    if varargs {
-        if args.len() + 1 < params.len() {
-            return false;
-        }
-    } else if args.len() != params.len() {
-        return false;
-    }
-    let type_params = type_params_at(method);
-    let fixed = if varargs {
-        params.len() - 1
-    } else {
-        params.len()
-    };
-    params.iter().zip(args).take(fixed).all(|(param, arg)| {
-        let declared = scope::Declared {
-            node: param.clone(),
-            ty: ast::declared_type(param),
-            is_field: false,
-        };
-        match (
-            scope::declared_type_text(&declared),
-            scope::evident_type(arg),
-        ) {
-            (Some(param), Some(arg)) => fits(&arg, &param, &type_params),
-            _ => true,
-        }
-    })
-}
-
 /// The innermost type around `site` that declares a method called `name`:
 /// the one an unqualified call of that name goes to.
 fn declaring_type(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
@@ -671,10 +508,11 @@ fn declaring_type(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
 
 /// Whether anything in the file, other than the method itself, calls or
 /// refers to the private method `method` of `owner`.
-fn is_method_used(root: &SyntaxNode, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
+fn is_method_used(ctx: &Context<'_>, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
+    let types = ctx.types();
     let name = ast::name_text(method);
     let inside = method.text_range();
-    root.descendants().any(|node| match node.kind() {
+    ctx.root.descendants().any(|node| match node.kind() {
         METHOD_CALL => {
             let Some((called, args)) = ast::call(&node) else {
                 return false;
@@ -683,10 +521,10 @@ fn is_method_used(root: &SyntaxNode, method: &SyntaxNode, owner: &SyntaxNode) ->
                 return false;
             }
             let ours = match ast::receiver(&node) {
-                Some(receiver) => whose(&receiver, owner) != Whose::Theirs,
+                Some(receiver) => whose(types, &receiver, owner) != Whose::Theirs,
                 None => declaring_type(&node, &name).as_ref() == Some(owner),
             };
-            ours && accepts(method, &ast::arguments(&args))
+            ours && types.may_call(method, &ast::arguments(&args))
         }
         METHOD_REF => {
             member_name(&node).is_some_and(|token| token.text() == name)
@@ -694,7 +532,7 @@ fn is_method_used(root: &SyntaxNode, method: &SyntaxNode, owner: &SyntaxNode) ->
                 && node
                     .children()
                     .next()
-                    .is_none_or(|receiver| whose(&receiver, owner) != Whose::Theirs)
+                    .is_none_or(|receiver| whose(types, &receiver, owner) != Whose::Theirs)
         }
         _ => false,
     })
@@ -720,7 +558,7 @@ impl Rule for UnusedPrivateMethod {
             || is_marked_unused(node)
             || is_named_by_annotation(ctx.root, name.text())
             || has_listed_annotation(node, ctx.options.list("ignored-annotations"))
-            || is_method_used(ctx.root, node, &owner)
+            || is_method_used(ctx, node, &owner)
         {
             return;
         }

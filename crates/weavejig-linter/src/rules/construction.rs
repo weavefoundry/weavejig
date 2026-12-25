@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use super::{exceptions, jdk_usage};
+use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Overridable methods ------------------------------------------------------
@@ -287,8 +288,12 @@ impl Calls<'_, '_> {
         let args = ast::arguments(&list);
         let mut candidates = Vec::new();
         self.methods(class, name.text(), args.len(), true, 6, &mut candidates);
-        candidates.retain(|method| accepts(method, &args));
-        if let Some(exact) = candidates.iter().find(|method| is_exact(method, &args)) {
+        let types = self.ctx.types();
+        candidates.retain(|method| types.may_call(method, &args));
+        if let Some(exact) = candidates
+            .iter()
+            .find(|method| is_exact(types, method, &args))
+        {
             candidates = vec![exact.clone()];
         }
         let Some(first) = candidates.first() else {
@@ -332,8 +337,12 @@ impl Calls<'_, '_> {
                 continue;
             }
             // One that is overridden is not called.
-            let types = parameter_types(&method);
-            if !found.iter().any(|other| parameter_types(other) == types) {
+            let types = self.ctx.types();
+            let params = parameter_types(types, &method);
+            if !found
+                .iter()
+                .any(|other| parameter_types(types, other) == params)
+            {
                 found.push(method);
             }
         }
@@ -419,45 +428,22 @@ fn is_varargs(param: &SyntaxNode) -> bool {
     ast::tokens(param).any(|token| token.kind() == ELLIPSIS)
 }
 
-fn parameter_types(method: &SyntaxNode) -> Vec<String> {
+fn parameter_types(types: &Types, method: &SyntaxNode) -> Vec<Type> {
     ast::params(method)
         .iter()
-        .filter_map(ast::declared_type)
-        .map(|ty| scope::type_text(&ty))
+        .map(|param| types.variable_type(param).erased())
         .collect()
 }
 
-/// Whether a method may take these arguments, as far as their types can be
-/// told: a string is no number, and the other way round.
-fn accepts(method: &SyntaxNode, args: &[SyntaxNode]) -> bool {
-    const NUMBERS: [&str; 7] = ["byte", "short", "char", "int", "long", "float", "double"];
-    ast::params(method).iter().zip(args).all(|(param, arg)| {
-        let (Some(wanted), Some(given)) = (
-            ast::declared_type(param).map(|ty| scope::type_text(&ty)),
-            scope::evident_type(arg),
-        ) else {
-            return true;
-        };
-        let is_number = |ty: &str| NUMBERS.contains(&ty);
-        let is_primitive = |ty: &str| is_number(ty) || ty == "boolean";
-        match (is_primitive(&wanted), is_primitive(&given)) {
-            (true, true) => is_number(&wanted) == is_number(&given),
-            (true, false) => given != "String",
-            (false, true) => wanted != "String",
-            (false, false) => (wanted == "String") <= (given == "String") || wanted == given,
-        }
-    })
-}
-
 /// Whether the arguments of a call have the very types of the parameters.
-fn is_exact(method: &SyntaxNode, args: &[SyntaxNode]) -> bool {
-    let types = parameter_types(method);
+fn is_exact(types: &Types, method: &SyntaxNode, args: &[SyntaxNode]) -> bool {
+    let params = ast::params(method);
     !args.is_empty()
-        && types.len() == args.len()
-        && types
-            .iter()
-            .zip(args)
-            .all(|(wanted, arg)| jdk_usage::type_of(arg).as_ref() == Some(wanted))
+        && params.len() == args.len()
+        && params.iter().zip(args).all(|(param, arg)| {
+            let given = types.of(arg);
+            given != Type::Unknown && given.erased() == types.variable_type(param).erased()
+        })
 }
 
 /// Whether a subclass can override a method of a class that has any.

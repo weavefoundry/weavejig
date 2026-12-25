@@ -8820,7 +8820,7 @@ pmd/CaseConversions.java
   lambda-can-be-method-reference 25:20
   left-curly 9:21 9:44 9:94 62:30
   line-length 8:1 9:1
-  literals-first-in-comparisons 30:9 33:9 35:9 36:9 39:9 40:9 43:9 49:9 50:9 51:9 63:9 63:40
+  literals-first-in-comparisons 30:9 33:9 35:9 36:9 39:9 40:9 43:9 49:9 50:9 51:9 53:9 54:9 63:9 63:40
   local-variable-could-be-final 92:14 101:14
   local-variable-declaration-should-be-at-start-of-block 83:12 92:14 92:14 101:14 101:14 102:10 102:10
   magic-number 88:37
@@ -9953,7 +9953,7 @@ pmd/ComparedReferences.java
   unnecessary-cast 55:7
   unnecessary-parentheses 56:8 56:15
   unused-return-value 79:3
-  use-equals-to-compare-strings 9:7 44:7 45:7 47:7 66:17 67:13 69:7 72:7
+  use-equals-to-compare-strings 9:7 44:7 45:7 47:7 66:17 67:13 69:7 72:7 79:26
   use-explicit-types 80:7
   useless-parentheses 56:7 56:14
   visibility-modifier 4:81 4:134 4:144 4:155 4:162 4:171 4:182 4:187 4:199 4:204 4:214 4:224 4:242 4:253 4:261 4:287 4:300 4:310 4:322

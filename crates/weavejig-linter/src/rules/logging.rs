@@ -2,10 +2,10 @@
 
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
-use super::strings::{self, expr_type};
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::usages::{self, Access};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, flow, scope};
 
 // --- Shared: classes and log levels -------------------------------------------
 
@@ -47,34 +47,23 @@ fn level_constant(ctx: &Context<'_>, expr: &SyntaxNode) -> Option<String> {
     is_level.then_some(name)
 }
 
-/// The class a logger is of, as written where it is declared: `log`,
-/// `this.log`, and `Main.log` for a class of this file.
-fn receiver_type(ctx: &Context<'_>, receiver: &SyntaxNode) -> Option<String> {
-    if let Some(ty) = expr_type(receiver) {
-        return Some(ty);
+/// The class of a logger.
+fn receiver_type(types: &Types, receiver: &SyntaxNode) -> Type {
+    let ty = types.of(receiver);
+    if ty != Type::Unknown {
+        return ty;
     }
-    let receiver = ast::unparenthesized(receiver);
-    match receiver.kind() {
-        FIELD_ACCESS => {
-            let class = ctx.type_named(classes::simple_name(&ast::compact(&ast::receiver(
-                &receiver,
-            )?)))?;
-            let name = ast::tokens(&receiver)
-                .filter(|token| token.kind() == IDENT)
-                .last()?;
-            scope::declared_type_text(&scope::field(class, name.text())?)
-        }
-        // `LogFactory.getLog(…)`, used in place.
-        METHOD_CALL => {
-            let (name, _) = ast::call(&receiver)?;
-            let factory = ast::compact(&ast::receiver(&receiver)?);
-            FACTORIES
-                .iter()
-                .find(|(class, method, _)| name.text() == *method && names(ctx, &factory, class))
-                .map(|(_, _, logger)| (*logger).to_string())
-        }
-        _ => None,
-    }
+    // `LogFactory.getLog(…)`.
+    let made = || {
+        let receiver = ast::unparenthesized(receiver);
+        let (name, _) = ast::call(&receiver)?;
+        let factory = types.class_named(&ast::receiver(&receiver)?)?;
+        FACTORIES
+            .iter()
+            .find(|(class, method, _)| name.text() == *method && types.is_class(&factory, class))
+            .map(|(_, _, logger)| Type::class(logger))
+    };
+    made().unwrap_or(Type::Unknown)
 }
 
 /// The static methods that make loggers: their class, name, and the class
@@ -132,14 +121,14 @@ static GUARD_META: RuleMeta = RuleMeta::new(
 
 /// Whether `expr` costs nothing to evaluate: a constant, or something that
 /// is there already.
-fn is_cheap(expr: &SyntaxNode) -> bool {
+fn is_cheap(types: &Types, expr: &SyntaxNode) -> bool {
     let expr = ast::unparenthesized(expr);
     match expr.kind() {
         LITERAL | NAME_EXPR | THIS_EXPR | LAMBDA_EXPR | METHOD_REF => true,
         FIELD_ACCESS => ast::receiver(&expr)
             .is_some_and(|receiver| matches!(receiver.kind(), NAME_EXPR | THIS_EXPR)),
-        ARRAY_ACCESS => expr.children().all(|part| is_cheap(&part)),
-        _ => strings::is_constant(&expr, 0) || constant_text(&expr, 0).is_some(),
+        ARRAY_ACCESS => expr.children().all(|part| is_cheap(types, &part)),
+        _ => types.is_constant(&expr),
     }
 }
 
@@ -269,7 +258,7 @@ impl Rule for GuardLogStatement {
         else {
             return;
         };
-        if args.iter().all(is_cheap) || level.is_guarded(ctx, node) {
+        if args.iter().all(|arg| is_cheap(ctx.types(), arg)) || level.is_guarded(ctx, node) {
             return;
         }
         out.push(Diagnostic::new(
@@ -391,7 +380,7 @@ impl Rule for ProperLogger {
             let Some(name) = ast::name(&declarator) else {
                 continue;
             };
-            let initializer = strings::initializer(&declarator);
+            let initializer = flow::initializer(&declarator);
             let (expected, is_made) = if is_static {
                 (ctx.options.str("static-logger-name"), true)
             } else {
@@ -480,7 +469,7 @@ static FORMAT_META: RuleMeta = RuleMeta::new(
 /// The text of a string constant: a literal, a `final` variable that is
 /// given one, or several of them put together. Escapes stay as they are
 /// written.
-fn constant_text(expr: &SyntaxNode, depth: usize) -> Option<String> {
+fn constant_text(types: &Types, expr: &SyntaxNode, depth: usize) -> Option<String> {
     let expr = ast::unparenthesized(expr);
     match expr.kind() {
         LITERAL => {
@@ -489,15 +478,13 @@ fn constant_text(expr: &SyntaxNode, depth: usize) -> Option<String> {
         }
         BINARY_EXPR if ast::operator(&expr) == "+" => expr
             .children()
-            .map(|part| constant_text(&part, depth))
+            .map(|part| constant_text(types, &part, depth))
             .collect(),
         NAME_EXPR | FIELD_ACCESS if depth < 4 => {
-            let declarator = strings::variable(&expr)
-                .or_else(|| own_constant(&expr))?
-                .node;
+            let declarator = types.referenced(&expr)?.node?;
             let is_final = declarator.kind() == VARIABLE_DECLARATOR
                 && ast::has_modifier(&declarator.parent()?, FINAL_KW);
-            constant_text(&strings::initializer(&declarator)?, depth + 1).filter(|_| is_final)
+            constant_text(types, &flow::initializer(&declarator)?, depth + 1).filter(|_| is_final)
         }
         _ => None,
     }
@@ -505,23 +492,11 @@ fn constant_text(expr: &SyntaxNode, depth: usize) -> Option<String> {
 
 /// The text of a log message, as far as the file shows it: a constant, or
 /// a local variable that is only ever given one.
-fn message_text(expr: &SyntaxNode) -> Option<String> {
-    constant_text(expr, 0).or_else(|| {
-        let declared = strings::variable(expr)?;
-        constant_text(&only_value(&declared.node)?, 0)
+fn message_text(types: &Types, expr: &SyntaxNode) -> Option<String> {
+    constant_text(types, expr, 0).or_else(|| {
+        let declarator = types.referenced(expr)?.node?;
+        constant_text(types, &only_value(&declarator)?, 0)
     })
-}
-
-/// The field `X` that `Main.X` names, where the class around is `Main`.
-fn own_constant(expr: &SyntaxNode) -> Option<scope::Declared> {
-    let class = ast::compact(&ast::receiver(expr)?);
-    let name = ast::tokens(expr)
-        .filter(|token| token.kind() == IDENT)
-        .last()?;
-    let owner = expr
-        .ancestors()
-        .find(|node| node.kind().is_type_decl() && ast::name_text(node) == class)?;
-    scope::field(&owner, name.text())
 }
 
 /// The one value a local variable ever has, whether given to it where it
@@ -530,7 +505,7 @@ fn only_value(declarator: &SyntaxNode) -> Option<SyntaxNode> {
     if declarator.parent()?.kind() != LOCAL_VAR_DECL {
         return None;
     }
-    let mut values: Vec<SyntaxNode> = strings::initializer(declarator).into_iter().collect();
+    let mut values: Vec<SyntaxNode> = flow::initializer(declarator).into_iter().collect();
     for usage in usages::uses(&usages::scope_of(declarator)?, declarator) {
         match usages::access(&usage) {
             Access::Read => {}
@@ -579,10 +554,17 @@ const PLAIN_METHODS: [&str; 7] = [
 /// Whether an argument may be an exception. The class of most arguments is
 /// in some other file, so this is only `false` where the file, or the name
 /// of the class, says that it is something else.
-fn may_be_exception(ctx: &Context<'_>, arg: &SyntaxNode) -> bool {
+fn may_be_exception(types: &Types, arg: &SyntaxNode) -> bool {
     let arg = ast::unparenthesized(arg);
-    if let Some(ty) = expr_type(&arg).or_else(|| scope::evident_type(&arg)) {
-        return is_exception_name(ctx, &scope::bound_of(&arg, &ty).unwrap_or(ty), 0);
+    let ty = types.of(&arg);
+    if ty != Type::Unknown {
+        return types.hierarchy(&ty).iter().any(|ty| {
+            ty.class_name().is_some_and(|name| {
+                ["Exception", "Error", "Throwable"]
+                    .iter()
+                    .any(|suffix| name.ends_with(suffix))
+            })
+        });
     }
     match arg.kind() {
         LITERAL | LAMBDA_EXPR | METHOD_REF | CLASS_LITERAL | BINARY_EXPR => false,
@@ -591,22 +573,6 @@ fn may_be_exception(ctx: &Context<'_>, arg: &SyntaxNode) -> bool {
         }
         _ => true,
     }
-}
-
-fn is_exception_name(ctx: &Context<'_>, written: &str, depth: usize) -> bool {
-    // The parameter of a `catch` of several exceptions: `A|B`.
-    let simple = classes::simple_name(written);
-    if ["Exception", "Error", "Throwable"]
-        .iter()
-        .any(|suffix| simple.ends_with(suffix))
-    {
-        return true;
-    }
-    depth < 4
-        && ctx
-            .type_named(simple)
-            .and_then(classes::superclass)
-            .is_some_and(|parent| is_exception_name(ctx, &parent, depth + 1))
 }
 
 /// Whether an argument is a parameter of a `catch` clause, and so an
@@ -641,11 +607,12 @@ impl Rule for InvalidLogMessageFormat {
         ) {
             return;
         }
+        let types = ctx.types();
         let is_logger = ast::receiver(node)
-            .and_then(|receiver| receiver_type(ctx, &receiver))
+            .map(|receiver| receiver_type(ctx.types(), &receiver))
             .is_some_and(|ty| {
-                names(ctx, &ty, LOG4J2_LOGGER)
-                    || (name.text() != "fatal" && names(ctx, &ty, SLF4J_LOGGER))
+                ctx.types().is_class(&ty, LOG4J2_LOGGER)
+                    || (name.text() != "fatal" && ctx.types().is_class(&ty, SLF4J_LOGGER))
             });
         if !is_logger {
             return;
@@ -653,15 +620,15 @@ impl Rule for InvalidLogMessageFormat {
         let mut args = ast::arguments(&list);
         // The message, which a marker may come before.
         if args.len() > 1
-            && message_text(&args[0]).is_none()
-            && expr_type(&args[0]).as_deref() != Some("String")
+            && message_text(types, &args[0]).is_none()
+            && !types.of(&args[0]).is_string()
         {
             args.remove(0);
         }
         if args.is_empty() {
             return;
         }
-        let Some(message) = message_text(&args.remove(0)) else {
+        let Some(message) = message_text(types, &args.remove(0)) else {
             return;
         };
         let expected = placeholders(&message);
@@ -673,12 +640,12 @@ impl Rule for InvalidLogMessageFormat {
             if let Some(elements) = child_node(&only, ARRAY_INIT) {
                 found = elements.children().count();
                 last = None;
-            } else if expr_type(&only).is_some_and(|ty| ty.ends_with("[]")) {
+            } else if matches!(types.of(&only), Type::Array(_)) {
                 return;
             }
         }
         // An exception at the end may have a placeholder, or go without.
-        let extra = last.is_some_and(|last| is_caught(last) || may_be_exception(ctx, last));
+        let extra = last.is_some_and(|last| is_caught(last) || may_be_exception(types, last));
         if found == expected || (extra && found == expected + 1) {
             return;
         }
@@ -747,8 +714,8 @@ impl Rule for UseCorrectExceptionLogging {
             return;
         };
         let is_logger = ast::receiver(node)
-            .and_then(|receiver| receiver_type(ctx, &receiver))
-            .is_some_and(|ty| names(ctx, &ty, COMMONS_LOG));
+            .map(|receiver| receiver_type(ctx.types(), &receiver))
+            .is_some_and(|ty| ctx.types().is_class(&ty, COMMONS_LOG));
         if is_logger {
             out.push(Diagnostic::new(
                 &EXCEPTION_META,
