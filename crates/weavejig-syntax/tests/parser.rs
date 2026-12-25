@@ -293,6 +293,14 @@ fn array_initializers_may_end_in_a_comma() {
 }
 
 #[test]
+fn names_have_any_character_java_allows() {
+    // A currency sign, connecting punctuation, an accent of its own, and the
+    // joiner that Persian words are written with.
+    accepts("class C { int ¢, a‿b, e\u{301}, می\u{200c}خواهم, \u{1d49c}, 変数; }");
+    rejects("class C { int \u{301}a; int a–b; }");
+}
+
+#[test]
 fn contextual_keywords_are_identifiers() {
     accepts("class C { int record, var, yield, sealed, permits, when, module, open; }");
     accepts("class C { void m() { var var = 1; record = 2; yield = 3; sealed.permits(); } }");

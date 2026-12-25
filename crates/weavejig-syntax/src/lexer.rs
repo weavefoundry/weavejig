@@ -1,5 +1,6 @@
 //! Java lexer. Lossless: the concatenated token texts reproduce the input.
 
+use crate::ident::{is_ident_part, is_ident_start};
 use crate::{SyntaxError, SyntaxKind, SyntaxKind::*, TextRange, TextSize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +36,6 @@ struct Lexer<'a> {
     text: &'a str,
     pos: usize,
     errors: Vec<SyntaxError>,
-}
-
-fn is_ident_start(c: char) -> bool {
-    c == '_' || c == '$' || c.is_alphabetic()
-}
-
-fn is_ident_part(c: char) -> bool {
-    c == '_' || c == '$' || c.is_alphanumeric()
 }
 
 impl Lexer<'_> {
