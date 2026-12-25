@@ -73,7 +73,7 @@ class ThrowsLines {
   ) { }
   void y(List<A,
       B> a) throws E { }
-  void z(int a)[
+  int z(int a)[
       ] throws E { }
   ThrowsLines(int a,
       int b) throws E { }

@@ -107,6 +107,9 @@ fn binary(p: &mut Parser<'_>, min_power: u8) -> Option<CompletedMarker> {
             if at_pattern {
                 pattern(p);
             } else {
+                if p.at_word("_") {
+                    p.error(super::UNNAMED_NOT_ALLOWED);
+                }
                 types::type_(p);
             }
             lhs = m.complete(p, INSTANCEOF_EXPR);
@@ -284,8 +287,26 @@ fn postfix(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     loop {
         lhs = match p.current() {
             DOT => {
+                let before = lhs.kind();
+                // What `.class` and `.this` can only come after the name of.
+                let is_value = matches!(
+                    before,
+                    METHOD_CALL
+                        | ARRAY_ACCESS
+                        | THIS_EXPR
+                        | SUPER_EXPR
+                        | PAREN_EXPR
+                        | NEW_EXPR
+                        | LITERAL
+                );
                 let m = lhs.precede(p);
                 p.bump();
+                if is_value && matches!(p.current(), CLASS_KW | THIS_KW) {
+                    p.error("only the name of a type can be in front of this");
+                }
+                if before == SUPER_EXPR && p.at(SUPER_KW) {
+                    p.error("expected an identifier");
+                }
                 match p.current() {
                     IDENT => {
                         p.bump();
@@ -308,7 +329,10 @@ fn postfix(p: &mut Parser<'_>) -> Option<CompletedMarker> {
                         }
                         m.complete(p, METHOD_CALL)
                     }
-                    NEW_KW => new_expr(p, m),
+                    NEW_KW => {
+                        // An inner class is named by itself.
+                        new_expr(p, m, true)
+                    }
                     THIS_KW => {
                         p.bump();
                         if p.at(L_PAREN) {
@@ -479,7 +503,7 @@ fn primary(p: &mut Parser<'_>) -> Option<CompletedMarker> {
         }
         NEW_KW => {
             let m = p.start();
-            Some(new_expr(p, m))
+            Some(new_expr(p, m, false))
         }
         SWITCH_KW => {
             let m = p.start();
@@ -518,13 +542,22 @@ fn at_type_primary(p: &Parser<'_>) -> bool {
 
 /// An object or array creation, starting at `new`. `m` already holds the
 /// qualifier of an inner class creation (`outer.new Inner()`), if any.
-fn new_expr(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+/// `new` and what it creates. An inner class, which is `qualified` with the
+/// object it is part of, goes by its simple name.
+fn new_expr(p: &mut Parser<'_>, m: Marker, qualified: bool) -> CompletedMarker {
     p.bump(); // `new`
     if p.at(LT) {
         types::type_args(p);
     }
     let ty = p.pos();
     types::created_type(p);
+    let is_primitive = p.kind_at(p.pos() - 1).is_primitive_type();
+    if is_primitive && !types::at_bracket(p) {
+        p.error("expected `[`");
+    }
+    if qualified && (is_primitive || types::at_bracket(p) || p.kind_at(ty + 1) == DOT) {
+        p.error_at_token(ty, "expected the simple name of an inner class");
+    }
     if types::at_bracket(p) {
         if p.kind_at(p.pos() - 1) == GT && p.kind_at(p.pos() - 2) == LT {
             p.error_at_token(ty, "an array cannot be created with `<>`");

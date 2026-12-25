@@ -9,7 +9,7 @@ mod stmts;
 mod types;
 
 use crate::SyntaxKind::{self, *};
-use crate::parser::{CompletedMarker, Marker, Parser};
+use crate::parser::{Body, CompletedMarker, Marker, Parser};
 
 /// How far into a compilation unit the parser is: its parts come in order.
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
@@ -106,7 +106,7 @@ fn top_level_item(p: &mut Parser<'_>, section: &mut Section, has_package: &mut b
                 if *has_package {
                     p.error("a file with a package cannot have fields or methods outside a class");
                 }
-                field_or_method(p, m);
+                field_or_method(p, m, true);
             } else {
                 p.error(EXPECTED_TOP_LEVEL);
                 if has_modifiers {
@@ -269,6 +269,9 @@ fn at_non_sealed(p: &Parser<'_>) -> bool {
 
 /// Parses annotations and modifier keywords. Returns whether there were any.
 fn modifiers(p: &mut Parser<'_>, in_member: bool) -> bool {
+    p.sealed = false;
+    p.sealed_or_not = false;
+
     if !at_modifier(p, in_member) {
         return false;
     }
@@ -283,12 +286,14 @@ fn modifiers(p: &mut Parser<'_>, in_member: bool) -> bool {
         if !in_member && !matches!(p.current(), FINAL_KW | ABSTRACT_KW | STRICTFP_KW) {
             p.error("this modifier is not allowed here");
         }
+        p.sealed_or_not |= at_non_sealed(p) || at_sealed(p);
         if at_non_sealed(p) {
             p.bump();
             p.bump();
         }
         p.bump();
     }
+    p.sealed = seen.contains(&"sealed");
     m.complete(p, MODIFIERS);
     true
 }
@@ -363,6 +368,14 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     // Constructors are told from methods without a type by it.
     let name = p.text_at(p.pos() + if p.at(AT) { 2 } else { 1 });
     let outer = p.type_name.replace(name);
+    let outer_body = p.body;
+    p.body = match p.current() {
+        CLASS_KW | ENUM_KW => Body::Class,
+        INTERFACE_KW | AT => Body::Interface,
+        _ => Body::Record,
+    };
+    let sealed = p.sealed;
+
     if types::is_restricted(name) {
         p.error(&format!("`{name}` cannot be the name of a type"));
     }
@@ -380,7 +393,7 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
                 clause.complete(p, EXTENDS_CLAUSE);
             }
             type_list_clause(p, IMPLEMENTS_CLAUSE);
-            type_list_clause(p, PERMITS_CLAUSE);
+            permits_clause(p, sealed);
             class_body(p);
             CLASS_DECL
         }
@@ -391,7 +404,7 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
                 types::type_params(p);
             }
             type_list_clause(p, EXTENDS_CLAUSE);
-            type_list_clause(p, PERMITS_CLAUSE);
+            permits_clause(p, sealed);
             class_body(p);
             INTERFACE_DECL
         }
@@ -424,17 +437,33 @@ fn type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         }
     };
     p.type_name = outer;
+    p.body = outer_body;
     m.complete(p, kind)
 }
 
 /// Reports what a record's components cannot have though a method's parameters
 /// can. They start at the `(` at token `start`.
 fn check_components(p: &mut Parser<'_>, start: usize) {
+    // In how many `(` or `{`, and `<`, a token is.
+    let mut nested = 0;
+    let mut angles = 0;
     for i in start..p.pos() {
+        match p.kind_at(i) {
+            L_PAREN | L_BRACE => nested += 1,
+            R_PAREN | R_BRACE => nested -= 1,
+            LT if nested == 1 => angles += 1,
+            GT if nested == 1 => angles -= 1,
+            _ => {}
+        }
         if p.kind_at(i) == FINAL_KW {
             p.error_at_token(i, "a record component cannot have modifiers");
         }
-        if p.kind_at(i) == L_BRACK && p.kind_at(i - 1) == IDENT && p.kind_at(i + 1) == R_BRACK {
+        if nested == 1
+            && angles == 0
+            && p.kind_at(i) == L_BRACK
+            && p.kind_at(i - 1) == IDENT
+            && p.kind_at(i + 1) == R_BRACK
+        {
             let mut next = i;
             while p.kind_at(next) == L_BRACK {
                 next += 2;
@@ -444,6 +473,14 @@ fn check_components(p: &mut Parser<'_>, start: usize) {
             }
         }
     }
+}
+
+/// An optional `permits` clause, which only a sealed type can have.
+fn permits_clause(p: &mut Parser<'_>, sealed: bool) {
+    if p.at_word("permits") && !sealed {
+        p.error("only a `sealed` type can have a `permits` clause");
+    }
+    type_list_clause(p, PERMITS_CLAUSE);
 }
 
 /// An optional `extends`, `implements`, `permits` or `throws` clause.
@@ -488,8 +525,10 @@ fn class_body(p: &mut Parser<'_>) {
 /// constructor.
 fn unnamed_class_body(p: &mut Parser<'_>) {
     let outer = p.type_name.take();
+    let outer_body = std::mem::replace(&mut p.body, Body::Class);
     class_body(p);
     p.type_name = outer;
+    p.body = outer_body;
 }
 
 fn enum_body(p: &mut Parser<'_>) {
@@ -557,6 +596,13 @@ fn member(p: &mut Parser<'_>) {
         if has_modifiers && !(p.kind_at(start) == STATIC_KW && p.pos() == start + 1) {
             p.error("an initializer can only be `static`");
         }
+        match p.body {
+            Body::Interface => p.error("an interface cannot have initializers"),
+            Body::Record if !has_modifiers => {
+                p.error("a record cannot have instance initializers");
+            }
+            _ => {}
+        }
         stmts::block(p);
         m.complete(p, INITIALIZER_BLOCK);
         return;
@@ -571,17 +617,23 @@ fn member(p: &mut Parser<'_>) {
         }
         if p.type_name.is_none_or(|name| !p.at_word(name)) {
             p.error("a method needs a return type, and a constructor the name of its class");
+        } else if p.body == Body::Interface {
+            p.error("an interface cannot have constructors");
         }
         p.bump();
         // The canonical constructor of a record can leave out its parameters.
-        if p.at(L_PAREN) {
+        if p.at(L_PAREN) || p.body != Body::Record {
             param_list(p);
             type_list_clause(p, THROWS_CLAUSE);
         }
         stmts::block(p);
         m.complete(p, CONSTRUCTOR_DECL);
     } else if p.at(LT) || p.at(VOID_KW) || types::at_type_start(p) {
-        field_or_method(p, m);
+        if p.sealed_or_not {
+            p.error("only a type can be `sealed` or `non-sealed`");
+        }
+        let is_static = (start..p.pos()).any(|i| p.kind_at(i) == STATIC_KW);
+        field_or_method(p, m, is_static);
     } else {
         p.error("expected a field, method, or nested type");
         if has_modifiers {
@@ -607,8 +659,9 @@ fn at_constructor(p: &Parser<'_>) -> bool {
 }
 
 /// A field or a method, whose modifiers are already inside `m`.
-fn field_or_method(p: &mut Parser<'_>, m: Marker) {
-    if p.at(LT) {
+fn field_or_method(p: &mut Parser<'_>, m: Marker, is_static: bool) {
+    let generic = p.at(LT);
+    if generic {
         types::type_params(p);
     }
     let void = p.at(VOID_KW);
@@ -616,7 +669,9 @@ fn field_or_method(p: &mut Parser<'_>, m: Marker) {
     if p.at(IDENT) && (void || p.nth(1) == L_PAREN) {
         p.expect_name();
         param_list(p);
-        dims(p);
+        if !void {
+            dims(p);
+        }
         type_list_clause(p, THROWS_CLAUSE);
         if p.at(DEFAULT_KW) {
             let default = p.start();
@@ -634,7 +689,13 @@ fn field_or_method(p: &mut Parser<'_>, m: Marker) {
         if p.at_word("_") {
             p.error(UNNAMED_NOT_ALLOWED);
         }
-        declarators(p);
+        if generic {
+            p.error("a field cannot have type parameters");
+        }
+        if p.body == Body::Record && !is_static {
+            p.error("a record can only have `static` fields");
+        }
+        declarators(p, p.body == Body::Interface);
         p.expect(SEMI);
         m.complete(p, FIELD_DECL);
     }
@@ -645,8 +706,8 @@ fn field_or_method(p: &mut Parser<'_>, m: Marker) {
 /// that is not used.
 pub(crate) const UNNAMED_NOT_ALLOWED: &str = "`_` cannot be used as a name here";
 
-/// Returns how many there are.
-fn declarators(p: &mut Parser<'_>) -> usize {
+/// Variables, which may all `need_values`. Returns how many there are.
+fn declarators(p: &mut Parser<'_>, need_values: bool) -> usize {
     let mut count = 0;
     loop {
         count += 1;
@@ -659,6 +720,8 @@ fn declarators(p: &mut Parser<'_>) -> usize {
             } else {
                 exprs::expr(p);
             }
+        } else if need_values {
+            p.error("a field of an interface needs a value");
         }
         m.complete(p, VARIABLE_DECLARATOR);
         if !p.eat(COMMA) {
@@ -678,9 +741,13 @@ fn param_list(p: &mut Parser<'_>) {
     let m = p.start();
     p.expect(L_PAREN);
     if !p.at(R_PAREN) {
+        let first = p.pos();
         loop {
             let last = p.pos();
             param(p, false);
+            if last != first && p.kind_at(p.pos() - 1) == THIS_KW {
+                p.error_at_token(p.pos() - 1, "a receiver has to be the first parameter");
+            }
             if !p.eat(COMMA) {
                 break;
             }

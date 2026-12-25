@@ -33,6 +33,16 @@ enum Event {
     Token,
 }
 
+/// The bodies whose members differ in what they can be.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Body {
+    /// Of a class, an enum or a constant of one.
+    Class,
+    /// Of an interface or an annotation type.
+    Interface,
+    Record,
+}
+
 pub(crate) struct Parser<'t> {
     text: &'t str,
     /// Kinds of the significant (non-trivia) tokens.
@@ -47,6 +57,13 @@ pub(crate) struct Parser<'t> {
     /// The name of the type whose members are being parsed; `None` in the
     /// body of an anonymous class.
     pub(crate) type_name: Option<&'t str>,
+    /// What kind of body the members being parsed are in.
+    pub(crate) body: Body,
+    /// Whether the last modifiers had `sealed` among them.
+    pub(crate) sealed: bool,
+    /// Or `non-sealed`.
+    pub(crate) sealed_or_not: bool,
+
     /// Set while parsing `case` labels, where `x -> ...` is not a lambda.
     pub(crate) no_lambda: bool,
     /// Set from a `-` to the integer literal right after it.
@@ -76,6 +93,10 @@ impl<'t> Parser<'t> {
             depth: 0,
             skipped_to: None,
             type_name: None,
+            body: Body::Class,
+            sealed: false,
+            sealed_or_not: false,
+
             no_lambda: false,
             negated: false,
         }

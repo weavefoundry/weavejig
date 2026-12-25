@@ -374,7 +374,7 @@ class Data99 {
 }
 
 interface Data101 {
-  int A0, A1, A2;
+  int A0 = 0, A1 = 0, A2 = 0;
   public int A0() { return A0; }
   public int A1() { return A1; }
   public int A2() { return A2; } int x = 1;

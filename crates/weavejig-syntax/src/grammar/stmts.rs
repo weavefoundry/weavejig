@@ -179,10 +179,14 @@ fn at_yield(p: &Parser<'_>) -> bool {
 fn declaration_or_expr_stmt(p: &mut Parser<'_>) {
     if at_modifier(p, false) || at_type_decl(p) {
         let m = p.start();
+        let start = p.pos();
         modifiers(p, false);
         if at_type_decl(p) {
             type_decl(p, m);
         } else {
+            if (start..p.pos()).any(|i| matches!(p.kind_at(i), ABSTRACT_KW | STRICTFP_KW)) {
+                p.error("a variable can only be `final`");
+            }
             local_var_rest(p, m);
         }
         return;
@@ -208,7 +212,7 @@ fn local_var_rest(p: &mut Parser<'_>, m: Marker) {
     if p.at_word("_") && p.nth(1) != EQ {
         p.error("an unnamed variable needs an initializer");
     }
-    if declarators(p) > 1 && var {
+    if declarators(p, false) > 1 && var {
         p.error("`var` can only declare one variable");
     }
     p.expect(SEMI);
@@ -239,6 +243,7 @@ fn for_stmt(p: &mut Parser<'_>) {
     if at_modifier(p, false) || at_local_var_decl(p) {
         let decl = p.start();
         modifiers(p, false);
+        let var = p.at_word("var");
         types::type_or_var(p);
         if p.at(IDENT) && is_foreach_variable(p) {
             let var = p.start();
@@ -253,7 +258,9 @@ fn for_stmt(p: &mut Parser<'_>) {
             m.complete(p, FOREACH_STMT);
             return;
         }
-        declarators(p);
+        if declarators(p, false) > 1 && var {
+            p.error("`var` can only declare one variable");
+        }
         decl.complete(p, LOCAL_VAR_DECL);
     } else if !p.at(SEMI) {
         expr_list(p);
@@ -296,6 +303,9 @@ fn try_stmt(p: &mut Parser<'_>) {
     if p.at(L_PAREN) {
         let resources = p.start();
         p.bump();
+        if p.at(R_PAREN) {
+            p.error("expected a declaration or a variable");
+        }
         while !p.at(R_PAREN) && !p.at_end() {
             let resource = p.start();
             if at_modifier(p, false) || at_local_var_decl(p) {
