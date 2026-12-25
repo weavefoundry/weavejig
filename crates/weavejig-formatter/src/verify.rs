@@ -122,10 +122,10 @@ fn fingerprint<'a>(text: &'a str, root: &SyntaxNode) -> Fingerprint<'a> {
 /// starts a line, the tags Javadoc reflow normalises, and the `>` that marks
 /// each line of a quote in Markdown.
 fn comment_words(comment: &str, chars: &mut Vec<char>) {
-    // Tags that reflow drops, adds, or rewrites (`<br/>` becomes `<br>`).
-    const DROPPED: [&str; 7] = ["<p>", "</p>", "<p/>", "<p />", "</li>", "</dt>", "</dd>"];
     let start = chars.len();
     let is_line_comment = comment.starts_with("//");
+    let is_markdown = comment.starts_with("///") || comment.starts_with("// /");
+
     let body = comment
         .strip_prefix("/*")
         .and_then(|body| body.strip_suffix("*/"))
@@ -136,6 +136,7 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
     } else {
         body
     };
+    let mut text = String::with_capacity(body.len());
     for line in body.lines() {
         let line = line.trim();
         let without_slashes;
@@ -144,6 +145,9 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
             // that starts with `/` may come to follow the slashes.
             without_slashes = line
                 .split_whitespace()
+                // The end of fenced code may be added, and `java` moved up to
+                // the start.
+                .map(|word| if is_markdown { after_fence(word) } else { word })
                 .map(|word| match word {
                     "/>" => word,
                     _ => word.trim_start_matches('/'),
@@ -155,49 +159,62 @@ fn comment_words(comment: &str, chars: &mut Vec<char>) {
             // One `*` starts the line; any more belong to the text.
             line.strip_prefix('*').unwrap_or(line)
         };
-        let mut rest = line;
-        let is_markdown = comment.starts_with("///") || comment.starts_with("// /");
-        let mut starts_word = true;
-        'scan: while let Some(first) = rest.chars().next() {
-            if first == '<' {
-                let lower: String = rest
-                    .chars()
-                    .take(6)
-                    .collect::<String>()
-                    .to_ascii_lowercase();
-                for tag in DROPPED {
-                    if lower.starts_with(tag) {
-                        rest = &rest[tag.len()..];
-                        continue 'scan;
-                    }
-                }
-                // A paragraph at the start of the comment needs no tag, not
-                // even with attributes.
-                if chars.len() == start
-                    && lower.starts_with("<p ")
-                    && let Some(end) = rest.find('>')
-                {
-                    rest = &rest[end + 1..];
-                    continue 'scan;
-                }
-                if lower.starts_with("<br")
-                    && let Some(end) = rest
-                        .find('>')
-                        .filter(|&end| rest[3..end].chars().all(|c| c == '/' || c.is_whitespace()))
-                {
-                    chars.extend("<br>".chars());
-                    rest = &rest[end + 1..];
-                    continue 'scan;
-                }
-            }
-            let marks_quote = is_markdown && starts_word && first == '>';
-            starts_word = first.is_whitespace() || marks_quote;
-            if !first.is_whitespace() && !marks_quote {
-                chars.push(first);
-            }
-            rest = &rest[first.len_utf8()..];
-        }
+
+        text.push_str(line);
+        text.push('\n');
     }
+
+    let mut rest = text.as_str();
+    let mut starts_word = true;
+    while let Some(first) = rest.chars().next() {
+        if let Some((name, is_plain, len)) = tag(rest) {
+            // A paragraph at the start of the comment needs no tag, not even
+            // with attributes.
+            let dropped = match name.as_str() {
+                "p" => is_plain || chars.len() == start,
+                "/p" | "/li" | "/dt" | "/dd" => true,
+                _ => false,
+            };
+            let is_break = name == "br" && is_plain;
+            if dropped || is_break {
+                if is_break {
+                    chars.extend("<br>".chars());
+                }
+                rest = &rest[len..];
+                continue;
+            }
+        }
+        let marks_quote = is_markdown && starts_word && first == '>';
+        starts_word = first.is_whitespace() || marks_quote;
+        if !first.is_whitespace() && !first.is_control() && !marks_quote {
+            chars.push(first);
+        }
+        rest = &rest[first.len_utf8()..];
+    }
+}
+
+/// A word without the ``` or ~~~ that it starts with.
+fn after_fence(word: &str) -> &str {
+    ['`', '~']
+        .iter()
+        .map(|mark| word.trim_start_matches(*mark))
+        .find(|rest| word.len() - rest.len() >= 3)
+        .unwrap_or(word)
+}
+
+/// The name of the HTML tag that `text` starts with, whether it has no
+/// attributes, and its length. Reflow drops, adds and rewrites some tags:
+/// `<br/>` becomes `<br>`.
+fn tag(text: &str) -> Option<(String, bool, usize)> {
+    let end = text.strip_prefix('<')?.find('>')? + 1;
+    let inside = &text[1..end];
+    let name_len = 1 + inside
+        .get(1..)?
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(inside.len() - 1);
+    let (name, attributes) = inside.split_at_checked(name_len)?;
+    let is_plain = attributes.chars().all(|c| c == '/' || c.is_whitespace());
+    Some((name.to_ascii_lowercase(), is_plain, end + 1))
 }
 
 /// Checks that `formatted` differs from `original` only in layout. On

@@ -105,6 +105,11 @@ fn declares_several(declaration: &SyntaxNode) -> bool {
         > 1
 }
 
+/// Whether a member of a class is a field like `int a, b;`.
+fn is_variable_list(member: &SyntaxNode) -> bool {
+    member.kind() == FIELD_DECL && declares_several(member)
+}
+
 /// Whether a comment after `token` is set close to it: one after `(` or the
 /// `<` of type arguments.
 fn is_open_bracket(token: &SyntaxToken) -> bool {
@@ -292,7 +297,7 @@ impl<'a> Formatter<'a> {
         };
         let mut docs = Vec::new();
         if self.skip_leading.get() != Some(token.text_range().start()) {
-            self.leading_comments_spaced(trivia, Some(token.kind()), true, &mut docs);
+            self.leading_comments_spaced(trivia, true, &mut docs);
         }
         if trivia.leading.is_empty() && trivia.newlines_before >= 2 {
             docs.push(Doc::SourceBlank);
@@ -352,27 +357,15 @@ impl<'a> Formatter<'a> {
         doc
     }
 
-    /// Prints the comments in front of a token of kind `before` (`None` for
-    /// a closing brace, whose comments end the block's contents).
-    fn leading_comments(
-        &self,
-        trivia: &TokenTrivia,
-        before: Option<SyntaxKind>,
-        docs: &mut Vec<Doc>,
-    ) {
-        self.leading_comments_spaced(trivia, before, false, docs);
+    /// Prints the comments in front of a token.
+    fn leading_comments(&self, trivia: &TokenTrivia, docs: &mut Vec<Doc>) {
+        self.leading_comments_spaced(trivia, false, docs);
     }
 
     /// [`Formatter::leading_comments`], which leaves a blank line before the
     /// first comment to the caller. With `keep_blank`, it is kept here: the
     /// comment is inside an expression, where nothing else would.
-    fn leading_comments_spaced(
-        &self,
-        trivia: &TokenTrivia,
-        before: Option<SyntaxKind>,
-        keep_blank: bool,
-        docs: &mut Vec<Doc>,
-    ) {
+    fn leading_comments_spaced(&self, trivia: &TokenTrivia, keep_blank: bool, docs: &mut Vec<Doc>) {
         let line = || {
             if keep_blank {
                 comment_line()
@@ -401,7 +394,7 @@ impl<'a> Formatter<'a> {
                 if newlines_after == 0 && (next.is_line || !keep_blank) {
                     docs.push(line());
                 }
-            } else if newlines_after >= 2 && !(comment.is_javadoc() && before.is_some()) {
+            } else if newlines_after >= 2 && !comment.is_javadoc() {
                 docs.push(Doc::BlankLine);
                 docs.push(line());
             } else if newlines_after >= 1 || comment.is_line || comment.is_javadoc() {
@@ -431,7 +424,7 @@ impl<'a> Formatter<'a> {
                 line
             },
         );
-        self.leading_comments(trivia, None, docs);
+        self.leading_comments(trivia, docs);
     }
 
     /// What goes before a closing brace on a line of its own: nothing if a
@@ -482,7 +475,7 @@ impl<'a> Formatter<'a> {
             return (Vec::new(), self.element(element));
         }
         let mut comments = Vec::new();
-        self.leading_comments(trivia, Some(first.kind()), &mut comments);
+        self.leading_comments(trivia, &mut comments);
         let previous = self.skip_leading.replace(Some(first.text_range().start()));
         let doc = self.element(element);
         self.skip_leading.set(previous);
@@ -559,7 +552,7 @@ impl<'a> Formatter<'a> {
                 .any(|comment| comment.newlines_before > 0)
         {
             let mut docs = Vec::new();
-            self.leading_comments_spaced(trivia, Some(first.kind()), true, &mut docs);
+            self.leading_comments_spaced(trivia, true, &mut docs);
             let previous = self.skip_leading.replace(Some(first.text_range().start()));
             docs.push(self.laid_out(node));
             self.skip_leading.set(previous);
@@ -681,7 +674,7 @@ impl<'a> Formatter<'a> {
         // whole import section, so they stay on top whatever sorts first.
         let first = imports.first().and_then(|import| first_token(import));
         if let Some(trivia) = first.as_ref().and_then(|first| self.trivia(first)) {
-            self.leading_comments(trivia, Some(IMPORT_KW), &mut docs);
+            self.leading_comments(trivia, &mut docs);
         }
         self.skip_leading
             .set(first.map(|first| first.text_range().start()));
@@ -722,7 +715,7 @@ impl<'a> Formatter<'a> {
                 && !trivia.leading.is_empty()
             {
                 docs.push(Doc::HardLine);
-                self.leading_comments(trivia, Some(IMPORT_KW), &mut docs);
+                self.leading_comments(trivia, &mut docs);
                 docs.push(Doc::BlankLine);
                 let previous = self.skip_leading.replace(Some(start));
                 docs.push(self.generic(import));
@@ -916,12 +909,11 @@ impl<'a> Formatter<'a> {
     /// `public static class Name`: a name that is too long for the line
     /// takes what is in front of it to the next.
     fn type_name(&self, node: &SyntaxNode, elements: &[SyntaxElement]) -> Doc {
-        // Any other name fits, however deep in the file it is.
-        const LONG: usize = 50;
         let doc = self.spaced(elements);
-        if doc.flat_width() < LONG || self.is_commented(elements) {
+        if self.is_commented(elements) {
             return doc;
         }
+
         match (node.kind(), elements) {
             (ENUM_DECL | ANNOTATION_TYPE_DECL, [before @ .., name]) => concat(vec![
                 self.spaced(before),
@@ -972,7 +964,10 @@ impl<'a> Formatter<'a> {
         // Type parameters, which the first clause is grouped with: if they
         // wrap, so does it.
         let mut before_clauses = Vec::new();
-        for element in &elements[split..] {
+        for (before, element) in elements[split.checked_sub(1)?..]
+            .iter()
+            .zip(&elements[split..])
+        {
             match element {
                 NodeOrToken::Node(clause)
                     if matches!(
@@ -980,9 +975,18 @@ impl<'a> Formatter<'a> {
                         EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE | PERMITS_CLAUSE
                     ) =>
                 {
+                    // After a comment that ends the line, the clause starts one
+                    // already.
+                    let is_first = clauses.is_empty() && before_clauses.is_empty();
+                    let after_comment = is_first && self.ends_in_line_comment(before);
+                    let line = match (after_comment, node.kind()) {
+                        (true, RECORD_DECL) => Doc::HardLine,
+                        (true, _) => space(),
+                        (false, _) => Doc::Line,
+                    };
                     before_clauses.push(indent(
                         self.continuation_indent(),
-                        concat(vec![Doc::Line, self.type_list_clause(clause)?]),
+                        concat(vec![line, self.type_list_clause(clause)?]),
                     ));
                     clauses.push(group_if(
                         components_wrap,
@@ -990,9 +994,16 @@ impl<'a> Formatter<'a> {
                     ));
                 }
                 NodeOrToken::Node(body) if body.kind() == CLASS_BODY => {
+                    let only_name = clauses.is_empty() && before_clauses.is_empty();
                     clauses.append(&mut before_clauses);
                     docs.push(self.continued(concat(std::mem::take(&mut clauses))));
-                    docs.push(space());
+                    // After `class A // comment`, the `{` is one column in.
+                    let is_after_comment = matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
+                        && only_name
+                        && self.ends_in_line_comment(&elements[split - 1])
+                        && !self.has_leading_comments(body);
+                    docs.push(if is_after_comment { text(" ") } else { space() });
+
                     docs.push(self.node(body));
                 }
                 // Record components wrap on their own: `implements` stays
@@ -1018,6 +1029,25 @@ impl<'a> Formatter<'a> {
         let elements: Vec<SyntaxElement> = significant_children(clause).collect();
         let (keyword, types) = elements.split_first()?;
         let (first, others) = types.split_first()?;
+        if clause.kind() == THROWS_CLAUSE {
+            let continuation = self.continuation_indent();
+            let first = concat(vec![
+                self.line_after(std::slice::from_ref(keyword)),
+                self.element(first),
+            ]);
+            let (mut docs, keyword) = self.split_comments(keyword);
+            docs.push(comment_indent(
+                continuation,
+                concat(vec![
+                    keyword,
+                    group(concat(vec![
+                        group(indent(continuation, first)),
+                        indent(continuation, self.comma_separated(others)),
+                    ])),
+                ]),
+            ));
+            return Some(concat(docs));
+        }
         Some(concat(vec![
             self.element(keyword),
             space(),
@@ -1156,8 +1186,22 @@ impl<'a> Formatter<'a> {
                 }
                 NodeOrToken::Token(semi) if semi.kind() == SEMI => body.push(self.token(semi)),
                 NodeOrToken::Node(node) if node.kind() == BLOCK => {
-                    body.push(space());
-                    body.push(self.node(node));
+                    let (mut comments, block) = self.split_comments(element);
+                    // Comments on lines of their own take the `{` with them.
+                    if matches!(comments.first(), Some(Doc::HardLine)) {
+                        let last_line = comments.pop();
+                        body.push(indent(
+                            continuation,
+                            concat(vec![
+                                indent(self.block_indent(), concat(comments)),
+                                last_line.unwrap_or(Doc::HardLine),
+                            ]),
+                        ));
+                    } else {
+                        body.push(space());
+                        body.append(&mut comments);
+                    }
+                    body.push(block);
                 }
                 NodeOrToken::Node(node) if node.kind() == DEFAULT_VALUE => {
                     tail.push(space());
@@ -1589,7 +1633,11 @@ impl<'a> Formatter<'a> {
 
         let in_enum = node.parent().is_some_and(|p| p.kind() == ENUM_DECL);
         let mut body = Vec::from_iter(opening_comments);
+        if in_enum {
+            body.push(Doc::ForgetBlank);
+        }
         let mut previous: Option<SyntaxNode> = None;
+        let mut after_constants = false;
         for member in members {
             let member = match member {
                 // The `,` and `;` of enum constants stay on the constant's line.
@@ -1599,22 +1647,29 @@ impl<'a> Formatter<'a> {
                         && weavejig_syntax::prev_significant_token(token)
                             .is_some_and(|previous| previous.kind() == COMMA);
                     if previous.is_none() || after_comma {
-                        body.push(if after_comma && self.blank_line_before(token) {
+                        let after_blank = self.has_dangling_comments(token)
+                            && after_comma
+                            && self.blank_line_before(token);
+                        body.push(if after_blank {
                             Doc::BlankLine
                         } else {
                             Doc::HardLine
                         });
                     }
                     body.push(self.token(token));
+                    after_constants = token.kind() == SEMI;
                     continue;
                 }
                 NodeOrToken::Node(member) => member,
             };
             // A blank line before the first enum constant is dropped, unless
             // a comment comes first.
+            let is_first = previous.is_none() && in_enum;
             body.push(
-                if previous.is_none() && in_enum && !self.has_leading_comments(member) {
+                if is_first && !after_constants && !self.has_leading_comments(member) {
                     Doc::HardLine
+                } else if is_first && after_constants {
+                    self.separator_after_constant(member)
                 } else {
                     self.member_separator(previous.as_ref(), member)
                 },
@@ -1622,10 +1677,19 @@ impl<'a> Formatter<'a> {
             body.push(self.with_comments(&NodeOrToken::Node(member.clone())));
             previous = Some(member.clone());
         }
-        self.dangling_comments(close, &mut body);
+        let mut comments = Vec::new();
+        self.dangling_comments(close, &mut comments);
+        // google-java-format does not indent the comments in an enum that has
+        // nothing else in it.
+        let comments = if in_enum && members.is_empty() {
+            concat(comments)
+        } else {
+            indent(self.block_indent(), concat(comments))
+        };
         Some(concat(vec![
             open,
             indent(self.block_indent(), concat(body)),
+            comments,
             self.before_close(close),
             self.token_without_leading(close),
         ]))
@@ -1639,19 +1703,25 @@ impl<'a> Formatter<'a> {
         let Some(previous) = previous else {
             return self.separator(member);
         };
-        let as_written = match (previous.kind(), member.kind()) {
-            (ENUM_CONSTANT, ENUM_CONSTANT) | (EMPTY_DECL, EMPTY_DECL) => true,
-            (ENUM_CONSTANT | FIELD_DECL, FIELD_DECL) => {
-                !self.is_spaced_out(previous) && !self.is_spaced_out(member)
+        match (previous.kind(), member.kind()) {
+            (ENUM_CONSTANT, ENUM_CONSTANT) | (EMPTY_DECL, EMPTY_DECL) => self.separator(member),
+            (ENUM_CONSTANT, _) => self.separator_after_constant(member),
+            (FIELD_DECL, FIELD_DECL) if self.is_spaced_out(previous) => Doc::BlankLine,
+            (FIELD_DECL, FIELD_DECL) if is_variable_list(previous) => {
+                self.separator_after_constant(member)
             }
-            _ => false,
-        };
-        let is_list = |member: &SyntaxNode| member.kind() == FIELD_DECL && declares_several(member);
-        if !as_written {
+            (FIELD_DECL, FIELD_DECL) if !self.is_spaced_out(member) => self.separator(member),
+            _ => Doc::BlankLine,
+        }
+    }
+
+    /// What goes in front of the first member after an enum's constants. It
+    /// is the same after a field that declares several variables: of one
+    /// more such field, google-java-format loses the blank line before it.
+    fn separator_after_constant(&self, member: &SyntaxNode) -> Doc {
+        if member.kind() != FIELD_DECL || self.is_spaced_out(member) {
             Doc::BlankLine
-        } else if is_list(previous) && is_list(member) && !self.has_leading_comments(member) {
-            // google-java-format loses the blank line between two fields
-            // that each declare several variables.
+        } else if is_variable_list(member) && !self.has_leading_comments(member) {
             Doc::HardLine
         } else {
             self.separator(member)
@@ -1810,7 +1880,7 @@ impl<'a> Formatter<'a> {
             match element {
                 NodeOrToken::Node(label) if label.kind() == CASE_LABEL => {
                     if !labels.is_empty() {
-                        labels.push(Doc::HardLine);
+                        labels.push(self.separator(label));
                     }
                     // Statements right after the label put its guard on a
                     // line of its own.
@@ -1981,7 +2051,7 @@ impl<'a> Formatter<'a> {
             docs.push(if then.kind() == BLOCK {
                 space()
             } else {
-                Doc::HardLine
+                concat(vec![Doc::ForgetBlank, Doc::HardLine])
             });
             docs.push(self.element(else_keyword));
             if otherwise.kind() == IF_STMT {
@@ -3477,7 +3547,7 @@ impl<'a> Formatter<'a> {
             return (Vec::new(), build());
         }
         let mut comments = Vec::new();
-        self.leading_comments_spaced(trivia, Some(first.kind()), true, &mut comments);
+        self.leading_comments_spaced(trivia, true, &mut comments);
         let previous = self.skip_leading.replace(Some(start));
         let doc = build();
         self.skip_leading.set(previous);
