@@ -1,7 +1,6 @@
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use crate::ast::{self, Exclude, Scope};
-use crate::javadoc::Javadoc;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
@@ -125,7 +124,7 @@ impl Rule for JavadocType {
         let Some(first) = first_token(node) else {
             return;
         };
-        let doc = Javadoc::of(&comment);
+        let doc = ctx.javadoc(&comment);
         if doc.malformed {
             return;
         }

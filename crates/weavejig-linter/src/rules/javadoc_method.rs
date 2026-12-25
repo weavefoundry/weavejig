@@ -1,7 +1,6 @@
 use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::ast::{self, Scope};
-use crate::javadoc::Javadoc;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
 
@@ -243,7 +242,7 @@ impl Rule for JavadocMethod {
             }
             return;
         }
-        let doc = Javadoc::of(&comment);
+        let doc = ctx.javadoc(&comment);
         if doc.malformed {
             return;
         }

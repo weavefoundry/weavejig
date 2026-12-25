@@ -59,10 +59,12 @@ pub(super) fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
 /// in this file with one of them among its supertypes.
 pub(super) fn is_a(ctx: &Context<'_>, written: &str, known: &[&[&str]]) -> bool {
     fn within(ctx: &Context<'_>, written: &str, known: &[&[&str]], depth: u8) -> bool {
+        let simple = classes::simple_name(written);
+
         if known.iter().any(|names| {
             names
                 .iter()
-                .any(|name| names_class(ctx.root, written, name))
+                .any(|name| name.ends_with(simple) && names_class(ctx.root, written, name))
         }) {
             return true;
         }
@@ -324,6 +326,8 @@ static LOOSE_COUPLING_META: RuleMeta = RuleMeta::new(
 /// collection interface.
 fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
     let root = ctx.root;
+    // Few types are named like a collection at all.
+    let simple = classes::simple_name(written);
     let libraries: [&[&str]; 5] = [
         &JDK_COLLECTIONS,
         &GUAVA_COLLECTIONS,
@@ -331,10 +335,11 @@ fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
         &OTHER_COLLECTIONS,
         &NESTED_COLLECTIONS,
     ];
-    if libraries
-        .iter()
-        .any(|names| names.iter().any(|name| names_class(root, written, name)))
-    {
+    if libraries.iter().any(|names| {
+        names
+            .iter()
+            .any(|name| name.ends_with(simple) && names_class(root, written, name))
+    }) {
         return true;
     }
     // A class of this file that is a collection.
