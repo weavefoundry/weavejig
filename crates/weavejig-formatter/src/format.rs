@@ -143,10 +143,17 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
     // line up one column in from the comment's start. Otherwise the comment
     // keeps its shape: later lines lose only the indentation they all share,
     // so commented-out code and diagrams stay intact.
-    if rest.iter().all(|line| line.trim_start().starts_with('*')) {
+    // One that starts with `/***` is made to be like that.
+    let is_banner = comment.is_javadoc();
+    if is_banner || rest.iter().all(|line| line.trim_start().starts_with('*')) {
         for line in rest {
             docs.push(Doc::HardLine);
-            docs.push(text(format!(" {}", line.trim())));
+            let line = line.trim();
+            docs.push(text(if line.starts_with('*') {
+                format!(" {line}")
+            } else {
+                format!(" * {line}").trim_end().to_string()
+            }));
         }
     } else {
         let shared = rest
@@ -562,7 +569,7 @@ impl<'a> Formatter<'a> {
             BLOCK | SWITCH_BLOCK => self.block(node).map(|block| indent(0, block)),
             SWITCH_GROUP => Some(self.switch_group(node)),
             SWITCH_RULE => self.switch_rule(node),
-            CASE_LABEL => self.case_label(node, self.tag()),
+            CASE_LABEL => self.case_label(node, self.tag(), Doc::Line),
             IF_STMT => self.if_stmt(node),
             WHILE_STMT => self.loop_stmt(node),
             SWITCH_STMT | SWITCH_EXPR => {
@@ -1179,7 +1186,10 @@ impl<'a> Formatter<'a> {
             let modifiers = modifiers.as_node()?;
             let parts: Vec<SyntaxElement> = significant_children(modifiers).collect();
             let declaration_annotations = self.declaration_annotations(modifiers);
-            if self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
+            if parent_is(node, 1, FOR_STMT) {
+                docs.push(self.spaced(&parts));
+                docs.push(space());
+            } else if self.annotation_lines(modifiers) == 0 && declaration_annotations > 0 {
                 inline_annotations =
                     Some(self.annotations_together(&parts[..declaration_annotations]));
                 if parts.len() > declaration_annotations {
@@ -1324,20 +1334,49 @@ impl<'a> Formatter<'a> {
         // once more.
         let keyword = others.iter().any(|part| part.kind() != ANNOTATION);
         if !annotations.is_empty() {
-            let annotations = self.annotations_together(annotations);
-            let in_catch = modifiers
-                .ancestors()
-                .nth(2)
-                .is_some_and(|outer| outer.kind() == CATCH_CLAUSE);
+            let in_catch = parent_is(modifiers, 2, CATCH_CLAUSE);
+            let in_lambda = parent_is(modifiers, 3, LAMBDA_EXPR);
+            let (annotations, line) =
+                if (in_catch || in_lambda) && self.annotations_have_lines(modifiers) {
+                    (self.on_lines(annotations), Doc::HardLine)
+                } else {
+                    (self.annotations_together(annotations), Doc::Line)
+                };
             group(indent(
-                if in_catch { 0 } else { continuation },
-                concat(vec![annotations, Doc::Line, declaration]),
+                if in_catch || in_lambda {
+                    0
+                } else {
+                    continuation
+                },
+                concat(vec![annotations, line, declaration]),
             ))
         } else if keyword && others.iter().any(|part| part.kind() == ANNOTATION) {
             indent(continuation, declaration)
         } else {
             declaration
         }
+    }
+
+    /// Whether the annotations of a parameter of a `catch` or a lambda have
+    /// a line each: one that has values makes them.
+    fn annotations_have_lines(&self, modifiers: &SyntaxNode) -> bool {
+        self.declaration_annotations(modifiers) > 0
+            && modifiers
+                .children()
+                .filter_map(|annotation| child_node(&annotation, ANNOTATION_ARGS))
+                .any(|values| significant_children(&values).count() > 2)
+    }
+
+    /// Annotations that have a line each.
+    fn on_lines(&self, annotations: &[SyntaxElement]) -> Doc {
+        let mut docs = Vec::new();
+        for annotation in annotations {
+            if !docs.is_empty() {
+                docs.push(Doc::HardLine);
+            }
+            docs.push(self.element(annotation));
+        }
+        concat(docs)
     }
 
     /// Annotations that share a line, or have one each if they do not fit.
@@ -1627,13 +1666,29 @@ impl<'a> Formatter<'a> {
     fn switch_group(&self, node: &SyntaxNode) -> Doc {
         let mut labels = Vec::new();
         let mut body = Vec::new();
-        for element in significant_children(node) {
-            match &element {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        for (i, element) in elements.iter().enumerate() {
+            match element {
                 NodeOrToken::Node(label) if label.kind() == CASE_LABEL => {
                     if !labels.is_empty() {
                         labels.push(Doc::HardLine);
                     }
-                    labels.push(self.node(label));
+                    // Statements right after the label put its guard on a
+                    // line of its own.
+                    let heads_statements = matches!(
+                        &elements[i + 1..],
+                        [colon, next, ..]
+                            if next.kind() != CASE_LABEL && !self.ends_in_line_comment(colon)
+                    );
+                    let before_guard = if heads_statements {
+                        Doc::HardLine
+                    } else {
+                        Doc::Line
+                    };
+                    labels.push(
+                        self.case_label(label, self.tag(), before_guard)
+                            .unwrap_or_else(|| self.generic(label)),
+                    );
                 }
                 NodeOrToken::Node(statement) => {
                     body.push(
@@ -1643,7 +1698,7 @@ impl<'a> Formatter<'a> {
                             self.separator(statement)
                         },
                     );
-                    body.push(self.with_comments(&element));
+                    body.push(self.with_comments(element));
                 }
                 NodeOrToken::Token(token) => labels.push(self.token(token)),
             }
@@ -1655,12 +1710,14 @@ impl<'a> Formatter<'a> {
     /// `case A, B` or `case Type t when condition`: constants after the
     /// first wrap one per line, and a guard moves to a line of its own. The
     /// group that decides is tagged `wrapped`.
-    fn case_label(&self, node: &SyntaxNode, wrapped: Tag) -> Option<Doc> {
+    /// In `case ...:`, a guard lines up with the `case`.
+    fn case_label(&self, node: &SyntaxNode, wrapped: Tag, before_guard: Doc) -> Option<Doc> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let (keyword, rest) = elements.split_first()?;
         if rest.is_empty() {
             return None;
         }
+        let in_group = parent_is(node, 1, SWITCH_GROUP);
         let mut first = Vec::new();
         let mut others = Vec::new();
         for (i, element) in rest.iter().enumerate() {
@@ -1676,9 +1733,9 @@ impl<'a> Formatter<'a> {
             });
             let next = rest.get(i + 1);
             // A line may break after each comma, and before a guard.
-            if (element.kind() == COMMA && next.is_some())
-                || next.is_some_and(|next| next.kind() == GUARD)
-            {
+            if next.is_some_and(|next| next.kind() == GUARD) {
+                others.push(before_guard.clone());
+            } else if element.kind() == COMMA && next.is_some() {
                 others.push(Doc::Line);
             }
         }
@@ -1688,7 +1745,14 @@ impl<'a> Formatter<'a> {
                 self.element(keyword),
                 space(),
                 concat(first),
-                indent(self.continuation_indent(), concat(others)),
+                indent(
+                    if in_group && rest.last().is_some_and(|last| last.kind() == GUARD) {
+                        0
+                    } else {
+                        self.continuation_indent()
+                    },
+                    concat(others),
+                ),
             ]),
         ))
     }
@@ -1703,7 +1767,7 @@ impl<'a> Formatter<'a> {
         let label_node = label.as_node().filter(|label| label.kind() == CASE_LABEL)?;
         let wrapped = self.tag();
         let label = self
-            .case_label(label_node, wrapped)
+            .case_label(label_node, wrapped, Doc::Line)
             .unwrap_or_else(|| self.generic(label_node));
         let wrap_label = label.has_comment_break();
         let mut docs = vec![label, space(), self.element(arrow)];
@@ -1919,10 +1983,12 @@ impl<'a> Formatter<'a> {
         Some(concat(vec![
             self.element(keyword),
             self.body(body),
+            // `if (a) do b(); while (c);` may be one line; on its own, a
+            // loop never is.
             if body.kind() == BLOCK {
                 space()
             } else {
-                Doc::HardLine
+                Doc::Line
             },
             self.spaced(rest),
         ]))
@@ -2959,6 +3025,12 @@ impl<'a> Formatter<'a> {
             && only.kind() == LAMBDA_EXPR
             && !open_commented
             && !self.lambda_head_commented(only)
+            && !child_node(only, LAMBDA_PARAMS).is_some_and(|params| {
+                params
+                    .children()
+                    .filter_map(|param| child_node(&param, MODIFIERS))
+                    .any(|modifiers| self.annotations_have_lines(&modifiers))
+            })
         {
             let block = is_block_lambda(only);
             let place = self
@@ -3259,6 +3331,16 @@ impl<'a> Formatter<'a> {
         let (open, opening_comments) = self.open_brace(open.as_token()?);
         if items.is_empty() && opening_comments.is_none() && !self.has_dangling_comments(close) {
             return Some(concat(vec![open, self.token(close)]));
+        }
+        // `{,}`
+        if let [comma] = items
+            && comma.kind() == COMMA
+            && opening_comments.is_none()
+            && !node
+                .descendants_with_tokens()
+                .any(|el| el.kind().is_comment())
+        {
+            return Some(concat(vec![open, self.element(comma), self.token(close)]));
         }
         let opening_comments = opening_comments.map(|comments| {
             if items.is_empty() {
@@ -3668,4 +3750,11 @@ fn binary_precedence(node: &SyntaxNode) -> Option<u8> {
         "*" | "/" | "%" => 10,
         _ => return None,
     })
+}
+
+/// Whether the node `levels` above this one is of this kind.
+fn parent_is(node: &SyntaxNode, levels: usize, kind: SyntaxKind) -> bool {
+    node.ancestors()
+        .nth(levels)
+        .is_some_and(|parent| parent.kind() == kind)
 }

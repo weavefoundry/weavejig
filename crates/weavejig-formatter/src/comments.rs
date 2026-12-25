@@ -45,10 +45,10 @@ impl Comment {
         self.is_javadoc() || self.text.starts_with("///")
     }
 
-    /// Whether this is `/// text`, which belongs to what comes after it even
-    /// at the end of a line.
+    /// Whether this is Javadoc, or `/// text`, which belongs to what comes
+    /// after it even at the end of a line.
     fn leads(&self) -> bool {
-        self.text.starts_with("/// ")
+        self.is_javadoc() || self.text.starts_with("/// ")
     }
 
     /// Whether this names the argument after it: `/* name= */ value`. Any
@@ -158,7 +158,7 @@ impl Comments {
         comments
     }
 
-    /// Moves the `///` lines that start on the line of a closing brace to that
+    /// Moves the Javadoc or `///` lines that start on the line of a closing brace to that
     /// brace, and marks others that follow code. `pending` comes before a
     /// declaration.
     fn attach_markdown(
