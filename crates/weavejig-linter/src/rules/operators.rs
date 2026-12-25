@@ -1,7 +1,7 @@
 //! Rules about operators, conditions and assignments: expressions that say
 //! something other than they seem to, or say it the long way round.
 
-use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
@@ -242,6 +242,47 @@ impl Rule for AvoidReassigningParameters {
                     usage.text_range(),
                     format!(
                         "the parameter `{}` is assigned to; use a local variable instead",
+                        ast::name_text(&param)
+                    ),
+                ));
+            }
+        }
+    }
+}
+
+// --- Reassigning caught exceptions --------------------------------------------
+
+/// The parameter of a `catch` is read as the exception that was thrown.
+/// Give another exception a variable of its own.
+pub(crate) struct AvoidReassigningCatchVariables;
+
+static REASSIGN_CATCH_META: RuleMeta = RuleMeta::new(
+    "avoid-reassigning-catch-variables",
+    "caught exceptions should not be assigned to",
+)
+.pmd("bestpractices", "AvoidReassigningCatchVariables")
+.opt_in();
+
+impl Rule for AvoidReassigningCatchVariables {
+    fn meta(&self) -> &'static RuleMeta {
+        &REASSIGN_CATCH_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let (Some(param), Some(body)) = (child_node(node, PARAM), ast::body(node)) else {
+            return;
+        };
+        for usage in usages::uses(&body, &param) {
+            if usages::access(&usage).writes() {
+                out.push(Diagnostic::new(
+                    &REASSIGN_CATCH_META,
+                    usage.text_range(),
+                    format!(
+                        "the caught exception `{}` is assigned to; use another variable instead",
                         ast::name_text(&param)
                     ),
                 ));
