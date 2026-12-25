@@ -41,6 +41,28 @@ pub const CHECKSTYLE: &[Variant] = &[
         &[("tokens", "CLASS_DEF,METHOD_DEF")],
     ),
     (
+        "AnnotatedDeclarationVisibility",
+        &[("annotations", "java.lang.Override")],
+    ),
+    (
+        "AnnotatedDeclarationVisibility",
+        &[
+            (
+                "annotations",
+                "java.lang.Deprecated,org.junit.Test,org.junit.jupiter.api.Test",
+            ),
+            ("visibility", "package"),
+        ],
+    ),
+    (
+        "AnnotatedDeclarationVisibility",
+        &[
+            ("annotations", "org.junit.Test,org.junit.jupiter.api.Test"),
+            ("tokens", "METHOD_DEF,CLASS_DEF"),
+            ("visibility", "private"),
+        ],
+    ),
+    (
         "AnnotationOnSameLine",
         &[(
             "tokens",
@@ -73,6 +95,8 @@ pub const CHECKSTYLE: &[Variant] = &[
         "AvoidEscapedUnicodeCharacters",
         &[("allowNonPrintableEscapes", "true")],
     ),
+    ("AvoidModuleImport", &[("maxAllowedModuleImports", "1")]),
+    ("AvoidModuleImport", &[("excludes", "java.base,java.sql")]),
     ("AvoidNestedBlocks", &[("allowInSwitchCase", "true")]),
     ("AvoidStarImport", &[("allowClassImports", "true")]),
     ("AvoidStarImport", &[("allowStaticMemberImports", "true")]),
@@ -91,6 +115,7 @@ pub const CHECKSTYLE: &[Variant] = &[
             "org.junit.Assert.*,java.util.Objects.requireNonNull,org.junit.jupiter.api.Assertions.*",
         )],
     ),
+    ("BlockCommentEndPosition", &[("strategy", "alone")]),
     ("BooleanExpressionComplexity", &[("max", "1")]),
     (
         "BooleanExpressionComplexity",
@@ -197,6 +222,24 @@ pub const CHECKSTYLE: &[Variant] = &[
     (
         "EmptyCatchBlock",
         &[("exceptionVariableName", "expected|ignore")],
+    ),
+    (
+        "EmptyLineWrappingInBlock",
+        &[
+            ("topSeparator", "no_empty_line"),
+            ("bottomSeparator", "no_empty_line"),
+        ],
+    ),
+    (
+        "EmptyLineWrappingInBlock",
+        &[("topSeparator", "empty_line_allowed")],
+    ),
+    (
+        "EmptyLineWrappingInBlock",
+        &[(
+            "tokens",
+            "METHOD_DEF,CTOR_DEF,LITERAL_IF,LITERAL_ELSE,LITERAL_NEW,ARRAY_INIT,LAMBDA,SLIST,LITERAL_CASE,STATIC_INIT",
+        )],
     ),
     ("EqualsAvoidNull", &[("ignoreEqualsIgnoreCase", "true")]),
     ("ExecutableStatementCount", &[("max", "10")]),
@@ -572,6 +615,13 @@ pub const CHECKSTYLE: &[Variant] = &[
             "public, protected, private, static, abstract, final, transient, volatile, synchronized, native, strictfp, default, sealed, non-sealed",
         )],
     ),
+    ("ModuleDirectiveOrder", &[("order", "exports,requires")]),
+    (
+        "ModuleDirectiveOrder",
+        &[("validateBlockSeparation", "false")],
+    ),
+    ("ModuleImportOrder", &[("option", "bottom")]),
+    ("ModuleImportOrder", &[("separated", "true")]),
     ("NPathComplexity", &[("max", "20")]),
     ("NeedBraces", &[("allowEmptyLoopBody", "true")]),
     ("NeedBraces", &[("allowSingleLineStatement", "true")]),
@@ -600,6 +650,10 @@ pub const CHECKSTYLE: &[Variant] = &[
     (
         "OneStatementPerLine",
         &[("treatTryResourcesAsStatement", "true")],
+    ),
+    (
+        "OpenjdkAnnotationLocation",
+        &[("tokens", "METHOD_DEF,ENUM_CONSTANT_DEF")],
     ),
     ("OuterTypeNumber", &[("max", "0")]),
     (

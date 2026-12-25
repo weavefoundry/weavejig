@@ -62,7 +62,7 @@ static META: RuleMeta = RuleMeta::new(
     },
 ]);
 
-fn report(modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
+fn report(meta: &'static RuleMeta, modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
     // The modifier goes with the space after it.
     let mut end = modifier.text_range().end();
     if let Some(space) = modifier
@@ -75,7 +75,7 @@ fn report(modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
     let removal = TextRange::new(modifier.text_range().start(), end);
     out.push(
         Diagnostic::new(
-            &META,
+            meta,
             modifier.text_range(),
             format!("redundant `{}`: {why}", modifier.text()),
         )
@@ -90,7 +90,7 @@ fn report(modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
 fn check(node: &SyntaxNode, kinds: &[SyntaxKind], why: &str, out: &mut Vec<Diagnostic>) {
     for kind in kinds {
         if let Some(modifier) = ast::modifier(node, *kind) {
-            report(&modifier, why, out);
+            report(&META, &modifier, why, out);
         }
     }
 }
@@ -307,5 +307,56 @@ impl RedundantModifier {
             }
         };
         check(method, &[FINAL_KW], why, out);
+    }
+}
+
+/// A modifier that says nothing in a compact source file, which has
+/// methods and fields outside of any class: nothing else could use them,
+/// so they are not `public` or `private`, and as there is one object of
+/// the class that is not written down, they need not be `static`. Nor can
+/// a method be overridden, so it need not be `final`; `strictfp` has done
+/// nothing since Java 17.
+pub(crate) struct RedundantModifierCompactSource;
+
+static COMPACT_META: RuleMeta = RuleMeta::new(
+    "redundant-modifier-compact-source",
+    "the methods and fields of a compact source file need no visibility and no `static`",
+)
+.checkstyle("RedundantModifierCompactSource")
+.opt_in()
+.fixable();
+
+impl Rule for RedundantModifierCompactSource {
+    fn meta(&self) -> &'static RuleMeta {
+        &COMPACT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[COMPILATION_UNIT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        for member in node.children() {
+            let is_method = member.kind() == METHOD_DECL;
+            if !is_method && member.kind() != FIELD_DECL {
+                continue;
+            }
+            for modifier in child_node(&member, MODIFIERS).iter().flat_map(ast::tokens) {
+                let why = match modifier.kind() {
+                    PUBLIC_KW | PROTECTED_KW | PRIVATE_KW => {
+                        "nothing outside of a compact source file can use its members"
+                    }
+                    STATIC_KW => {
+                        "a compact source file has one object, which its members belong to"
+                    }
+                    FINAL_KW if is_method => {
+                        "a method of a compact source file cannot be overridden"
+                    }
+                    STRICTFP_KW if is_method => "`strictfp` has no effect since Java 17",
+                    _ => continue,
+                };
+                report(&COMPACT_META, &modifier, why, out);
+            }
+        }
     }
 }

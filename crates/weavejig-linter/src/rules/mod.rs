@@ -5,6 +5,7 @@
 //! [`Rule`](crate::Rule) and a `static META`, then list it in [`ALL`].
 
 mod accessors;
+mod annotated_visibility;
 mod annotation_location;
 mod annotation_same_line;
 mod annotation_style;
@@ -18,6 +19,7 @@ mod avoid_star_import;
 mod avoid_static_import;
 mod blank_lines;
 mod block_lambda;
+mod block_padding;
 mod boolean_returns;
 mod braces;
 mod class_design;
@@ -93,6 +95,8 @@ mod missing_javadoc;
 mod missing_override;
 mod missing_switch_default;
 mod modifier_order;
+mod module_directives;
+mod module_imports;
 mod multiple_string_literals;
 mod multiple_variable_declarations;
 mod names;
@@ -105,6 +109,7 @@ mod non_exhaustive_switch;
 mod numerical_case;
 mod one_statement_per_line;
 mod one_top_level_class;
+mod openjdk_style;
 mod operators;
 mod outer_type_filename;
 mod package_declaration;
@@ -134,6 +139,7 @@ mod switch_style;
 mod test_assertions;
 mod text_block_format;
 mod this_usage;
+mod throw_context;
 mod todo_comment;
 mod trailing_comment;
 mod type_body_padding;
@@ -168,6 +174,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &accessors::AccessorClassGeneration,
     &accessors::AccessorMethodGeneration,
     &operators::AddEmptyString,
+    &annotated_visibility::AnnotatedDeclarationVisibility,
     &annotation_location::AnnotationLocation,
     &annotation_same_line::AnnotationOnSameLine,
     &annotation_style::AnnotationUseStyle,
@@ -202,6 +209,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::AvoidInstantiatingObjectsInLoops,
     &operators::AvoidLiteralsInIfCondition,
     &class_design::AvoidMessageDigestField,
+    &module_imports::AvoidModuleImport,
     &operators::AvoidMultipleUnaryOperators,
     &avoid_nested_blocks::AvoidNestedBlocks,
     &declarations_extra::AvoidNoArgumentSuperConstructorCall,
@@ -224,6 +232,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &literals::AvoidUsingOctalValues,
     &class_design::AvoidUsingVolatile,
     &jdk_usage::BigIntegerInstantiation,
+    &javadoc_asterisks::BlockCommentEndPosition,
     &metrics::BooleanExpressionComplexity,
     &names::BooleanGetMethodName,
     &operators::BrokenNullCheck,
@@ -236,6 +245,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::ClassCastExceptionWithToArray,
     &metrics::ClassDataAbstractionCoupling,
     &metrics::ClassFanOutComplexity,
+    &openjdk_style::ClassHeaderWrapOpenjdk,
     &declarations_extra::ClassMemberImpliedModifier,
     &naming_conventions::ClassNamingConventions,
     &naming::CLASS_TYPE_PARAMETER_NAME,
@@ -285,12 +295,14 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &padding::EmptyForInitializerPad,
     &padding::EmptyForIteratorPad,
     &blank_lines::EmptyLineSeparator,
+    &block_padding::EmptyLineWrappingInBlock,
     &class_design::EmptyMethodInAbstractClassShouldBeAbstract,
     &empty_statement::EmptyStatement,
     &enums::EnumComparison,
     &equals_avoid_null::EqualsAvoidNull,
     &equals_hash_code::EqualsHashCode,
     &operators::EqualsNull,
+    &throw_context::ExceptionThrowShouldUseContext,
     &metrics::ExcessiveImports,
     &parameter_number::ExcessiveParameterList,
     &metrics::ExcessivePublicCount,
@@ -433,6 +445,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &statements_extra::ModifiedControlVariable,
     &modifier_order::ModifierOrder,
     &modifier_order::ModifierOrderPmd,
+    &module_directives::ModuleDirectiveOrder,
+    &module_imports::ModuleImportOrder,
     &logging::MoreThanOneLogger,
     &javadoc_asterisks::MultilineCommentLeadingAsteriskPresence,
     &multiple_string_literals::MultipleStringLiterals,
@@ -469,6 +483,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &one_statement_per_line::OneStatementPerLine,
     &one_top_level_class::OneTopLevelClass,
     &loops::OnlyOneReturn,
+    &openjdk_style::OpenjdkAnnotationLocation,
+    &openjdk_style::OpenjdkMethodParameterAlignment,
+    &openjdk_style::OpenjdkMethodThrowsAlignment,
     &wrap::OperatorWrap,
     &jdk_usage::OptimizableToArrayCall,
     &outer_type_filename::OuterTypeFilename,
@@ -501,6 +518,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &explicit_initialization::RedundantFieldInitializer,
     &redundant_import::RedundantImport,
     &redundant_modifier::RedundantModifier,
+    &redundant_modifier::RedundantModifierCompactSource,
     &this_usage::RedundantThis,
     &regexp::Regexp,
     &regexp::RegexpHeader,

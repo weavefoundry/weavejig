@@ -342,6 +342,31 @@ impl<'a> Javadoc<'a> {
         tags
     }
 
+    /// The HTML comments, from `<!--` to past `-->`. Inside an inline tag
+    /// it is text.
+    pub(crate) fn html_comments(&self) -> Vec<(usize, usize)> {
+        let mut comments = Vec::new();
+        let mut at = 0;
+        while let Some(open) = self.text[at..].find("<!--") {
+            let open = at + open;
+            let inside = self
+                .inline
+                .iter()
+                .find(|(from, to)| (*from..*to).contains(&open));
+            at = match inside {
+                Some((_, close)) => close + 1,
+                None => {
+                    let end = self.text[open..]
+                        .find("-->")
+                        .map_or(self.text.len(), |close| open + close + 3);
+                    comments.push((open, end));
+                    end
+                }
+            };
+        }
+        comments
+    }
+
     /// Where the first text from `at` on is, over line breaks and the
     /// asterisks after them; at most `end`.
     pub(crate) fn skip_space(&self, at: usize, end: usize) -> usize {

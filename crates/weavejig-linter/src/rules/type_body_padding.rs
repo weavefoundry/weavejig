@@ -49,8 +49,17 @@ static META: RuleMeta = RuleMeta::new(
 ]);
 
 /// Whether a line of the file is there and blank.
-fn is_blank(ctx: &Context<'_>, line: u32) -> bool {
+pub(super) fn is_blank(ctx: &Context<'_>, line: u32) -> bool {
     (1..=ctx.line_count()).contains(&line) && ctx.line_text(line).trim().is_empty()
+}
+
+/// The line terminator the file uses.
+pub(super) fn line_ending(ctx: &Context<'_>) -> &'static str {
+    if ctx.text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
 }
 
 fn missing(brace: &SyntaxToken, place: &str, edit: Option<Edit>) -> Diagnostic {
@@ -94,11 +103,7 @@ impl Rule for TypeBodyPadding {
         {
             return;
         }
-        let newline = if ctx.text.contains("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
+        let newline = line_ending(ctx);
         let first = ctx.line_of(&open);
         if ctx.options.bool("at-start-of-body") && !is_blank(ctx, first + 1) {
             // With code after the brace there is no line to break after it.
