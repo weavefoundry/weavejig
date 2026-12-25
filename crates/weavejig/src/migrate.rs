@@ -1399,7 +1399,9 @@ fn pmd_select(
                     .collect(),
             )),
             // One of a few words, which are in kebab case here.
-            ("ModifierOrder", "typeAnnotations") => Some(Value::Str(kebab(value.trim()))),
+            ("ModifierOrder", "typeAnnotations") | ("CommentRequired", _) => {
+                Some(Value::Str(kebab(value.trim())))
+            }
             _ => match spec.default {
                 OptionDefault::Bool(_) => match value.trim() {
                     "true" => Some(Value::Bool(true)),

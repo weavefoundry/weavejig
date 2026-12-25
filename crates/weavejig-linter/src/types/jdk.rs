@@ -185,6 +185,7 @@ impl Class {
                     name: member.name.into(),
                     owner: owner.clone(),
                     is_static: member.is_static,
+                    is_private: false,
                     is_abstract: member.is_abstract,
                     is_varargs,
                     vars,

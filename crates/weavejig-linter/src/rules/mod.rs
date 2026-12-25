@@ -20,8 +20,10 @@ mod class_design;
 mod clone_finalize;
 mod collections;
 mod comments_indentation;
+mod comments_required;
 mod comparisons;
 mod complexity;
+mod conversions;
 mod covariant_equals;
 mod declaration_order;
 mod declarations_extra;
@@ -121,6 +123,7 @@ mod upper_ell;
 mod useless_parentheses;
 mod util;
 mod utility_class;
+mod varargs;
 mod visibility_modifier;
 mod whitespace;
 mod wrap;
@@ -205,7 +208,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &clone_finalize::CloneMethodReturnTypeMustMatchClassName,
     &metrics::CognitiveComplexity,
     &operators::CollapsibleIfStatements,
+    &comments_required::CommentContent,
     &class_design::CommentDefaultAccessModifier,
+    &comments_required::CommentRequired,
     &unnecessary::CommentSize,
     &comments_indentation::CommentsIndentation,
     &comparisons::ComparisonWithNaN,
@@ -496,7 +501,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unnecessary::UnnecessaryAnnotationValueElement,
     &loops::UnnecessaryBlock,
     &junit::UnnecessaryBooleanAssertion,
+    &conversions::UnnecessaryBoxing,
     &strings::UnnecessaryCaseChange,
+    &conversions::UnnecessaryCast,
     &class_design::UnnecessaryConstructor,
     &needless::UnnecessaryConversionTemporary,
     &unnecessary_qualifier::UnnecessaryFullyQualifiedName,
@@ -509,6 +516,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &declarations_extra::UnnecessarySemicolonAfterTypeMemberDeclaration,
     &declarations_extra::UnnecessarySemicolonInEnumeration,
     &declarations_extra::UnnecessarySemicolonInTryWithResources,
+    &varargs::UnnecessaryVarargsArrayCreation,
     &jdk_usage::UnsynchronizedStaticFormatter,
     &unused::UnusedCatchParameterShouldBeUnnamed,
     &unused::UnusedFormalParameter,

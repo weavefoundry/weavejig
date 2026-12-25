@@ -325,7 +325,7 @@ fn literal(expr: &SyntaxNode) -> Type {
 }
 
 /// What arithmetic on one operand makes of its type.
-fn promoted(ty: &Type) -> Type {
+pub(crate) fn promoted(ty: &Type) -> Type {
     match ty.unboxed() {
         Some("byte" | "short" | "char") => Type::Primitive("int"),
         Some(name @ ("int" | "long" | "float" | "double")) => Type::Primitive(name),

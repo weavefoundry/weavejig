@@ -155,6 +155,7 @@ impl Types {
                     name: name.into(),
                     owner: "java.lang.Object".into(),
                     is_static: false,
+                    is_private: false,
                     is_abstract: false,
                     is_varargs: false,
                     vars: Vec::new(),
@@ -228,6 +229,7 @@ impl Types {
             name: name.into(),
             owner: owner.clone(),
             is_static,
+            is_private: false,
             is_abstract: false,
             is_varargs: false,
             vars: Vec::new(),
@@ -261,6 +263,7 @@ impl Types {
             methods.push(Method {
                 owner: owner.clone(),
                 is_static: ast::has_modifier(&member, STATIC_KW),
+                is_private: ast::has_modifier(&member, PRIVATE_KW),
                 is_abstract: ast::has_modifier(&member, ABSTRACT_KW)
                     || is_interface && ast::body(&member).is_none(),
                 is_varargs: params
@@ -319,6 +322,36 @@ impl Types {
             _ => {}
         }
         methods
+    }
+
+    /// Whether a method declared in the file overrides one of a supertype,
+    /// or implements it, as far as the supertypes are known.
+    pub(crate) fn overrides(&self, method: &SyntaxNode) -> bool {
+        let Some(class) = ast::owner(method) else {
+            return false;
+        };
+        if ast::has_modifier(method, STATIC_KW) || ast::has_modifier(method, PRIVATE_KW) {
+            return false;
+        }
+        let name = ast::name_text(method);
+        let params: Vec<Type> = ast::params(method)
+            .iter()
+            .map(|param| self.variable_type(param).erased())
+            .collect();
+        let hierarchy = self.hierarchy(&self.declared_by(&class));
+        let object = Type::object();
+        let inherited = hierarchy.iter().skip(1).chain([&object]);
+        inherited
+            .flat_map(|ty| self.own_methods(ty, Some(&name)))
+            .any(|other| {
+                !other.is_static
+                    && !other.is_private
+                    && other
+                        .params
+                        .iter()
+                        .map(Type::erased)
+                        .eq(params.iter().cloned())
+            })
     }
 
     /// The abstract method of a functional interface.
@@ -386,6 +419,119 @@ impl Types {
             return Some(found);
         }
         self.find_call(call, false, Some(index))
+    }
+
+    /// Whether a call would still invoke the method it does if argument
+    /// `index` had the type `ty`.
+    pub(crate) fn is_same_with_argument(&self, call: &SyntaxNode, index: usize, ty: &Type) -> bool {
+        let same = || {
+            let args = ast::arguments(&child_node(call, ARG_LIST)?);
+            let mut types: Vec<Type> = args.iter().map(|arg| self.argument(arg)).collect();
+            ty.clone_into(types.get_mut(index)?);
+            let other = self.select_by(&self.candidates(call)?, &args, &types)?;
+            let found = self.resolve(call, false)?;
+            Some(found.declared == other.method.params && found.one_by_one == other.one_by_one)
+        };
+        same().unwrap_or(false)
+    }
+
+    /// Whether a call takes `array`, its last argument, for its varargs, and
+    /// would invoke the same method with the `elements` as arguments.
+    pub(crate) fn takes_elements(
+        &self,
+        call: &SyntaxNode,
+        array: &SyntaxNode,
+        elements: &[SyntaxNode],
+    ) -> bool {
+        let is_same = || {
+            let found = self.resolve(call, false)?;
+            let mut args = ast::arguments(&child_node(call, ARG_LIST)?);
+            args.pop();
+            let is_last = args.len() + 1 == found.declared.len();
+            if !found.method.is_varargs || found.one_by_one || !is_last {
+                return None;
+            }
+            let ty = self.of(array);
+            let Type::Array(element) = &ty else {
+                return None;
+            };
+            match found.declared.last()? {
+                Type::Array(param) if matches!(**param, Type::Infer(_)) => {
+                    (!element.is_primitive()).then_some(())?;
+                }
+                param => (*param == ty).then_some(())?,
+            }
+            let mut types: Vec<Type> = args.iter().map(|arg| self.argument(arg)).collect();
+            types.extend(elements.iter().map(|value| match value.kind() {
+                ARRAY_INIT => (**element).clone(),
+                _ => self.argument(value),
+            }));
+            args.extend(elements.iter().cloned());
+            let other = self.select_by(&self.candidates(call)?, &args, &types)?;
+            // One of an unknown type is hardly an array.
+            let is_one_by_one =
+                other.one_by_one || elements.len() == 1 && types.last() == Some(&Type::Unknown);
+            Some(is_one_by_one && other.method.params == found.declared)
+        };
+        is_same().unwrap_or(false)
+    }
+
+    /// Whether a call would still invoke the method it does if what it is
+    /// called on had the type `ty`.
+    pub(crate) fn is_same_on(&self, call: &SyntaxNode, ty: &Type) -> bool {
+        let same = || {
+            let (name, args) = ast::call(call)?;
+            let other = self.select(&self.methods(ty, name.text()), &ast::arguments(&args))?;
+            let found = self.resolve(call, false)?;
+            let erased = |params: &[Type]| -> Vec<Type> {
+                params
+                    .iter()
+                    .map(|param| param.clone().upper().erased())
+                    .collect()
+            };
+            Some(
+                erased(&found.declared) == erased(&other.method.params)
+                    && found.one_by_one == other.one_by_one
+                    && found.is_certain
+                    && other.is_certain,
+            )
+        };
+        same().unwrap_or(false)
+    }
+
+    /// Whether a `from` can be assigned to a variable of type `to`, with no
+    /// cast and without the compiler having to take anyone's word for it.
+    /// `false` where that is not known.
+    pub(crate) fn is_assignable(&self, from: &Type, to: &Type) -> bool {
+        if self.converts(from, to, Phase::Loose) != Some(true) {
+            return false;
+        }
+        if let (Type::Array(from), Type::Array(to)) = (from, to) {
+            return from == to || self.is_assignable(from, to);
+        }
+        let Some(name) = to.class_name().filter(|_| !to.args().is_empty()) else {
+            return true;
+        };
+        if *from == Type::Null {
+            return true;
+        }
+        let Some(from) = self.as_super(&from.clone().boxed(), name) else {
+            return false;
+        };
+        from.args().len() == to.args().len()
+            && from.args().iter().zip(to.args()).all(|(arg, wanted)| {
+                arg == wanted
+                    || match wanted {
+                        Type::Any => true,
+                        Type::Extends(bound) => self.is_assignable(&arg.clone().bound(), bound),
+                        Type::Super(bound) => match arg {
+                            Type::Super(arg) => self.is_assignable(bound, arg),
+                            Type::Any | Type::Extends(_) => false,
+                            arg => self.is_assignable(bound, arg),
+                        },
+                        _ => false,
+                    }
+            })
     }
 
     fn find_call(
@@ -531,6 +677,10 @@ impl Types {
     /// The method among `methods` that `args` select.
     fn select(&self, methods: &[Method], args: &[SyntaxNode]) -> Option<Call> {
         let types: Vec<Type> = args.iter().map(|arg| self.argument(arg)).collect();
+        self.select_by(methods, args, &types)
+    }
+
+    fn select_by(&self, methods: &[Method], args: &[SyntaxNode], types: &[Type]) -> Option<Call> {
         for phase in [Phase::Strict, Phase::Loose, Phase::Varargs] {
             let one_by_one = phase == Phase::Varargs;
             let mut unsure = false;
@@ -546,7 +696,7 @@ impl Types {
                         return false;
                     }
                     let mut answer = Some(true);
-                    for (index, (arg, ty)) in args.iter().zip(&types).enumerate() {
+                    for (index, (arg, ty)) in args.iter().zip(types).enumerate() {
                         let accepts = method
                             .param(index, one_by_one)
                             .and_then(|param| self.accepts(&param, arg, ty, phase));
@@ -576,7 +726,7 @@ impl Types {
                 method: (*best).clone(),
                 declared: Vec::new(),
                 one_by_one,
-                is_certain: !unsure || !self.has_other(methods, best, &types, args),
+                is_certain: !unsure || !self.has_other(methods, best, types, args),
             });
         }
         None
