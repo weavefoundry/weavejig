@@ -133,7 +133,7 @@ ignore-numbers = [-1, 0, 1, 2, 100]
 
 - [Configuration](docs/configuration.md): every key, and how to suppress a diagnostic in the source
 - [Rules](docs/rules.md): what each rule reports, and its options
-- [Coming from Checkstyle or PMD](docs/migrating.md): what `weavejig migrate` carries over
+- [Coming from other tools](docs/migrating.md): what `weavejig migrate` carries over
 
 ### What the formatter may change
 
