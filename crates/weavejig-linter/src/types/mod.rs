@@ -142,7 +142,7 @@ impl Type {
     }
 
     /// The type without its type arguments.
-    fn erased(&self) -> Type {
+    pub(crate) fn erased(&self) -> Type {
         match self {
             Type::Class(name, _) => Type::Class(name.clone(), Vec::new()),
             Type::Array(element) => element.erased().array(),
@@ -441,6 +441,16 @@ impl Types {
         })
     }
 
+    /// Whether a type is that of an interface or an abstract class: there
+    /// is no saying what the objects of the type are.
+    pub(crate) fn is_abstract(&self, ty: &Type) -> bool {
+        match (self.declaration(ty), ty.class_name().and_then(jdk::class)) {
+            (Some(node), _) => ast::is_interface(node) || ast::has_modifier(node, ABSTRACT_KW),
+            (None, Some(class)) => !matches!(class.kind(), "class" | "enum"),
+            (None, None) => false,
+        }
+    }
+
     pub(crate) fn is_enum(&self, ty: &Type) -> bool {
         self.kind(ty) == Some("enum")
     }
@@ -597,6 +607,11 @@ impl Types {
             .borrow_mut()
             .insert(ty.clone(), all.clone());
         all
+    }
+
+    /// Whether a class is known, and all that it extends and implements.
+    pub(crate) fn is_known_throughout(&self, ty: &Type) -> bool {
+        ty.is_known() && self.hierarchy(ty).iter().all(|ty| self.is_declared(ty))
     }
 
     /// The type as an instance of the class `name`, which it is or extends:

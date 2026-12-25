@@ -38,6 +38,8 @@ mod declarations_extra;
 mod default_comes_last;
 mod design_for_extension;
 mod diamond;
+mod early_declarations;
+mod ejb;
 mod empty_block;
 mod empty_catch_block;
 mod empty_statement;
@@ -65,6 +67,7 @@ mod indentation;
 mod inner_assignment;
 mod interface_is_type;
 mod invalid_javadoc_position;
+mod java_beans;
 mod javadoc_asterisks;
 mod javadoc_inline_tags;
 mod javadoc_line_width;
@@ -89,6 +92,7 @@ mod loops;
 mod magic_number;
 mod member_grouping;
 mod method_length;
+mod method_references;
 mod metrics;
 mod missing_deprecated;
 mod missing_javadoc;
@@ -125,8 +129,10 @@ mod redundant_import;
 mod redundant_modifier;
 mod regexp;
 mod regexp_singleline;
+mod resources;
 mod rethrown_exceptions;
 mod risky_calls;
+mod serialization;
 mod simplify_boolean_expression;
 mod simplify_boolean_return;
 mod sizes;
@@ -184,6 +190,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::ArrayIsStoredDirectly,
     &declarations_extra::ArrayTrailingComma,
     &array_type_style::ArrayTypeStyle,
+    &test_assertions::AssertEqualsArgumentOrder,
     &test_assertions::AssertStatementInTest,
     &assignments::AssignmentInOperand,
     &construction::AssignmentToNonFinalStatic,
@@ -227,6 +234,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &exceptions::AvoidThrowingNewInstanceOfSameException,
     &exceptions::AvoidThrowingNullPointerException,
     &exceptions::AvoidThrowingRawExceptionTypes,
+    &exceptions::AvoidUncheckedExceptionsInSignatures,
     &literals::AvoidUsingHardCodedIp,
     &names::AvoidUsingNativeCode,
     &literals::AvoidUsingOctalValues,
@@ -253,14 +261,18 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &clone_finalize::CloneMethodMustBePublic,
     &clone_finalize::CloneMethodMustImplementCloneable,
     &clone_finalize::CloneMethodReturnTypeMustMatchClassName,
+    &resources::CloseResource,
     &metrics::CognitiveComplexity,
     &operators::CollapsibleIfStatements,
+    &collections::CollectionTypeMismatch,
     &comments_required::CommentContent,
     &class_design::CommentDefaultAccessModifier,
     &comments_required::CommentRequired,
     &unnecessary::CommentSize,
     &comments_indentation::CommentsIndentation,
+    &comparisons::CompareObjectsWithEquals,
     &comparisons::ComparisonWithNaN,
+    &varargs::ConfusingArgumentToVarargsMethod,
     &operators::ConfusingTernary,
     &strings::ConsecutiveAppendsShouldReuse,
     &strings::ConsecutiveLiteralAppends,
@@ -282,8 +294,10 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::DoNotCallGarbageCollectionExplicitly,
     &exceptions::DoNotExtendJavaLangError,
     &exceptions::DoNotExtendJavaLangThrowable,
+    &literal_use::DoNotHardCodeSdCard,
     &jdk_usage::DoNotTerminateVm,
     &exceptions::DoNotThrowExceptionInFinally,
+    &ejb::DoNotUseThreads,
     &risky_calls::DontCallThreadRun,
     &risky_calls::DontUseFloatTypeForLoopIndices,
     &class_design::DoubleBraceInitialization,
@@ -302,6 +316,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &equals_avoid_null::EqualsAvoidNull,
     &equals_hash_code::EqualsHashCode,
     &operators::EqualsNull,
+    &exceptions::ExceptionAsFlowControl,
     &throw_context::ExceptionThrowShouldUseContext,
     &metrics::ExcessiveImports,
     &parameter_number::ExcessiveParameterList,
@@ -373,6 +388,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &interface_is_type::InterfaceIsType,
     &declarations_extra::InterfaceMemberImpliedModifier,
     &naming::INTERFACE_TYPE_PARAMETER_NAME,
+    &java_beans::InvalidJavaBean,
     &invalid_javadoc_position::InvalidJavadocPosition,
     &logging::InvalidLogMessageFormat,
     &metrics::JavaNcss,
@@ -405,6 +421,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &junit::JUnitUseExpected,
     &loops::LabeledStatement,
     &sizes::LambdaBodyLength,
+    &method_references::LambdaCanBeMethodReference,
     &naming::LAMBDA_PARAMETER_NAME,
     &braces::LeftCurly,
     &line_ending::LineEnding,
@@ -412,6 +429,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &names::LinguisticNaming,
     &comparisons::LiteralsFirstInComparisons,
     &naming::LOCAL_FINAL_VARIABLE_NAME,
+    &ejb::LocalHomeNaming,
+    &ejb::LocalInterfaceNaming,
     &unused::LocalVariableCouldBeFinal,
     &local_variables::LocalVariableDeclarationShouldBeAtStartOfBlock,
     &naming::LOCAL_VARIABLE_NAME,
@@ -420,6 +439,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &names::LongVariable,
     &jdk_usage::LooseCoupling,
     &magic_number::MagicNumber,
+    &ejb::BeanNaming,
     &naming::MEMBER_NAME,
     &unused::MethodArgumentCouldBeFinal,
     &sizes::MethodCount,
@@ -439,6 +459,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &switch_style::MissingNullCaseInSwitch,
     &missing_override::MissingOverride,
     &record_accessors::MissingOverrideOnRecordAccessor,
+    &missing_override::MissingOverridePmd,
     &jdk_usage::MissingSerialVersionUid,
     &class_design::MissingStaticMethodInNonInstantiatableClass,
     &missing_switch_default::MissingSwitchDefault,
@@ -473,6 +494,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::NonCaseLabelInSwitch,
     &javadoc_tags::NonEmptyAtclauseDescription,
     &non_exhaustive_switch::NonExhaustiveSwitch,
+    &serialization::NonSerializableClass,
     &class_design::NonStaticInitializer,
     &class_design::NonThreadSafeSingleton,
     &metrics::NPathComplexity,
@@ -506,6 +528,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &naming::PATTERN_VARIABLE_NAME,
     &javadoc_inline_tags::PreferCodeOrSnippetJavadocInlineTag,
     &javadoc_inline_tags::PreferLiteralJavadocInlineTag,
+    &early_declarations::PrematureDeclaration,
     &exceptions::PreserveStackTrace,
     &jdk_usage::PrimitiveWrapperInstantiation,
     &clone_finalize::ProperCloneImplementation,
@@ -527,6 +550,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &regexp_singleline::RegexpSingleline,
     &regexp_singleline::RegexpSinglelineJava,
     &platform_defaults::RelianceOnDefaultCharset,
+    &ejb::RemoteInterfaceNaming,
+    &ejb::RemoteHomeNaming,
     &collections::ReplaceEnumerationWithIterator,
     &jdk_usage::ReplaceHashtableWithMap,
     &jdk_usage::ReplaceJavaUtilCalendar,
@@ -557,6 +582,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &whitespace::SingleSpaceSeparator,
     &class_design::SingletonClassReturningNewInstance,
     &assigned_values::SingularField,
+    &ejb::StaticEjbField,
     &naming::STATIC_VARIABLE_NAME,
     &strings::StringBufferInstantiationWithChar,
     &strings::StringInstantiation,
@@ -589,6 +615,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &uncommented_empty::UncommentedEmptyMethodBody,
     &declarations_extra::UncommentedMain,
     &operators::UnconditionalIfStatement,
+    &test_assertions::AssertionsShouldIncludeMessage,
     &junit::UnitTestContainsTooManyAsserts,
     &junit::UnitTestShouldIncludeAssert,
     &junit::UnitTestShouldUseAfterAnnotation,
@@ -605,6 +632,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unnecessary_qualifier::UnnecessaryFullyQualifiedName,
     &qualified_types::UnnecessaryFullyQualifiedType,
     &unnecessary_import::UnnecessaryImport,
+    &class_design::UnnecessaryInterfaceDeclaration,
     &unnecessary_modifier::UnnecessaryModifier,
     &patterns::UnnecessaryNullCheckWithInstanceOf,
     &unnecessary_parentheses::UnnecessaryParentheses,
@@ -629,6 +657,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unused::UnusedPrivateField,
     &private_fields::UnusedPrivateFieldCheckstyle,
     &unused::UnusedPrivateMethod,
+    &risky_calls::UnusedReturnValue,
     &unnamed_resource::UnusedTryResourceShouldBeUnnamed,
     &upper_ell::UpperEll,
     &loops::UseArraysAsList,
@@ -641,6 +670,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &strings::UseEqualsToCompareStrings,
     &local_variables::UseExplicitTypes,
     &strings::UseIndexOfChar,
+    &risky_calls::UseIoStreamsWithFileItem,
     &platform_defaults::UseLocaleWithCaseConversions,
     &jdk_usage::UseNotifyAllInsteadOfNotify,
     &jdk_usage::UseProperClassLoader,
@@ -657,6 +687,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &strings::UselessStringValueOf,
     &loops::VariableCanBeInlined,
     &usage_distance::VariableDeclarationUsageDistance,
+    &early_declarations::VariableDeclarationUsageDistancePmd,
     &visibility_modifier::VisibilityModifier,
     &switch_style::WhenShouldBeUsed,
     &loops::WhileLoopWithLiteralBoolean,

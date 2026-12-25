@@ -9,6 +9,7 @@ use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_t
 
 use super::jdk_usage::{declared_here, is_a, var_type};
 use super::needless::is_jdk_class;
+use crate::types::{Method, Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// The class a call without a receiver, or on `this` or `super`, is made
@@ -658,6 +659,226 @@ impl Rule for UnusedNullCheckInEquals {
                 &format!("`{name}` was checked for null: call `equals` on it"),
                 out,
             );
+        }
+    }
+}
+
+// --- UseIOStreamsWithApacheCommonsFileItem ----------------------------------
+
+/// `FileItem.get()` and `getString()` read an uploaded file into memory,
+/// however large it is.
+pub(crate) struct UseIoStreamsWithFileItem;
+
+static FILE_ITEM_META: RuleMeta = RuleMeta::new(
+    "use-io-streams-with-apache-commons-file-item",
+    "uploaded files should be read as a stream, not into memory",
+)
+.pmd("performance", "UseIOStreamsWithApacheCommonsFileItem")
+.opt_in();
+
+impl Rule for UseIoStreamsWithFileItem {
+    fn meta(&self) -> &'static RuleMeta {
+        &FILE_ITEM_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some((name, _)) = ast::call(node) else {
+            return;
+        };
+        if !matches!(name.text(), "get" | "getString") {
+            return;
+        }
+        let Some(receiver) = ast::receiver(node) else {
+            return;
+        };
+        let types = ctx.types();
+        if types.is_a(
+            &types.of(&receiver),
+            "org.apache.commons.fileupload.FileItem",
+        ) {
+            out.push(Diagnostic::new(
+                &FILE_ITEM_META,
+                node.text_range(),
+                format!(
+                    "`{}` reads the whole file into memory; use `getInputStream`",
+                    name.text()
+                ),
+            ));
+        }
+    }
+}
+
+/// `name.trim();` does nothing: `trim` returns a new string. The result of
+/// a method without a side effect is all there is to it, and that of a
+/// method like `InputStream.read` says how far it got.
+pub(crate) struct UnusedReturnValue;
+
+static UNUSED_RETURN_VALUE_META: RuleMeta = RuleMeta::new(
+    "unused-return-value",
+    "the result of a method that is called for its result should be used",
+)
+.pmd("errorprone", "UnusedReturnValue")
+.opt_in();
+
+/// Classes whose objects never change, or that are used up by a call, so
+/// that all their methods are called for the result.
+const PURE_CLASSES: &[&str] = &[
+    "java.lang.String",
+    "java.math.BigDecimal",
+    "java.math.BigInteger",
+    "java.time.Duration",
+    "java.time.Period",
+    "java.util.stream.BaseStream",
+];
+
+/// Methods that are called for their result, in any class that has them
+/// from the one named: the class, the name, and the number of arguments.
+const PURE_METHODS: &[(&str, &str, usize)] = &[
+    ("java.lang.Comparable", "compareTo", 1),
+    ("java.lang.Iterable", "iterator", 0),
+    ("java.util.Collection", "contains", 1),
+    ("java.util.Collection", "size", 0),
+    ("java.util.List", "get", 1),
+    ("java.util.Map", "get", 1),
+];
+
+/// Whether a method has the name of one that looks something up.
+fn has_getter_name(name: &str) -> bool {
+    ["get", "is"].iter().any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_uppercase()))
+    })
+}
+
+/// Whether a method of the JDK is a getter by its name. Those of the
+/// network and of files do more than to look something up.
+fn is_jdk_getter(method: &Method) -> bool {
+    let name = &*method.name;
+    has_getter_name(name)
+        && method.owner.starts_with("java.")
+        && !["java.net.", "java.nio."]
+            .iter()
+            .any(|package| method.owner.starts_with(package))
+        // `getAndIncrement` and its like, and what moves a stream on.
+        && !name.starts_with("getAnd")
+        && name != "getNextEntry"
+}
+
+/// Whether a method declared in the file has to have its result used, going
+/// by its annotations and those of its class.
+fn asks_to_be_checked(method: &SyntaxNode) -> bool {
+    let asks = |node: &SyntaxNode| ast::has_annotation(node, "CheckReturnValue");
+    asks(method)
+        || !ast::has_annotation(method, "CanIgnoreReturnValue")
+            && ast::owner(method).is_some_and(|class| asks(&class))
+}
+
+/// The type a call is made on: for one without a receiver, the class that
+/// declares the method.
+fn called_on(types: &Types, call: &SyntaxNode, method: &Method) -> Type {
+    match ast::receiver(call) {
+        Some(receiver) => types
+            .class_named(&receiver)
+            .unwrap_or_else(|| types.of(&receiver)),
+        None => Type::class(&method.owner),
+    }
+}
+
+/// Whether a method of the JDK does nothing but to give a result.
+fn is_pure(types: &Types, on: &Type, method: &Method, args: usize) -> bool {
+    let name = &*method.name;
+    match (name, args) {
+        ("toString" | "hashCode", 0) => return true,
+        ("equals", 1) => {
+            return method
+                .params
+                .first()
+                .is_some_and(|param| param.erased().is_class("java.lang.Object"));
+        }
+        _ => {}
+    }
+    PURE_CLASSES.iter().any(|class| types.is_a(on, class))
+        // The time does not change what is made from it.
+        || !method.is_static && types.is_a(on, "java.time.temporal.Temporal")
+        || PURE_METHODS.iter().any(|(class, pure, count)| {
+            name == *pure && args == *count && types.is_a(on, class)
+        })
+}
+
+/// Whether a method of a stream says how much of what it was asked for it
+/// did, which may be less.
+fn does_some(types: &Types, on: &Type, method: &Method) -> bool {
+    let long = Type::Primitive("long");
+    let is_partial = match &*method.name {
+        "read" => !method.params.is_empty(),
+        "skip" => method.params[..] == [long],
+        _ => false,
+    };
+    is_partial && types.is_a(on, "java.io.InputStream")
+}
+
+/// Whether a call has no effect, as far as its name and the JDK tell: what
+/// has the name of a getter is taken to be one.
+pub(super) fn is_pure_call(types: &Types, call: &SyntaxNode) -> bool {
+    let Some((name, list)) = ast::call(call) else {
+        return false;
+    };
+    let args = ast::arguments(&list).len();
+    args == 0 && has_getter_name(name.text())
+        || types.resolve(call, false).is_some_and(|found| {
+            let on = called_on(types, call, &found.method);
+            is_pure(types, &on, &found.method, args)
+        })
+}
+
+impl Rule for UnusedReturnValue {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNUSED_RETURN_VALUE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EXPR_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // `case 1 -> size();` may be an expression.
+        if node
+            .parent()
+            .is_some_and(|parent| parent.kind() == SWITCH_RULE)
+        {
+            return;
+        }
+        let Some(call) = node
+            .children()
+            .next()
+            .map(|expr| ast::unparenthesized(&expr))
+        else {
+            return;
+        };
+        let Some((name, list)) = ast::call(&call) else {
+            return;
+        };
+        let types = ctx.types();
+        let Some(found) = types.resolve(&call, false) else {
+            return;
+        };
+        let method = &found.method;
+        let on = called_on(types, &call, method);
+        let args = ast::arguments(&list).len();
+        let is_for_result = method.node.as_ref().is_some_and(asks_to_be_checked)
+            || is_pure(types, &on, method, args)
+            || args == 0 && is_jdk_getter(method)
+            || does_some(types, &on, method);
+        if method.returns != Type::Primitive("void") && is_for_result {
+            out.push(Diagnostic::new(
+                &UNUSED_RETURN_VALUE_META,
+                call.text_range(),
+                format!("the result of `{}()` is not used", name.text()),
+            ));
         }
     }
 }

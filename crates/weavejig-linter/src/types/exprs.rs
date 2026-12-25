@@ -162,6 +162,58 @@ impl Types {
         }
     }
 
+    /// Whether the compiler knows the value of an expression: a literal, a
+    /// `final` variable that is given one where it is declared, or what is
+    /// computed from these.
+    pub(crate) fn is_constant(&self, expr: &SyntaxNode) -> bool {
+        self.is_constant_within(expr, 0)
+    }
+
+    fn is_constant_within(&self, expr: &SyntaxNode, depth: usize) -> bool {
+        let expr = ast::unparenthesized(expr);
+        let is_plain = |ty: &Type| ty.is_primitive() || ty.is_string();
+        match expr.kind() {
+            _ if depth > 20 => false,
+            LITERAL => !ast::is_literal(&expr, NULL_KW),
+            CAST_EXPR => {
+                ast::declared_type(&expr).is_some_and(|ty| is_plain(&self.written(&ty)))
+                    && expr
+                        .children()
+                        .last()
+                        .is_some_and(|value| self.is_constant_within(&value, depth + 1))
+            }
+            PREFIX_EXPR if matches!(&*ast::operator(&expr), "++" | "--") => false,
+            BINARY_EXPR | PREFIX_EXPR | CONDITIONAL_EXPR => expr
+                .children()
+                .all(|operand| self.is_constant_within(&operand, depth + 1)),
+            NAME_EXPR | FIELD_ACCESS => {
+                let is_on_class = expr.kind() == NAME_EXPR
+                    || ast::receiver(&expr)
+                        .is_some_and(|receiver| self.class_named(&receiver).is_some());
+                if !is_on_class {
+                    return false;
+                }
+                let Some(variable) = self.referenced(&expr) else {
+                    return false;
+                };
+                let Some(declarator) = variable.node else {
+                    // The static fields of the JDK are.
+                    return is_plain(&variable.ty);
+                };
+                let is_final = declarator.kind() == VARIABLE_DECLARATOR
+                    && declarator.parent().is_some_and(|declaration| {
+                        ast::has_modifier(&declaration, FINAL_KW)
+                            || ast::owner(&declaration).is_some_and(|ty| ast::is_interface(&ty))
+                    });
+                is_final
+                    && is_plain(&variable.ty)
+                    && crate::flow::initializer(&declarator)
+                        .is_some_and(|value| self.is_constant_within(&value, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
     fn field_access(&self, expr: &SyntaxNode) -> Type {
         self.referenced(expr)
             .map_or(Type::Unknown, |variable| variable.ty)

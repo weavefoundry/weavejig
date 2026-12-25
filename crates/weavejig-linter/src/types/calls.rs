@@ -357,24 +357,42 @@ impl Types {
             return false;
         }
         let name = ast::name_text(method);
+        // Type parameters of the methods' own may have any name.
+        let erased = |params: &[Type], vars: &[(Rc<str>, Type)]| -> Vec<Type> {
+            let bound = |part: &Type| match part {
+                Type::Var(name) | Type::Infer(name) => vars
+                    .iter()
+                    .find(|(var, _)| var == name)
+                    .map(|(_, bound)| bound.clone()),
+                _ => None,
+            };
+            params
+                .iter()
+                .map(|param| param.map(&bound).erased())
+                .collect()
+        };
         let params: Vec<Type> = ast::params(method)
             .iter()
-            .map(|param| self.variable_type(param).erased())
+            .map(|param| self.variable_type(param))
             .collect();
+        let params = erased(&params, &self.declared_vars(method));
         let hierarchy = self.hierarchy(&self.declared_by(&class));
         let object = Type::object();
+        // An interface has only the public methods of `Object`.
+        let is_out_of_reach = |other: &Method| {
+            ast::is_interface(&class)
+                && &*other.owner == "java.lang.Object"
+                && matches!(&*name, "clone" | "finalize")
+        };
         let inherited = hierarchy.iter().skip(1).chain([&object]);
         inherited
             .flat_map(|ty| self.own_methods(ty, Some(&name)))
             .any(|other| {
                 !other.is_static
+                    && !is_out_of_reach(&other)
                     && !(other.node.as_ref())
                         .is_some_and(|node| ast::has_modifier(node, PRIVATE_KW))
-                    && other
-                        .params
-                        .iter()
-                        .map(Type::erased)
-                        .eq(params.iter().cloned())
+                    && erased(&other.params, &other.vars) == params
             })
     }
 

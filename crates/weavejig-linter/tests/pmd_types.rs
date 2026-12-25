@@ -453,6 +453,386 @@ class C {
     assert_eq!(with_threshold(4), 0);
 }
 
+/// Like [`lines`], with options.
+fn lines_with(rule: &str, options: &[(&str, RawValue)], text: &str) -> Vec<u32> {
+    let index = LineIndex::new(text);
+    lint(text, &rules(rule, options))
+        .iter()
+        .map(|d| index.line_col(text, d.range.start()).line)
+        .collect()
+}
+
+fn list(items: &[&str]) -> RawValue {
+    RawValue::List(items.iter().map(ToString::to_string).collect())
+}
+
+#[test]
+fn threads_in_applications() {
+    let text = "\
+import java.util.concurrent.*;
+class C {
+  Runnable a() { return () -> { }; }
+  void b() { new Thread(a()).start(); }
+  ExecutorService c = Executors.newCachedThreadPool();
+  ClassLoader d() { return Thread.currentThread().getContextClassLoader(); }
+  String e() { return Thread.currentThread().getName(); }
+  void f(Unknown thread) { thread.start(); }
+}
+";
+    assert_eq!(lines("do-not-use-threads", text), [4, 5, 7]);
+}
+
+#[test]
+fn names_of_enterprise_beans() {
+    let text = "\
+import jakarta.ejb.*;
+interface Cart extends EJBObject { }
+interface CartRemote extends EJBLocalHome { }
+class Shop implements SessionBean { static int count; static final int MAX = 1; }
+class ShopBean implements SessionBean { }
+";
+    let rules = [
+        ("remote-interface-naming-convention", vec![]),
+        ("local-home-naming-convention", vec![3]),
+        ("mdb-and-session-bean-naming-convention", vec![4]),
+        ("static-ejb-field-should-be-final", vec![4]),
+    ];
+    for (rule, expected) in rules {
+        assert_eq!(lines(rule, text), expected, "{rule}");
+    }
+}
+
+#[test]
+fn messages_of_assertions() {
+    let text = "\
+import static org.junit.Assert.*;
+import org.junit.jupiter.api.Assertions;
+class CTest {
+  void a(int x) {
+    assertEquals(1, x);
+    assertEquals(\"x\", 1, x);
+    assertTrue(x > 1);
+    Assertions.assertEquals(1, x);
+    Assertions.assertEquals(1, x, \"x\");
+    assertUnknown(x);
+  }
+  void b(int x) {
+    assertEquals(x, 1);
+    assertEquals(x, x);
+    assertEquals(\"x\", x, 1);
+    Assertions.assertEquals(x, 1);
+    Assertions.assertEquals(1, x);
+  }
+}
+";
+    let rule = "unit-test-assertions-should-include-message";
+    assert_eq!(lines(rule, text), [5, 7, 8, 13, 14, 16, 17]);
+    assert_eq!(lines("assert-equals-argument-order", text), [13, 15, 16]);
+}
+
+#[test]
+fn signatures_and_supertypes() {
+    let text = "\
+import java.util.*;
+class C extends ArrayList<String> implements List<String>, Runnable {
+  public void run() { }
+  void a() throws IllegalStateException, java.io.IOException { }
+  void b() throws Unknown, Mine { }
+  static class Mine extends RuntimeException { }
+  @Override public int size() { return 0; }
+  public boolean equals(Object other) { return true; }
+  public boolean equals(C other) { return true; }
+}
+class D extends Unknown { public void run() { } }
+";
+    let rule = "avoid-unchecked-exceptions-in-signatures";
+    assert_eq!(lines(rule, text), [4, 5]);
+    assert_eq!(lines("unnecessary-interface-declaration", text), [2]);
+    let rule = "missing-override-pmd";
+    assert_eq!(lines(rule, text), [3, 8]);
+    let fixed = fixed(rule, text);
+    assert!(
+        fixed.contains("  @Override\n  public void run() { }"),
+        "{fixed}"
+    );
+}
+
+#[test]
+fn fields_that_are_not_serializable() {
+    let text = "\
+import java.io.*;
+class C implements Serializable {
+  Thread a;
+  transient Thread b;
+  static Thread c;
+  String d;
+  Unknown e;
+  java.util.List<String> f;
+}
+class D { Thread a; }
+";
+    let rule = "non-serializable-class";
+    assert_eq!(lines(rule, text), [3]);
+}
+
+#[test]
+fn references_that_are_compared() {
+    let text = "\
+class C {
+  enum E { A }
+  boolean a(String s, String t) { return s == t; }
+  boolean b(Object s) { return s == null; }
+  public boolean equals(Object s) { return s == this; }
+  boolean c(E e, int i) { return e == E.A && i == 1; }
+  boolean d(Class<?> k) { return k == C.class; }
+  boolean e(Thread t, Thread u) { return t != u; }
+  boolean f(Unknown t, Unknown u) { return t != u; }
+}
+";
+    let rule = "compare-objects-with-equals";
+    assert_eq!(lines(rule, text), [3, 8]);
+    let options = [(
+        "types-that-compare-by-reference",
+        list(&["java.lang.Thread"]),
+    )];
+    assert_eq!(lines_with(rule, &options, text), [3]);
+}
+
+#[test]
+fn arguments_that_do_not_fit() {
+    let text = "\
+import java.util.*;
+class C {
+  void a(Object... o) { }
+  void b(String[] s, int[] i) { a(s); a((Object[]) s); a((Object) s); a(i); a(s, s); }
+  boolean c(List<String> l, Map<Long, String> m) { return l.contains(1) || m.get(1) == null; }
+  boolean d(List<String> l, Map<Long, String> m) { return l.contains(\"\") || m.get(1L) == null; }
+  boolean e(List<Unknown> l, List r) { return l.contains(1) || r.contains(1); }
+}
+";
+    let rule = "confusing-argument-to-varargs-method";
+    assert_eq!(lines(rule, text), [4]);
+    assert_eq!(lines("collection-type-mismatch", text), [5, 5]);
+}
+
+#[test]
+fn lambdas_that_call_a_method() {
+    let text = "\
+import java.util.function.*;
+class C {
+  Function<String, Integer> a = s -> s.length();
+  Function<String, String> b = s -> { return s.trim(); };
+  Function<String, Integer> c = s -> Integer.valueOf(s);
+  Function<String, String> d = s -> own(s);
+  Supplier<String> e = () -> toString();
+  Function<String, String> f = s -> s.concat(s);
+  Function<String, String> g = s -> new C().own(s);
+  Function<String, String> h = (String s) -> s.trim();
+  Function<String, String> i = s -> other.own(s);
+  Function<String, String> j = s -> /* why */ own(s);
+  Function<String, String> k = s -> other().own(s);
+  Function<String, String> l = s -> unknown(s);
+  C other;
+  C other() { return this; }
+  String own(String s) { return s; }
+}
+";
+    let rule = "lambda-can-be-method-reference";
+    assert_eq!(lines(rule, text), [3, 4, 5, 6, 7, 10, 11, 12]);
+    let options = [
+        ("ignore-if-may-npe", RawValue::Bool(true)),
+        ("ignore-if-receiver-is-method", RawValue::Bool(false)),
+    ];
+    assert_eq!(lines_with(rule, &options, text), [3, 4, 5, 6, 7, 10, 12]);
+    let options = [("ignore-if-receiver-is-method", RawValue::Bool(false))];
+    assert_eq!(
+        lines_with(rule, &options, text),
+        [3, 4, 5, 6, 7, 10, 11, 12, 13]
+    );
+
+    let fixed = fixed(rule, text);
+    for (line, name) in [
+        ("a = String::length;", "a parameter"),
+        ("b = String::trim;", "a block"),
+        ("d = this::own;", "a method of the class"),
+        ("e = this::toString;", "no parameters"),
+        // `valueOf` has overloads.
+        ("c = s -> Integer.valueOf(s);", "overloads"),
+        ("h = (String s) -> s.trim();", "a declared type"),
+        // `other` is read when the lambda runs.
+        ("i = s -> other.own(s);", "a field"),
+        ("j = s -> /* why */ own(s);", "a comment"),
+    ] {
+        assert!(fixed.contains(line), "{name}: {fixed}");
+    }
+}
+
+#[test]
+fn lambdas_whose_reference_would_be_ambiguous() {
+    // `Integer::toString` is both `toString()` and `toString(int)`; a class
+    // of the same name hides `String`; the method is of the class around.
+    let text = "\
+import java.util.function.*;
+class C {
+  Function<Integer, String> a = i -> i.toString();
+  static class String { }
+  Function<java.lang.String, Integer> b = s -> s.length();
+  class In { Supplier<Object> c = () -> make(); }
+  Object make() { return null; }
+  Function<Object, Class<?>> d = o -> o.getClass();
+}
+";
+    let rule = "lambda-can-be-method-reference";
+    assert_eq!(lines(rule, text), [3, 5, 6, 8]);
+    assert_eq!(fixed(rule, text), text);
+}
+
+#[test]
+fn exceptions_caught_where_they_are_thrown() {
+    let text = "\
+import java.io.*;
+class C {
+  void a() { try { throw new FileNotFoundException(); } catch (IOException e) { log(e); } }
+  void b() throws Exception { try { throw new IOException(); } catch (IOException e) { throw e; } }
+  void c() throws Exception { try { throw new Exception(); } catch (IOException e) { log(e); } }
+  void d() { try { run(() -> { throw new IllegalStateException(); }); } catch (RuntimeException e) { log(e); } }
+  void e() throws Exception { try { run(null); } catch (RuntimeException e) { throw new Exception(e); } catch (Exception e) { log(e); } }
+}
+";
+    assert_eq!(lines("exception-as-flow-control", text), [3]);
+}
+
+#[test]
+fn results_that_are_not_used() {
+    let text = "\
+import java.io.*;
+import java.util.*;
+class C {
+  void a(String s, List<String> l, InputStream in, byte[] b) throws IOException {
+    s.trim();
+    l.add(s);
+    l.size();
+    in.read();
+    in.read(b);
+    in.skip(1);
+    l.forEach(x -> x.trim());
+    unknown.trim();
+    checked();
+    getX();
+    toString();
+    l.stream().map(x -> x);
+  }
+  @CheckReturnValue int checked() { return 1; }
+  int getX() { return 1; }
+}
+";
+    let rule = "unused-return-value";
+    assert_eq!(lines(rule, text), [5, 7, 9, 10, 13, 15, 16]);
+}
+
+#[test]
+fn beans() {
+    let text = "\
+package shop;
+class Item {
+  private String name;
+  private boolean sold;
+  private final int id = 1;
+  private transient int cache;
+  static int count;
+  private int a, b;
+  Item(int b) { }
+  public Object getName() { return name; }
+  public void setName(String name) { }
+  public boolean getSold() { return sold; }
+  public void setSold(boolean sold) { }
+  public int getId() { return id; }
+  public int getA() { return a; }
+  public void setA(int a) { }
+}
+@lombok.Data class Order { private String name; }
+interface Sold { int LIMIT = 1; }
+";
+    let rule = "invalid-java-bean";
+    assert_eq!(lines(rule, text), [0; 0]);
+    let options = [("packages", list(&["shop"]))];
+    assert_eq!(lines_with(rule, &options, text), [2, 8, 10, 12]);
+    let options = [
+        ("packages", list(&["shop"])),
+        ("ensure-serialization", RawValue::Bool(true)),
+    ];
+    assert_eq!(lines_with(rule, &options, text), [2, 2, 8, 10, 12, 18]);
+    let options = [("packages", list(&["shop.order"]))];
+    assert_eq!(lines_with(rule, &options, text), [0; 0]);
+}
+
+#[test]
+fn declarations_before_their_time() {
+    let text = "\
+class C {
+  int f;
+  int a(int p) { int x = 1; if (p > 1) return 2; return x; }
+  int b(int p) { int x = 1; if (p > x) return 2; return x; }
+  int c(int p) { int x = make(); if (p > 1) return 2; return x; }
+  int d(int p) { int x = f; f = 2; if (p > 1) return 2; return x; }
+  int e(int p) { int x = f; for (int i = 0; i < p; i++) if (i > 3) throw new Error(); return x; }
+  int g(int p) { int x = 1; run(() -> { return; }); return x; }
+  int make() { return f++; }
+  void run(Runnable r) { }
+}
+";
+    assert_eq!(lines("premature-declaration", text), [3, 7]);
+}
+
+#[test]
+fn distances_as_pmd_counts() {
+    let text = "\
+class C {
+  void a() { int x = 1; b(); b(); b(); use(x); }
+  void b() { final int x = 1; b(); b(); b(); use(x); }
+  void c() { long x = System.nanoTime(); b(); b(); b(); use(x); }
+  void d() { int x = 1; int y = 1; int z = 1; int w = 1; use(x); }
+  void e() { int x = 1; b(); b(); b(); x = 2; }
+  void use(long x) { }
+}
+";
+    let rule = "variable-declaration-usage-distance-pmd";
+    assert_eq!(lines(rule, text), [0; 0]);
+    let options = [("max-distance", RawValue::Int(3))];
+    assert_eq!(lines_with(rule, &options, text), [2]);
+}
+
+#[test]
+fn resources() {
+    let text = "\
+import java.io.*;
+import javax.servlet.http.HttpServletRequest;
+class C {
+  void a() throws IOException { InputStream in = open(); in.close(); }
+  void b() throws IOException { InputStream in = open(); try { in.read(); } finally { in.close(); } }
+  void c() throws IOException { try (InputStream in = open()) { in.read(); } }
+  InputStream d() throws IOException { InputStream in = open(); return new BufferedInputStream(in); }
+  void e(InputStream p) { InputStream in = new BufferedInputStream(p); }
+  void f() { StringWriter w = new StringWriter(); PrintWriter p = new PrintWriter(w); }
+  void g() throws IOException { try (InputStream in = open()) { Reader r = new InputStreamReader(in); } }
+  void h() throws IOException { InputStream in = open(); try { in = open(); } finally { in.close(); } }
+  void i() throws IOException { InputStream in = open(); try { in.read(); } finally { closeQuietly(in); } }
+  void j(HttpServletRequest r) throws IOException { Reader in = r.getReader(); }
+  void k() { Unknown u = new Unknown(); }
+  void l() { InputStream in = mine(); }
+  InputStream open() { return null; }
+  InputStream mine() { return null; }
+}
+";
+    let rule = "close-resource";
+    assert_eq!(lines(rule, text), [4, 10, 11, 12, 15]);
+    let options = [
+        ("close-targets", list(&["IOUtils.closeQuietly"])),
+        ("allowed-resource-method-patterns", list(&["C#mine()"])),
+    ];
+    assert_eq!(lines_with(rule, &options, text), [4, 10, 11, 13]);
+}
+
 #[test]
 fn casts_of_what_an_unknown_overload_returns() {
     let text = "\
