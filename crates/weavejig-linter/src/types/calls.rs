@@ -772,25 +772,31 @@ impl Types {
                     })
                 })
                 .unwrap_or(first);
+            let others = if unsure {
+                self.others(methods, best, types, args)
+            } else {
+                Vec::new()
+            };
             return Some(Call {
                 method: (*best).clone(),
                 declared: Vec::new(),
                 one_by_one,
-                is_certain: !unsure || !self.has_other(methods, best, types, args),
+                is_certain: others.is_empty(),
+                has_certain_type: others.iter().all(|other| other.returns == best.returns),
             });
         }
         None
     }
 
-    /// Whether a method other than `best` may be the one that `args` select,
+    /// The methods other than `best` that may be the one that `args` select,
     /// once all their types are known.
-    fn has_other(
+    fn others<'a>(
         &self,
-        methods: &[Method],
+        methods: &'a [Method],
         best: &Method,
         types: &[Type],
         args: &[SyntaxNode],
-    ) -> bool {
+    ) -> Vec<&'a Method> {
         let fits = |method: &Method, one_by_one: bool| {
             args.iter()
                 .zip(types)
@@ -801,13 +807,16 @@ impl Types {
                     })
                 })
         };
-        methods.iter().any(|method| {
-            !std::ptr::eq(method, best)
-                && (method.params.len() == args.len() && fits(method, false)
-                    || method.is_varargs
-                        && args.len() + 1 >= method.params.len()
-                        && fits(method, true))
-        })
+        methods
+            .iter()
+            .filter(|method| {
+                !std::ptr::eq(*method, best)
+                    && (method.params.len() == args.len() && fits(method, false)
+                        || method.is_varargs
+                            && args.len() + 1 >= method.params.len()
+                            && fits(method, true))
+            })
+            .collect()
     }
 
     /// The type of an argument; `Unknown` for one that takes its type from
@@ -1072,7 +1081,11 @@ impl Types {
 
     pub(super) fn call_type(&self, call: &SyntaxNode) -> Type {
         if let Some(found) = self.resolve(call, true) {
-            return found.method.returns.upper();
+            return if found.has_certain_type {
+                found.method.returns.upper()
+            } else {
+                Type::Unknown
+            };
         }
         // Whatever the class, that is `Object.toString()`.
         let is_to_string = ast::receiver(call).is_some()

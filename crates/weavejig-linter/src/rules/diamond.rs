@@ -133,7 +133,10 @@ impl Rule for UseDiamondOperator {
             ),
         };
         let diagnostic = Diagnostic::new(&META, range, message);
-        let is_safe = !is_anonymous && is_same_with_diamond(types, node, &ty, args.is_some());
+        let is_safe = !is_anonymous
+            && is_same_with_diamond(types, node, &ty, args.is_some())
+            && !(args.is_none() && may_be_inherited(types, node, &ty))
+            && !has_nested_wildcard(types, node);
         out.push(if is_safe {
             let edit = match &args {
                 Some(args) => Edit::replace(args.text_range(), "<>"),
@@ -181,4 +184,44 @@ fn is_same_with_diamond(types: &Types, new: &SyntaxNode, ty: &Type, has_args: bo
         settled.is_known()
             && child_node(new, ARG_LIST).is_some_and(|args| ast::arguments(&args).is_empty())
     }
+}
+
+/// Whether the name of the class `ty`, as written at `site`, may stand for
+/// another: one that a class around inherits from a file that is not known.
+fn may_be_inherited(types: &Types, site: &SyntaxNode, ty: &Type) -> bool {
+    site.ancestors()
+        .filter(|scope| scope.kind().is_type_decl())
+        .map(|scope| types.class_of(&scope))
+        .take_while(|around| match (around.class_name(), ty.class_name()) {
+            (Some(around), Some(name)) => name.rsplit_once('.').is_none_or(|(of, _)| of != around),
+            _ => true,
+        })
+        .any(|around| {
+            types
+                .hierarchy(&around)
+                .iter()
+                .any(|ty| !types.is_declared(ty))
+        })
+}
+
+/// Whether the constructor takes something like `List<Predicate<? super T>>`
+/// and is given what a call returns. The compiler then has the type
+/// arguments of both to find out at once, and may fail to.
+fn has_nested_wildcard(types: &Types, new: &SyntaxNode) -> bool {
+    let is_wildcard = |ty: &Type| matches!(ty, Type::Extends(_) | Type::Super(_));
+    let is_nested = |ty: &Type| {
+        ty.args()
+            .iter()
+            .any(|arg| arg.args().iter().any(is_wildcard))
+    };
+    let (Some(args), Some(found)) = (child_node(new, ARG_LIST), types.resolve(new, false)) else {
+        return false;
+    };
+    ast::arguments(&args)
+        .iter()
+        .enumerate()
+        .any(|(index, arg)| {
+            ast::unparenthesized(arg).kind() == METHOD_CALL
+                && found.declared_param(index).is_some_and(|ty| is_nested(&ty))
+        })
 }
