@@ -136,13 +136,9 @@ fn is_accessor(method: &SyntaxNode) -> bool {
         .iter()
         .find_map(|prefix| name.strip_prefix(prefix))
         .filter(|rest| rest.starts_with(|first: char| !first.is_lowercase()));
-    field_names(&class).iter().any(|field| {
-        *field == name
-            || property.is_some_and(|property| {
-                let property = property.to_lowercase();
-                property == field.trim_start_matches('_').to_lowercase()
-            })
-    })
+    let property = property.unwrap_or(&name).to_lowercase();
+    let fields = field_names(&class);
+    (fields.iter()).any(|field| property == field.trim_start_matches('_').to_lowercase())
 }
 
 /// The name of a method or constructor, and the option about it.

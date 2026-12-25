@@ -21,6 +21,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`array-is-stored-directly`](#array-is-stored-directly) | PMD ArrayIsStoredDirectly |  |  |
 | [`array-trailing-comma`](#array-trailing-comma) | Checkstyle ArrayTrailingComma |  |  |
 | [`array-type-style`](#array-type-style) | Checkstyle ArrayTypeStyle, PMD CStyleArrayDeclaration | yes | yes |
+| [`assert-statement-in-test`](#assert-statement-in-test) | PMD AssertStatementInTest |  |  |
 | [`assignment-in-operand`](#assignment-in-operand) | PMD AssignmentInOperand |  |  |
 | [`at-least-one-constructor`](#at-least-one-constructor) | PMD AtLeastOneConstructor |  |  |
 | [`atclause-order`](#atclause-order) | Checkstyle AtclauseOrder |  |  |
@@ -68,7 +69,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`boolean-expression-complexity`](#boolean-expression-complexity) | Checkstyle BooleanExpressionComplexity |  |  |
 | [`boolean-get-method-name`](#boolean-get-method-name) | PMD BooleanGetMethodName |  |  |
 | [`broken-null-check`](#broken-null-check) | PMD BrokenNullCheck |  |  |
+| [`call-super-first`](#call-super-first) | PMD CallSuperFirst |  |  |
 | [`call-super-in-constructor`](#call-super-in-constructor) | PMD CallSuperInConstructor |  |  |
+| [`call-super-last`](#call-super-last) | PMD CallSuperLast |  |  |
 | [`catch-parameter-name`](#catch-parameter-name) | Checkstyle CatchParameterName |  |  |
 | [`check-result-set`](#check-result-set) | PMD CheckResultSet |  |  |
 | [`check-skip-result`](#check-skip-result) | PMD CheckSkipResult |  |  |
@@ -215,6 +218,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`literals-first-in-comparisons`](#literals-first-in-comparisons) | PMD LiteralsFirstInComparisons |  |  |
 | [`local-final-variable-name`](#local-final-variable-name) | Checkstyle LocalFinalVariableName | yes |  |
 | [`local-variable-could-be-final`](#local-variable-could-be-final) | PMD LocalVariableCouldBeFinal |  |  |
+| [`local-variable-declaration-should-be-at-start-of-block`](#local-variable-declaration-should-be-at-start-of-block) | PMD LocalVariableDeclarationShouldBeAtStartOfBlock |  |  |
 | [`local-variable-name`](#local-variable-name) | Checkstyle LocalVariableName | yes |  |
 | [`local-variable-naming-conventions`](#local-variable-naming-conventions) | PMD LocalVariableNamingConventions |  |  |
 | [`logic-inversion`](#logic-inversion) | PMD LogicInversion |  |  |
@@ -328,6 +332,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`short-variable`](#short-variable) | PMD ShortVariable |  |  |
 | [`signature-declare-throws-exception`](#signature-declare-throws-exception) | PMD SignatureDeclareThrowsException |  |  |
 | [`simple-date-format-needs-locale`](#simple-date-format-needs-locale) | PMD SimpleDateFormatNeedsLocale |  |  |
+| [`simplifiable-test-assertion`](#simplifiable-test-assertion) | PMD SimplifiableTestAssertion |  |  |
 | [`simplified-ternary`](#simplified-ternary) | PMD SimplifiedTernary |  |  |
 | [`simplify-boolean-expression`](#simplify-boolean-expression) | Checkstyle SimplifyBooleanExpression | yes |  |
 | [`simplify-boolean-expressions`](#simplify-boolean-expressions) | PMD SimplifyBooleanExpressions |  |  |
@@ -409,6 +414,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`use-diamond-operator`](#use-diamond-operator) | PMD UseDiamondOperator |  | yes |
 | [`use-enum-collections`](#use-enum-collections) | PMD UseEnumCollections |  |  |
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
+| [`use-explicit-types`](#use-explicit-types) | PMD UseExplicitTypes |  |  |
 | [`use-index-of-char`](#use-index-of-char) | PMD UseIndexOfChar |  |  |
 | [`use-locale-with-case-conversions`](#use-locale-with-case-conversions) | PMD UseLocaleWithCaseConversions |  |  |
 | [`use-notify-all-instead-of-notify`](#use-notify-all-instead-of-notify) | PMD UseNotifyAllInsteadOfNotify |  |  |
@@ -523,6 +529,10 @@ Array brackets should be on the type, not the variable name.
 | Option | Default | |
 |---|---|---|
 | `java-style` | `true` | whether the brackets belong on the type (`int[] a`); when false, on the name (`int a[]`) |
+
+### assert-statement-in-test
+
+A test should use the assertions of its framework rather than `assert`.
 
 ### assignment-in-operand
 
@@ -803,9 +813,17 @@ A `get` method that returns a boolean should be named `is…`.
 
 A null check should not lead to a use of the value when it is null.
 
+### call-super-first
+
+A method that starts an Android component should call `super` first.
+
 ### call-super-in-constructor
 
 A constructor of a subclass should call `super()` or `this()`.
+
+### call-super-last
+
+A method that ends an Android component should call `super` last.
 
 ### catch-parameter-name
 
@@ -1846,6 +1864,16 @@ Local variables that are assigned once should be `final`.
 |---|---|---|
 | `ignore-for-each-decl` | `false` | leave the variables of for-each loops alone |
 
+### local-variable-declaration-should-be-at-start-of-block
+
+Local variables should be declared at the start of their block, without a value.
+
+| Option | Default | |
+|---|---|---|
+| `sort-by` | `"none"` | the order of the declarations: `none`, `name`, or `type` and then name |
+| `case-sensitive-sorting` | `false` | sort capital letters before small ones |
+| `require-before-this-super` | `true` | declare them before `this(…)` and `super(…)`, as Java 25 allows, rather than after |
+
 ### local-variable-name
 
 Local variables should be named in camel case.
@@ -2640,6 +2668,10 @@ Methods and constructors should not declare `throws Exception`.
 
 A `SimpleDateFormat` should be made with a locale.
 
+### simplifiable-test-assertion
+
+A test should use the assertion that fits what it checks.
+
 ### simplified-ternary
 
 `? :` with a boolean literal for a branch should be `&&` or `||`.
@@ -3116,6 +3148,18 @@ Sets and maps of enum constants should be an `EnumSet` or `EnumMap`.
 ### use-equals-to-compare-strings
 
 Strings should be compared with `equals`, not `==` or `!=`.
+
+### use-explicit-types
+
+A local variable should have its type written out rather than `var`.
+
+| Option | Default | |
+|---|---|---|
+| `allow-literals` | `false` | allow `var` for a variable that is given a literal: `var name = "x";` |
+| `allow-ctors` | `false` | allow `var` for a variable that is given a new object: `var names = new Names();` |
+| `allow-casts` | `false` | allow `var` for a variable that is given a cast: `var name = (String) value;` |
+| `allow-loop-variable` | `false` | allow `var` for the variable of a `for (var name : names)` |
+| `allow-long-type-names` | `0` | allow `var` for a type whose name, type arguments included, has at least this many characters; 0 for none |
 
 ### use-index-of-char
 

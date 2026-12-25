@@ -67,6 +67,7 @@ mod junit;
 mod line_length;
 mod literal_use;
 mod literals;
+mod local_variables;
 mod loops;
 mod magic_number;
 mod member_grouping;
@@ -107,6 +108,7 @@ mod string_literal_equality;
 mod strings;
 mod summary_javadoc;
 mod super_calls;
+mod test_assertions;
 mod text_block_format;
 mod todo_comment;
 mod trailing_comment;
@@ -145,6 +147,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::ArrayIsStoredDirectly,
     &declarations_extra::ArrayTrailingComma,
     &array_type_style::ArrayTypeStyle,
+    &test_assertions::AssertStatementInTest,
     &assignments::AssignmentInOperand,
     &class_design::AtLeastOneConstructor,
     &javadoc_tags::AtclauseOrder,
@@ -192,7 +195,9 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &metrics::BooleanExpressionComplexity,
     &names::BooleanGetMethodName,
     &operators::BrokenNullCheck,
+    &super_calls::CallSuperFirst,
     &class_design::CallSuperInConstructor,
+    &super_calls::CallSuperLast,
     &naming::CATCH_PARAMETER_NAME,
     &risky_calls::CheckResultSet,
     &risky_calls::CheckSkipResult,
@@ -339,6 +344,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &comparisons::LiteralsFirstInComparisons,
     &naming::LOCAL_FINAL_VARIABLE_NAME,
     &unused::LocalVariableCouldBeFinal,
+    &local_variables::LocalVariableDeclarationShouldBeAtStartOfBlock,
     &naming::LOCAL_VARIABLE_NAME,
     &naming_conventions::LocalVariableNamingConventions,
     &operators::LogicInversion,
@@ -452,6 +458,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &names::ShortVariable,
     &exceptions::SignatureDeclareThrowsException,
     &strings::SimpleDateFormatNeedsLocale,
+    &test_assertions::SimplifiableTestAssertion,
     &operators::SimplifiedTernary,
     &simplify_boolean_expression::SimplifyBooleanExpression,
     &simplify_boolean_expression::SimplifyBooleanExpressions,
@@ -533,6 +540,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &diamond::UseDiamondOperator,
     &collections::UseEnumCollections,
     &strings::UseEqualsToCompareStrings,
+    &local_variables::UseExplicitTypes,
     &strings::UseIndexOfChar,
     &platform_defaults::UseLocaleWithCaseConversions,
     &jdk_usage::UseNotifyAllInsteadOfNotify,

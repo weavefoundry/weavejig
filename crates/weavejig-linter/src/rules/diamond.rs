@@ -96,14 +96,27 @@ impl Rule for UseDiamondOperator {
         let types = ctx.types();
         let ty = types.written(&written);
         let count = types.param_count(&ty);
-        if count == 0 || args.is_some() && ty.args().len() != count || !is_inferred(types, node) {
+        // A class of another file has as many as are written.
+        let is_foreign = count == 0 && !types.is_declared(&ty) && args.is_some();
+        if count == 0 && !is_foreign
+            || !is_foreign && args.is_some() && ty.args().len() != count
+            || !is_inferred(types, node)
+        {
             return;
         }
         let is_anonymous = child_node(node, CLASS_BODY).is_some();
         // The methods of an anonymous class are written for the type
         // arguments it has, so they have to come out the same.
-        if is_anonymous && args.is_some() && types.diamond(node).as_ref() != Some(&ty) {
-            return;
+        if is_anonymous && args.is_some() {
+            let is_same = if is_foreign {
+                let wanted = types.target(node);
+                wanted.is_some_and(|wanted| ty.args().iter().all(|arg| wanted.args().contains(arg)))
+            } else {
+                types.diamond(node).as_ref() == Some(&ty)
+            };
+            if !is_same {
+                return;
+            }
         }
         let (range, message) = match &args {
             Some(args) => (
@@ -143,6 +156,9 @@ fn is_same_with_diamond(types: &Types, new: &SyntaxNode, ty: &Type, has_args: bo
     let Some(target) = types.target(new) else {
         return false;
     };
+    if has_args && target == *ty {
+        return true;
+    }
     let is_plain = target.is_known()
         && !target.args().is_empty()
         && target

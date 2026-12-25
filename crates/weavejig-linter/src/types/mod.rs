@@ -631,6 +631,14 @@ impl Types {
         }
     }
 
+    /// A type without type arguments and type parameters.
+    fn erasure(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Array(element) => self.erasure(element).array(),
+            ty => self.bound_of(ty).erased(),
+        }
+    }
+
     fn declared_bound(&self, param: &SyntaxNode) -> Type {
         child_node(param, TYPE_BOUND)
             .and_then(|bound| ast::declared_type(&bound))
@@ -1220,7 +1228,7 @@ fn is_var_type(ty: &SyntaxNode) -> bool {
 }
 
 /// Whether a variable is declared with `var`.
-fn is_var(declaration: &SyntaxNode) -> bool {
+pub(crate) fn is_var(declaration: &SyntaxNode) -> bool {
     ast::declared_type(declaration).is_none_or(|ty| is_var_type(&ty))
 }
 

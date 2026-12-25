@@ -117,6 +117,20 @@ fn covers(types: &Types, covered: &[Type], ty: &Type, depth: usize) -> bool {
             .all(|subclass| covers(types, covered, subclass, depth + 1))
 }
 
+/// Whether a statement gives a value to a `final` variable of its method or
+/// class. The compiler sees that it always does only if there is a
+/// `default`.
+fn assigns_final(types: &Types, statement: &SyntaxNode) -> bool {
+    let assignments = statement
+        .descendants()
+        .filter(|node| node.kind() == ASSIGN_EXPR);
+    assignments
+        .filter_map(|assignment| types.referenced(&assignment.children().next()?)?.node)
+        .filter(|variable| !statement.text_range().contains_range(variable.text_range()))
+        .filter_map(|variable| variable.parent())
+        .any(|declaration| ast::has_modifier(&declaration, FINAL_KW))
+}
+
 impl Rule for ExhaustiveSwitchHasDefault {
     fn meta(&self) -> &'static RuleMeta {
         &HAS_DEFAULT_META
@@ -144,6 +158,9 @@ impl Rule for ExhaustiveSwitchHasDefault {
             return;
         };
         let types = ctx.types();
+        if node.kind() == SWITCH_STMT && assigns_final(types, node) {
+            return;
+        }
         let ty = types.of(&selector);
         let is_exhaustive = match types.enum_constants(&ty) {
             Some(constants) => {

@@ -519,19 +519,45 @@ impl Types {
             return false;
         };
         from.args().len() == to.args().len()
-            && from.args().iter().zip(to.args()).all(|(arg, wanted)| {
-                arg == wanted
-                    || match wanted {
-                        Type::Any => true,
-                        Type::Extends(bound) => self.is_assignable(&arg.clone().bound(), bound),
-                        Type::Super(bound) => match arg {
-                            Type::Super(arg) => self.is_assignable(bound, arg),
-                            Type::Any | Type::Extends(_) => false,
-                            arg => self.is_assignable(bound, arg),
-                        },
-                        _ => false,
-                    }
-            })
+            && (from.args().iter().zip(to.args())).all(|(arg, wanted)| self.contains(wanted, arg))
+    }
+
+    /// Whether all that the type argument `arg` may be, `wanted` may be too.
+    fn contains(&self, wanted: &Type, arg: &Type) -> bool {
+        arg == wanted
+            || match wanted {
+                Type::Any => true,
+                Type::Extends(bound) => self.is_assignable(&arg.clone().upper(), bound),
+                Type::Super(bound) => match arg {
+                    Type::Super(arg) => self.is_assignable(bound, arg),
+                    Type::Any | Type::Extends(_) => false,
+                    arg => self.is_assignable(bound, arg),
+                },
+                _ => false,
+            }
+    }
+
+    /// `wide`, with type arguments that `other`, a subtype, has as well.
+    pub(super) fn with_common_args(&self, wide: &Type, other: &Type) -> Type {
+        let Type::Class(name, args) = wide else {
+            return wide.clone();
+        };
+        let Some(other) = self.as_super(other, name).filter(|_| !args.is_empty()) else {
+            return wide.clone();
+        };
+        if other.args().len() != args.len() {
+            return Type::Class(name.clone(), Vec::new());
+        }
+        let args = args.iter().zip(other.args()).map(|(arg, other)| {
+            if self.contains(arg, other) || !other.is_known() {
+                arg.clone()
+            } else if self.contains(other, arg) || !arg.is_known() {
+                other.clone()
+            } else {
+                Type::Any
+            }
+        });
+        Type::Class(name.clone(), args.collect())
     }
 
     fn find_call(
@@ -609,7 +635,7 @@ impl Types {
         }
         let ty = self.of(&receiver);
         if name == "getClass" && !matches!(ty, Type::Unknown) {
-            let class = Type::Extends(Box::new(ty.erased()));
+            let class = Type::Extends(Box::new(self.erasure(&ty)));
             let mut methods = self.methods(&ty, name);
             for method in &mut methods {
                 method.returns = Type::Class("java.lang.Class".into(), vec![class.clone()]);
@@ -984,7 +1010,15 @@ impl Types {
                     }
                 }
                 for (param, arg) in params.iter().zip(arg.args()) {
-                    self.unify(param, &fill_inferred(arg, &open), inferred);
+                    let arg = fill_inferred(arg, &open);
+                    match param {
+                        // The type parameter is some type, which only this
+                        // much is known about.
+                        Type::Infer(name) if arg != arg.clone().bound() => {
+                            inferred.entry(name.clone()).or_insert(arg);
+                        }
+                        _ => self.unify(param, &arg, inferred),
+                    }
                 }
             }
             _ => {}
@@ -995,6 +1029,14 @@ impl Types {
     /// something if `returned` is to be `wanted`.
     pub(crate) fn matched(&self, ty: &Type, returned: &Type, wanted: &Type) -> Type {
         let mut inferred = Inferred::new();
+        // Of what a wildcard allows, it is the bound that is chosen.
+        let wanted = &match wanted {
+            Type::Class(name, args) => {
+                let args = args.iter().map(|arg| arg.clone().bound());
+                Type::Class(name.clone(), args.collect())
+            }
+            other => other.clone(),
+        };
         // What is wanted may be a supertype of what is returned.
         let returned = wanted
             .class_name()
@@ -1005,7 +1047,18 @@ impl Types {
     }
 
     pub(super) fn call_type(&self, call: &SyntaxNode) -> Type {
-        self.resolve(call, true)
-            .map_or(Type::Unknown, |found| found.method.returns.upper())
+        if let Some(found) = self.resolve(call, true) {
+            return found.method.returns.upper();
+        }
+        // Whatever the class, that is `Object.toString()`.
+        let is_to_string = ast::receiver(call).is_some()
+            && ast::call(call).is_some_and(|(name, args)| {
+                name.text() == "toString" && ast::arguments(&args).is_empty()
+            });
+        if is_to_string {
+            Type::string()
+        } else {
+            Type::Unknown
+        }
     }
 }
