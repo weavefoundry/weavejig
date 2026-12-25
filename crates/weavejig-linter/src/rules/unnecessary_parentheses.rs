@@ -343,6 +343,10 @@ impl Rule for UnnecessaryParentheses {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         match node.kind() {
             PAREN_EXPR => {
@@ -365,11 +369,7 @@ impl Rule for UnnecessaryParentheses {
                     // A call is not a name here: see below.
                     let named = matches!(shape(&innermost), Shape::Name | Shape::Literal)
                         && innermost.kind() != METHOD_CALL;
-                    if named
-                        && tokens(&inner_pair, &innermost, &inner)
-                            .0
-                            .is_some_and(&wants)
-                    {
+                    if named && tokens(&inner_pair, &innermost, &inner).0.is_some_and(wants) {
                         slot = None;
                     }
                 }

@@ -3,11 +3,12 @@
 //! declaration does not deliver.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node, first_token,
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node,
+    first_token,
 };
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Where a diagnostic about a declaration goes: its name.
 fn name_range(node: &SyntaxNode) -> TextRange {
@@ -85,6 +86,10 @@ impl Rule for ShortVariable {
         &SHORT_VARIABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Loop variables, lambda parameters and caught exceptions live for
         // a few lines, where a short name is the custom.
@@ -136,6 +141,10 @@ impl Rule for LongVariable {
         &LONG_VARIABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if variable(node).is_none() {
             return;
@@ -175,10 +184,11 @@ impl Rule for ShortMethodName {
         &SHORT_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let Some(name) = ast::name(node) else {
             return;
         };
@@ -215,10 +225,11 @@ impl Rule for ShortClassName {
         &SHORT_CLASS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let Some(name) = ast::name(node) else {
             return;
         };
@@ -250,6 +261,10 @@ static DOLLAR_META: RuleMeta = RuleMeta::new("avoid-dollar-signs", "names should
 impl Rule for AvoidDollarSigns {
     fn meta(&self) -> &'static RuleMeta {
         &DOLLAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -287,6 +302,10 @@ impl Rule for NoPackage {
         &NO_PACKAGE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Once for a file: at its first type.
         let first_type = ctx
@@ -298,6 +317,41 @@ impl Rule for NoPackage {
                 &NO_PACKAGE_META,
                 name_range(node),
                 format!("`{}` is in the unnamed package", ast::name_text(node)),
+            ));
+        }
+    }
+}
+
+// --- Upper case in a package name -----------------------------------------------
+
+/// Package names are all lower case, so that they are not taken for types,
+/// and name the same directories on every file system.
+pub(crate) struct PackageCase;
+
+static PACKAGE_CASE_META: RuleMeta =
+    RuleMeta::new("package-case", "package names should be in lower case")
+        .pmd("codestyle", "PackageCase")
+        .opt_in();
+
+impl Rule for PackageCase {
+    fn meta(&self) -> &'static RuleMeta {
+        &PACKAGE_CASE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PACKAGE_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(name) = child_node(node, NAME) else {
+            return;
+        };
+        let written = ast::compact(&name);
+        if written.contains(char::is_uppercase) {
+            out.push(Diagnostic::new(
+                &PACKAGE_CASE_META,
+                name.text_range(),
+                format!("the package name `{written}` has upper-case letters"),
             ));
         }
     }
@@ -333,8 +387,12 @@ impl Rule for BooleanGetMethodName {
         &BOOLEAN_GET_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::has_annotation(node, "Override") {
+        if ast::has_annotation(node, "Override") {
             return;
         }
         let Some(name) = ast::name(node).filter(|name| name.text().starts_with("get")) else {
@@ -394,10 +452,11 @@ impl Rule for SuspiciousEqualsMethodName {
         &SUSPICIOUS_EQUALS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let Some(name) = ast::name(node) else {
             return;
         };
@@ -440,8 +499,12 @@ impl Rule for SuspiciousHashcodeMethodName {
         &SUSPICIOUS_HASHCODE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || !ast::params(node).is_empty() {
+        if !ast::params(node).is_empty() {
             return;
         }
         let Some(name) = ast::name(node) else {
@@ -479,10 +542,13 @@ impl Rule for MethodWithSameNameAsEnclosingClass {
         &SAME_NAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || !ast::owner(node)
-                .is_some_and(|owner| matches!(owner.kind(), CLASS_DECL | INTERFACE_DECL))
+        if !ast::owner(node)
+            .is_some_and(|owner| matches!(owner.kind(), CLASS_DECL | INTERFACE_DECL))
         {
             return;
         }
@@ -522,6 +588,10 @@ static NATIVE_META: RuleMeta = RuleMeta::new(
 impl Rule for AvoidUsingNativeCode {
     fn meta(&self) -> &'static RuleMeta {
         &NATIVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -685,39 +755,25 @@ const PREDICATES: [&str; 2] = [
 /// file's imports, or a type of this file that extends or implements one.
 /// A value that answers a question may be named as one.
 fn is_predicate(ty: &SyntaxNode, written: &str) -> bool {
-    fn known(root: &SyntaxNode, written: &str, depth: usize) -> bool {
-        // A name that nothing imports is of the file's own package.
-        let own = |predicate: &str| {
-            predicate.rsplit_once('.').is_some_and(|(package, simple)| {
-                written == simple
-                    && ast::package_name(root) == package
-                    && !ast::imports(root).iter().any(|(_, import)| {
-                        !import.is_static && import.simple_name() == Some(simple)
-                    })
-            })
-        };
-        if PREDICATES
-            .iter()
-            .any(|predicate| crate::classes::refers_to(root, written, predicate) || own(predicate))
-        {
-            return true;
-        }
-        let simple = crate::classes::simple_name(written);
-        depth < 4
-            && root
-                .descendants()
-                .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
-                .any(|class| {
-                    class
-                        .children()
-                        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-                        .flat_map(|clause| clause.children().collect::<Vec<_>>())
-                        .filter(|supertype| ast::is_type(supertype.kind()))
-                        .any(|supertype| known(root, &scope::type_text(&supertype), depth + 1))
-                })
-    }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
-    known(&root, written, 0)
+    let names = ast::names(&root);
+    let is_one = |written: &str| {
+        PREDICATES.iter().any(|predicate| {
+            // A name that nothing imports is of the file's own package.
+            let is_own = predicate.rsplit_once('.').is_some_and(|(package, simple)| {
+                written == simple && names.package == package && names.imported(simple).is_none()
+            });
+            is_own || classes::refers_to(&root, written, predicate)
+        })
+    };
+    let above = |node: &SyntaxNode| match node == ty {
+        true => vec![written.to_string()],
+        false => classes::supertypes(node),
+    };
+    classes::lineage(ty, &root, above)
+        .iter()
+        .flat_map(above)
+        .any(|name| is_one(&name))
 }
 
 /// Whether `ty`, the type a method returns, is the type the method is
@@ -787,6 +843,10 @@ impl Rule for LinguisticNaming {
         &LINGUISTIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let options = ctx.options;
         match node.kind() {
@@ -802,7 +862,7 @@ impl Rule for LinguisticNaming {
                     let written = ast::annotation_name(annotation);
                     ignored
                         .iter()
-                        .any(|listed| crate::classes::refers_to(ctx.root, &written, listed))
+                        .any(|listed| classes::refers_to(ctx.root, &written, listed))
                 }) {
                     return;
                 }

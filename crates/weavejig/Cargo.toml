@@ -23,12 +23,15 @@ weavejig-syntax.workspace = true
 
 anyhow.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 globset.workspace = true
 ignore.workspace = true
+mimalloc.workspace = true
 rayon.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 toml.workspace = true
 
 [lints]

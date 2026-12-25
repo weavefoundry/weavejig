@@ -1,10 +1,10 @@
 //! Rules about literals: values written into the code that should not be,
 //! or that do not mean what they seem to.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
 // --- Hard-coded IP addresses --------------------------------------------------
 
@@ -207,41 +207,6 @@ static BIG_DECIMAL_META: RuleMeta = RuleMeta::new(
 .pmd("errorprone", "AvoidDecimalLiteralsInBigDecimalConstructor")
 .opt_in();
 
-/// Whether an expression is evidently a `float` or `double`: a literal, a
-/// variable declared as one, or a constant of `Double` or `Float`.
-fn is_floating(expr: &SyntaxNode) -> bool {
-    let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        PREFIX_EXPR if matches!(ast::operator(&expr).as_str(), "-" | "+") => expr
-            .children()
-            .next()
-            .is_some_and(|operand| is_floating(&operand)),
-        FIELD_ACCESS => ast::receiver(&expr).is_some_and(|receiver| {
-            matches!(ast::compact(&receiver).as_str(), "Double" | "Float")
-                && ast::tokens(&expr)
-                    .filter(|token| token.kind() == IDENT)
-                    .last()
-                    .is_some_and(|name| {
-                        matches!(
-                            name.text(),
-                            "MAX_VALUE"
-                                | "MIN_VALUE"
-                                | "MIN_NORMAL"
-                                | "NaN"
-                                | "POSITIVE_INFINITY"
-                                | "NEGATIVE_INFINITY"
-                        )
-                    })
-        }),
-        _ => scope::evident_type(&expr).is_some_and(|ty| {
-            matches!(
-                ty.as_str(),
-                "double" | "float" | "Double" | "Float" | "java.lang.Double" | "java.lang.Float"
-            )
-        }),
-    }
-}
-
 /// The first token of a node: where a diagnostic about all of it starts.
 fn first_range(node: &SyntaxNode) -> weavejig_syntax::TextRange {
     weavejig_syntax::first_token(node).map_or(node.text_range(), |token| token.text_range())
@@ -252,7 +217,11 @@ impl Rule for AvoidDecimalLiteralsInBigDecimalConstructor {
         &BIG_DECIMAL_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(ty) = classes::instantiated(node) else {
             return;
         };
@@ -268,7 +237,7 @@ impl Rule for AvoidDecimalLiteralsInBigDecimalConstructor {
         let [first] = arguments.as_slice() else {
             return;
         };
-        if is_floating(first) {
+        if matches!(ctx.types().of(first).unboxed(), Some("float" | "double")) {
             out.push(Diagnostic::new(
                 &BIG_DECIMAL_META,
                 first_range(node),

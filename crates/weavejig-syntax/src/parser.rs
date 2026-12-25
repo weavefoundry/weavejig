@@ -33,6 +33,16 @@ enum Event {
     Token,
 }
 
+/// The bodies whose members differ in what they can be.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Body {
+    /// Of a class, an enum or a constant of one.
+    Class,
+    /// Of an interface or an annotation type.
+    Interface,
+    Record,
+}
+
 pub(crate) struct Parser<'t> {
     text: &'t str,
     /// Kinds of the significant (non-trivia) tokens.
@@ -42,8 +52,22 @@ pub(crate) struct Parser<'t> {
     events: Vec<Event>,
     errors: Vec<SyntaxError>,
     depth: u32,
+    /// Where the last run of skipped tokens ended.
+    skipped_to: Option<usize>,
+    /// The name of the type whose members are being parsed; `None` in the
+    /// body of an anonymous class.
+    pub(crate) type_name: Option<&'t str>,
+    /// What kind of body the members being parsed are in.
+    pub(crate) body: Body,
+    /// Whether the last modifiers had `sealed` among them.
+    pub(crate) sealed: bool,
+    /// Or `non-sealed`.
+    pub(crate) sealed_or_not: bool,
+
     /// Set while parsing `case` labels, where `x -> ...` is not a lambda.
     pub(crate) no_lambda: bool,
+    /// Set from a `-` to the integer literal right after it.
+    pub(crate) negated: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -67,7 +91,14 @@ impl<'t> Parser<'t> {
             events: Vec::new(),
             errors: Vec::new(),
             depth: 0,
+            skipped_to: None,
+            type_name: None,
+            body: Body::Class,
+            sealed: false,
+            sealed_or_not: false,
+
             no_lambda: false,
+            negated: false,
         }
     }
 
@@ -158,9 +189,30 @@ impl<'t> Parser<'t> {
         false
     }
 
+    /// Consumes an identifier that names something, which `_` does not.
+    pub(crate) fn expect_name(&mut self) -> bool {
+        if self.at_word("_") {
+            self.error(grammar::UNNAMED_NOT_ALLOWED);
+        }
+        self.expect(IDENT)
+    }
+
+    /// Whether an error was reported at or after the token with this index.
+    pub(crate) fn has_error_since(&self, i: usize) -> bool {
+        let start = self.ranges.get(i).map(|range| range.start());
+        self.errors
+            .last()
+            .is_some_and(|last| start.is_some_and(|start| last.range.end() >= start))
+    }
+
     /// Reports an error at the current token.
     pub(crate) fn error(&mut self, message: &str) {
-        let range = match self.ranges.get(self.pos) {
+        self.error_at_token(self.pos, message);
+    }
+
+    /// Reports an error at the token with this index.
+    pub(crate) fn error_at_token(&mut self, i: usize, message: &str) {
+        let range = match self.ranges.get(i) {
             Some(range) => *range,
             None => TextRange::empty(TextSize::new(self.text.len() as u32)),
         };
@@ -180,13 +232,26 @@ impl<'t> Parser<'t> {
 
     /// Reports an error and wraps the current token in an `ERROR` node, so
     /// that the caller is guaranteed to make progress.
+    ///
+    /// A run of tokens that are skipped one after another is one mistake, so
+    /// only the first is reported.
     pub(crate) fn err_and_bump(&mut self, message: &str) {
-        self.error(message);
+        let last = self.errors.last().map(|error| error.range.start());
+        if self.skipped_to == Some(self.pos) {
+            // The caller may have reported the token itself, on its way here.
+            let here = self.ranges.get(self.pos).map(|range| range.start());
+            if last.is_some() && last == here {
+                self.errors.pop();
+            }
+        } else {
+            self.error(message);
+        }
         if !self.at_end() {
             let m = self.start();
             self.bump();
             m.complete(self, ERROR);
         }
+        self.skipped_to = Some(self.pos);
     }
 
     // --- Building nodes ------------------------------------------------
@@ -198,6 +263,14 @@ impl<'t> Parser<'t> {
             forward_parent: None,
         });
         Marker { pos }
+    }
+
+    /// Parses what is in brackets, where a lambda can be again.
+    pub(crate) fn in_brackets<T>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.no_lambda, false);
+        let parsed = parse(self);
+        self.no_lambda = saved;
+        parsed
     }
 
     /// Guards recursive grammar rules. Returns `false`, having consumed the

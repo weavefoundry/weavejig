@@ -99,6 +99,15 @@ pub fn first_difference(expected: &str, actual: &str) -> usize {
     expected.lines().count() + 1
 }
 
+/// How `actual` differs from `expected`, as a unified diff.
+pub fn diff(name: &str, expected: &str, actual: &str) -> String {
+    similar::TextDiff::from_lines(expected, actual)
+        .unified_diff()
+        .context_radius(3)
+        .header(name, name)
+        .to_string()
+}
+
 /// `text` with the whitespace inside its text blocks removed, or its
 /// Javadoc comments emptied, or both.
 fn normalised(text: &str, text_blocks: bool, javadoc: bool) -> String {

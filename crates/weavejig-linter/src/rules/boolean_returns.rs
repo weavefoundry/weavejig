@@ -1,8 +1,9 @@
 //! `if` statements that only choose between two `return`s of a boolean.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
+use crate::types::{Type, Types};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
 /// `if (c) { return true; } return rest;` says `return c || rest;` in three
 /// lines. Wherever one branch of an `if` returns `true` or `false` and the
@@ -91,85 +92,11 @@ fn is_negatable(condition: &SyntaxNode) -> bool {
     }
 }
 
-/// Whether an expression is evidently a `boolean`, and not a `Boolean` or
-/// something whose type the file does not show.
-fn is_boolean(expr: &SyntaxNode) -> bool {
-    match expr.kind() {
-        LITERAL => boolean_literal(expr).is_some(),
-        INSTANCEOF_EXPR => true,
-        PREFIX_EXPR => ast::operator(expr) == "!",
-        BINARY_EXPR => (3..=9).contains(&precedence(expr)),
-        NAME_EXPR | FIELD_ACCESS => scope::evident_type(expr).is_some_and(|ty| ty == "boolean"),
-        METHOD_CALL => returns_boolean(expr),
-        _ => false,
-    }
-}
-
-/// Methods of `String` and of every object that return `boolean`.
-const STRING_PREDICATES: [&str; 9] = [
-    "equals",
-    "equalsIgnoreCase",
-    "isEmpty",
-    "isBlank",
-    "startsWith",
-    "endsWith",
-    "contains",
-    "matches",
-    "contentEquals",
-];
-
-/// Whether a call is to a method that the file shows to return `boolean`:
-/// one of the classes around the call, called by its bare name or on
-/// `this`, or a method of a `String`.
-fn returns_boolean(call: &SyntaxNode) -> bool {
-    let Some((name, _)) = ast::call(call) else {
-        return false;
-    };
-    // Whatever it is called on, `equals` answers yes or no.
-    if name.text() == "equals" {
-        return true;
-    }
-    match ast::receiver(call) {
-        None => {}
-        Some(receiver) if receiver.kind() == THIS_EXPR => {}
-        Some(receiver) => {
-            if STRING_PREDICATES.contains(&name.text())
-                && scope::evident_type(&receiver)
-                    .is_some_and(|ty| matches!(ty.as_str(), "String" | "java.lang.String"))
-            {
-                return true;
-            }
-            // On another object: a method of this file, most likely, if
-            // every method of that name here returns `boolean`.
-            let root = call.ancestors().last().unwrap_or_else(|| call.clone());
-            let mut methods = root
-                .descendants()
-                .filter(|node| node.kind() == METHOD_DECL && ast::name_text(node) == name.text())
-                .peekable();
-            return methods.peek().is_some()
-                && methods.all(|method| {
-                    ast::declared_type(&method).is_some_and(|ty| ast::compact(&ty) == "boolean")
-                });
-        }
-    }
-    let mut found = false;
-    for owner in call.ancestors().filter(|node| {
-        node.kind().is_type_decl() || matches!(node.kind(), NEW_EXPR | ENUM_CONSTANT)
-    }) {
-        for method in ast::members(&owner)
-            .iter()
-            .filter(|member| member.kind() == METHOD_DECL && ast::name_text(member) == name.text())
-        {
-            if !ast::declared_type(method).is_some_and(|ty| ast::compact(&ty) == "boolean") {
-                return false;
-            }
-            found = true;
-        }
-        if found {
-            return true;
-        }
-    }
-    false
+/// Whether an expression is known to be a `boolean`, and not a `Boolean`.
+/// Whatever it is called on, `equals` answers yes or no.
+fn is_boolean(types: &Types, expr: &SyntaxNode) -> bool {
+    types.of(expr) == Type::Primitive("boolean")
+        || ast::call(expr).is_some_and(|(name, _)| name.text() == "equals")
 }
 
 impl Rule for SimplifyBooleanReturns {
@@ -177,10 +104,11 @@ impl Rule for SimplifyBooleanReturns {
         &META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let mut parts = node.children();
         let (Some(condition), Some(then_branch)) = (parts.next(), parts.next()) else {
             return;
@@ -221,7 +149,7 @@ impl Rule for SimplifyBooleanReturns {
             (None, Some(false)) => {
                 if precedence(&condition) <= AND
                     || precedence(&then_value) <= AND
-                    || !is_boolean(&then_value)
+                    || !is_boolean(ctx.types(), &then_value)
                 {
                     return;
                 }
@@ -230,7 +158,7 @@ impl Rule for SimplifyBooleanReturns {
             (None, Some(true)) => {
                 if !is_negatable(&condition)
                     || precedence(&then_value) <= OR
-                    || !is_boolean(&then_value)
+                    || !is_boolean(ctx.types(), &then_value)
                 {
                     return;
                 }

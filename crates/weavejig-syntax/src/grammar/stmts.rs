@@ -39,6 +39,19 @@ pub(super) fn statement(p: &mut Parser<'_>) {
     p.leave();
 }
 
+/// The body of an `if` or a loop, or what a label is on: any statement but a
+/// declaration.
+fn substatement(p: &mut Parser<'_>) {
+    let start = p.pos();
+    let declares = !matches!(p.current(), SYNCHRONIZED_KW | DEFAULT_KW)
+        && (at_modifier(p, false) || at_type_decl(p) || at_local_var_decl(p))
+        && !at_yield(p);
+    statement(p);
+    if declares && !p.has_error_since(start) {
+        p.error_at_token(start, "a declaration is not allowed here");
+    }
+}
+
 fn statement_inner(p: &mut Parser<'_>) {
     match p.current() {
         L_BRACE => block(p),
@@ -51,9 +64,9 @@ fn statement_inner(p: &mut Parser<'_>) {
             let m = p.start();
             p.bump();
             condition(p);
-            statement(p);
+            substatement(p);
             if p.eat(ELSE_KW) {
-                statement(p);
+                substatement(p);
             }
             m.complete(p, IF_STMT);
         }
@@ -61,13 +74,13 @@ fn statement_inner(p: &mut Parser<'_>) {
             let m = p.start();
             p.bump();
             condition(p);
-            statement(p);
+            substatement(p);
             m.complete(p, WHILE_STMT);
         }
         DO_KW => {
             let m = p.start();
             p.bump();
-            statement(p);
+            substatement(p);
             p.expect(WHILE_KW);
             condition(p);
             p.expect(SEMI);
@@ -77,7 +90,7 @@ fn statement_inner(p: &mut Parser<'_>) {
         TRY_KW => try_stmt(p),
         SWITCH_KW => {
             let m = p.start();
-            switch_rest(p);
+            switch_rest(p, false);
             m.complete(p, SWITCH_STMT);
         }
         SYNCHRONIZED_KW => {
@@ -129,7 +142,7 @@ fn statement_inner(p: &mut Parser<'_>) {
             let m = p.start();
             p.bump();
             p.bump();
-            statement(p);
+            substatement(p);
             m.complete(p, LABELED_STMT);
         }
         IDENT if at_yield(p) => {
@@ -166,10 +179,14 @@ fn at_yield(p: &Parser<'_>) -> bool {
 fn declaration_or_expr_stmt(p: &mut Parser<'_>) {
     if at_modifier(p, false) || at_type_decl(p) {
         let m = p.start();
+        let start = p.pos();
         modifiers(p, false);
         if at_type_decl(p) {
             type_decl(p, m);
         } else {
+            if (start..p.pos()).any(|i| matches!(p.kind_at(i), ABSTRACT_KW | STRICTFP_KW)) {
+                p.error("a variable can only be `final`");
+            }
             local_var_rest(p, m);
         }
         return;
@@ -181,7 +198,7 @@ fn declaration_or_expr_stmt(p: &mut Parser<'_>) {
     }
     let before = p.pos();
     let m = p.start();
-    if exprs::expr(p).is_none() && p.pos() == before {
+    if exprs::statement_expr(p).is_none() && p.pos() == before {
         m.abandon(p);
         return;
     }
@@ -190,8 +207,14 @@ fn declaration_or_expr_stmt(p: &mut Parser<'_>) {
 }
 
 fn local_var_rest(p: &mut Parser<'_>, m: Marker) {
-    types::type_(p);
-    declarators(p);
+    let var = p.at_word("var");
+    types::type_or_var(p);
+    if p.at_word("_") && p.nth(1) != EQ {
+        p.error("an unnamed variable needs an initializer");
+    }
+    if declarators(p, false) > 1 && var {
+        p.error("`var` can only declare one variable");
+    }
     p.expect(SEMI);
     m.complete(p, LOCAL_VAR_DECL);
 }
@@ -220,7 +243,8 @@ fn for_stmt(p: &mut Parser<'_>) {
     if at_modifier(p, false) || at_local_var_decl(p) {
         let decl = p.start();
         modifiers(p, false);
-        types::type_(p);
+        let var = p.at_word("var");
+        types::type_or_var(p);
         if p.at(IDENT) && is_foreach_variable(p) {
             let var = p.start();
             p.bump();
@@ -230,11 +254,13 @@ fn for_stmt(p: &mut Parser<'_>) {
             p.expect(COLON);
             exprs::expr(p);
             p.expect(R_PAREN);
-            statement(p);
+            substatement(p);
             m.complete(p, FOREACH_STMT);
             return;
         }
-        declarators(p);
+        if declarators(p, false) > 1 && var {
+            p.error("`var` can only declare one variable");
+        }
         decl.complete(p, LOCAL_VAR_DECL);
     } else if !p.at(SEMI) {
         expr_list(p);
@@ -248,7 +274,7 @@ fn for_stmt(p: &mut Parser<'_>) {
         expr_list(p);
     }
     p.expect(R_PAREN);
-    statement(p);
+    substatement(p);
     m.complete(p, FOR_STMT);
 }
 
@@ -263,7 +289,7 @@ fn is_foreach_variable(p: &Parser<'_>) -> bool {
 
 fn expr_list(p: &mut Parser<'_>) {
     loop {
-        exprs::expr(p);
+        exprs::statement_expr(p);
         if !p.eat(COMMA) {
             break;
         }
@@ -277,15 +303,24 @@ fn try_stmt(p: &mut Parser<'_>) {
     if p.at(L_PAREN) {
         let resources = p.start();
         p.bump();
+        if p.at(R_PAREN) {
+            p.error("expected a declaration or a variable");
+        }
         while !p.at(R_PAREN) && !p.at_end() {
             let resource = p.start();
             if at_modifier(p, false) || at_local_var_decl(p) {
                 modifiers(p, false);
-                types::type_(p);
+                types::type_or_var(p);
                 p.expect(IDENT);
                 p.expect(EQ);
+                exprs::expr(p);
+            } else {
+                let start = p.pos();
+                let variable = exprs::expr(p);
+                if variable.is_some_and(|expr| !matches!(expr.kind(), NAME_EXPR | FIELD_ACCESS)) {
+                    p.error_at_token(start, "expected a declaration or a variable");
+                }
             }
-            exprs::expr(p);
             resource.complete(p, RESOURCE);
             if !p.eat(SEMI) {
                 break;
@@ -331,7 +366,7 @@ fn try_stmt(p: &mut Parser<'_>) {
 }
 
 /// The rest of a switch statement or expression, starting at `switch`.
-pub(super) fn switch_rest(p: &mut Parser<'_>) {
+pub(super) fn switch_rest(p: &mut Parser<'_>, is_expr: bool) {
     p.bump();
     condition(p);
     if !p.at(L_BRACE) {
@@ -353,7 +388,11 @@ pub(super) fn switch_rest(p: &mut Parser<'_>) {
                 THROW_KW => statement(p),
                 _ => {
                     let body = p.start();
-                    exprs::expr(p);
+                    if is_expr {
+                        exprs::expr(p);
+                    } else {
+                        exprs::statement_expr(p);
+                    }
                     p.expect(SEMI);
                     body.complete(p, EXPR_STMT);
                 }
@@ -378,12 +417,18 @@ fn case_label(p: &mut Parser<'_>) {
     if !p.eat(DEFAULT_KW) {
         p.bump(); // `case`
         let saved = std::mem::replace(&mut p.no_lambda, true);
+        let (mut after_null, mut has_pattern) = (false, false);
         loop {
             if p.at(DEFAULT_KW) {
+                if !after_null {
+                    p.error("`default` can only come after `null` here");
+                }
                 p.bump(); // `case null, default`
             } else if at_pattern(p) {
                 exprs::pattern(p);
+                has_pattern = true;
             } else {
+                after_null = p.at(NULL_KW);
                 exprs::conditional(p);
             }
             if !p.eat(COMMA) {
@@ -391,6 +436,9 @@ fn case_label(p: &mut Parser<'_>) {
             }
         }
         if p.at_word("when") {
+            if !has_pattern {
+                p.error("only a pattern can have a guard");
+            }
             let guard = p.start();
             p.bump();
             exprs::expr(p);

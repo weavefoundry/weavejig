@@ -1,9 +1,9 @@
 //! Code that says what would be so without it: a class that extends
 //! `Object`, a method that only calls the one it overrides.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
-use super::jdk_usage::{declared_here, supertypes};
+use super::jdk_usage::declared_here;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Every class extends `Object`; saying so adds nothing.
@@ -21,10 +21,11 @@ impl Rule for ExtendsObject {
         &EXTENDS_OBJECT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL {
-            return;
-        }
         let extended =
             child_node(node, EXTENDS_CLAUSE).and_then(|clause| ast::declared_type(&clause));
         if let Some(ty) = extended
@@ -58,10 +59,11 @@ impl Rule for ForLoopShouldBeWhileLoop {
         &FOR_LOOP_SHOULD_BE_WHILE_LOOP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         // What stands between the parentheses, by the `;` before it.
         let mut section = 0;
         let mut parts = [0; 3];
@@ -100,6 +102,10 @@ static UNNECESSARY_CONVERSION_TEMPORARY_META: RuleMeta = RuleMeta::new(
 impl Rule for UnnecessaryConversionTemporary {
     fn meta(&self) -> &'static RuleMeta {
         &UNNECESSARY_CONVERSION_TEMPORARY_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -248,12 +254,10 @@ pub(super) fn is_jdk_class(ctx: &Context<'_>, written: &str) -> bool {
     if written.contains('.') {
         return in_jdk(written);
     }
-    let imported = ast::imports(ctx.root)
-        .into_iter()
-        .map(|(_, import)| import)
-        .find(|import| !import.is_static && import.simple_name() == Some(written));
+    let names = ast::names(ctx.root);
+    let imported = names.imported(written);
     match imported {
-        Some(import) => in_jdk(&import.name),
+        Some(import) => in_jdk(import),
         None => JDK_CLASSES
             .iter()
             .any(|qualified| classes::refers_to(ctx.root, written, qualified)),
@@ -321,7 +325,7 @@ fn overridden(ctx: &Context<'_>, owner: &SyntaxNode, method: &SyntaxNode) -> Ove
             return Overridden::Here(visibility(&found));
         }
         above = match class.kind() {
-            CLASS_DECL => supertypes(class)
+            CLASS_DECL => classes::supertypes(class)
                 .into_iter()
                 .next()
                 .filter(|_| child_node(class, EXTENDS_CLAUSE).is_some()),
@@ -336,8 +340,12 @@ impl Rule for UselessOverridingMethod {
         &USELESS_OVERRIDING_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || child_node(node, TYPE_PARAMS).is_some() {
+        if child_node(node, TYPE_PARAMS).is_some() {
             return;
         }
         // A method made `final` or `synchronized` has a reason to be
@@ -411,6 +419,57 @@ impl Rule for UselessOverridingMethod {
                 &USELESS_OVERRIDING_METHOD_META,
                 token.text_range(),
                 format!("`{name}` only calls the method it overrides: leave it out"),
+            ));
+        }
+    }
+}
+
+/// If both branches do the same, either the condition is of no use or one
+/// of the branches was meant to be different.
+pub(crate) struct IdenticalConditionalBranches;
+
+static IDENTICAL_META: RuleMeta = RuleMeta::new(
+    "identical-conditional-branches",
+    "the branches of an `if` or `?:` should not be the same",
+)
+.pmd("errorprone", "IdenticalConditionalBranches")
+.opt_in();
+
+/// The words of a branch, without the braces of any blocks around it and
+/// without empty statements.
+fn words(branch: &SyntaxNode) -> Box<dyn Iterator<Item = String>> {
+    match branch.kind() {
+        BLOCK => Box::new(branch.children().flat_map(|statement| words(&statement))),
+        EMPTY_STMT => Box::new(std::iter::empty()),
+        _ => Box::new(
+            branch
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter(|token| !token.kind().is_trivia())
+                .map(|token| token.text().to_string()),
+        ),
+    }
+}
+
+impl Rule for IdenticalConditionalBranches {
+    fn meta(&self) -> &'static RuleMeta {
+        &IDENTICAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT, CONDITIONAL_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let mut branches = node.children().skip(1);
+        let (Some(then), Some(otherwise)) = (branches.next(), branches.next()) else {
+            return;
+        };
+        if words(&then).eq(words(&otherwise)) {
+            out.push(Diagnostic::new(
+                &IDENTICAL_META,
+                node.text_range(),
+                "both branches do the same, whatever the condition",
             ));
         }
     }

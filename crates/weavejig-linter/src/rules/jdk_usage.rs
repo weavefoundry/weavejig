@@ -1,10 +1,17 @@
 //! Rules about uses of JDK classes that have better alternatives, or that
 //! tie code to more than it needs.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, first_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, WalkEvent, child_node, child_token,
+    first_token,
+};
+
+use super::exceptions;
+use super::unused::is_suppressed;
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
+use crate::types::Types;
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Types, as far as one file knows them -----------------------------------
 
@@ -35,39 +42,25 @@ fn root_of(node: &SyntaxNode) -> SyntaxNode {
 /// The class, interface, enum or record of this file that `written` names.
 fn declared_in_file(root: &SyntaxNode, written: &str) -> Option<SyntaxNode> {
     let simple = classes::simple_name(written);
-    root.descendants()
-        .find(|node| node.kind().is_type_decl() && ast::name_text(node) == simple)
-}
-
-/// The types a declaration extends and implements, as written.
-pub(super) fn supertypes(declaration: &SyntaxNode) -> Vec<String> {
-    declaration
-        .children()
-        .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-        .flat_map(|clause| {
-            clause
-                .children()
-                .filter(|ty| ast::is_type(ty.kind()))
-                .map(|ty| scope::type_text(&ty))
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    ast::names(root).types(simple).first().cloned()
 }
 
 /// Whether the type written as `written` is one of `known`, or is declared
 /// in this file with one of them among its supertypes.
 pub(super) fn is_a(ctx: &Context<'_>, written: &str, known: &[&[&str]]) -> bool {
     fn within(ctx: &Context<'_>, written: &str, known: &[&[&str]], depth: u8) -> bool {
+        let simple = classes::simple_name(written);
+
         if known.iter().any(|names| {
             names
                 .iter()
-                .any(|name| names_class(ctx.root, written, name))
+                .any(|name| name.ends_with(simple) && names_class(ctx.root, written, name))
         }) {
             return true;
         }
         depth > 0
             && declared_here(ctx, written).is_some_and(|declaration| {
-                supertypes(declaration)
+                classes::supertypes(declaration)
                     .iter()
                     .any(|supertype| within(ctx, supertype, known, depth - 1))
             })
@@ -117,10 +110,9 @@ fn outermost_type(ty: &SyntaxNode) -> SyntaxNode {
 
 // --- LooseCoupling ----------------------------------------------------------
 
-/// The collection and map classes of `java.base`.
-const JDK_COLLECTIONS: [&str; 41] = [
-    "java.security.AuthProvider",
-    "java.security.Provider",
+/// The collection and map classes of `java.base`. A `java.security.Provider`
+/// is a map as well, but nobody uses it as one.
+const JDK_COLLECTIONS: [&str; 39] = [
     "java.util.AbstractCollection",
     "java.util.AbstractList",
     "java.util.AbstractMap",
@@ -323,6 +315,8 @@ static LOOSE_COUPLING_META: RuleMeta = RuleMeta::new(
 /// collection interface.
 fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
     let root = ctx.root;
+    // Few types are named like a collection at all.
+    let simple = classes::simple_name(written);
     let libraries: [&[&str]; 5] = [
         &JDK_COLLECTIONS,
         &GUAVA_COLLECTIONS,
@@ -330,16 +324,17 @@ fn is_collection_class(ctx: &Context<'_>, written: &str) -> bool {
         &OTHER_COLLECTIONS,
         &NESTED_COLLECTIONS,
     ];
-    if libraries
-        .iter()
-        .any(|names| names.iter().any(|name| names_class(root, written, name)))
-    {
+    if libraries.iter().any(|names| {
+        names
+            .iter()
+            .any(|name| name.ends_with(simple) && names_class(root, written, name))
+    }) {
         return true;
     }
     // A class of this file that is a collection.
     declared_here(ctx, written).is_some_and(|declaration| {
         declaration.kind() == CLASS_DECL
-            && supertypes(declaration).iter().any(|supertype| {
+            && classes::supertypes(declaration).iter().any(|supertype| {
                 is_a(
                     ctx,
                     supertype,
@@ -384,10 +379,11 @@ impl Rule for LooseCoupling {
         &LOOSE_COUPLING_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NAMED_TYPE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NAMED_TYPE {
-            return;
-        }
         let outer = outermost_type(node);
         // Where an object is made, cast or tested, its class has to be named.
         if outer.parent().is_none_or(|parent| {
@@ -466,10 +462,11 @@ impl Rule for UseVarargs {
         &USE_VARARGS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL) {
-            return;
-        }
         if ast::has_annotation(node, "Override") {
             return;
         }
@@ -535,10 +532,11 @@ impl Rule for UseConcurrentHashMap {
         &USE_CONCURRENT_HASH_MAP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL, LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), FIELD_DECL | LOCAL_VAR_DECL) {
-            return;
-        }
         let Some(ty) = ast::declared_type(node).filter(|ty| ty.kind() == NAMED_TYPE) else {
             return;
         };
@@ -607,12 +605,15 @@ fn check_legacy_type(
     let Some(ty) = ty else {
         return;
     };
-    let written = scope::type_text(&ty);
-    if is_a(ctx, &written, &[known]) {
+    let named = ctx.types().written(&ty);
+    if known.iter().any(|class| ctx.types().is_a(&named, class)) {
         out.push(Diagnostic::new(
             meta,
             head(&ty),
-            format!("`{}` {advice}", classes::simple_name(&written)),
+            format!(
+                "`{}` {advice}",
+                classes::simple_name(&scope::type_text(&ty))
+            ),
         ));
     }
 }
@@ -632,6 +633,10 @@ static REPLACE_DATE_META: RuleMeta = RuleMeta::new(
 impl Rule for ReplaceJavaUtilDate {
     fn meta(&self) -> &'static RuleMeta {
         &REPLACE_DATE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -660,6 +665,10 @@ static REPLACE_CALENDAR_META: RuleMeta = RuleMeta::new(
 impl Rule for ReplaceJavaUtilCalendar {
     fn meta(&self) -> &'static RuleMeta {
         &REPLACE_CALENDAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -692,8 +701,12 @@ impl Rule for UseShortArrayInitializer {
         &USE_SHORT_ARRAY_INITIALIZER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[VARIABLE_DECLARATOR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != VARIABLE_DECLARATOR || child_token(node, EQ).is_none() {
+        if child_token(node, EQ).is_none() {
             return;
         }
         let Some(declaration) = node
@@ -759,7 +772,11 @@ impl Rule for UseProperClassLoader {
         &USE_PROPER_CLASS_LOADER_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, arguments)) = ast::call(node) else {
             return;
         };
@@ -776,9 +793,7 @@ impl Rule for UseProperClassLoader {
             METHOD_CALL => ast::call(&receiver).is_some_and(|(called, arguments)| {
                 called.text() == "getClass" && ast::arguments(&arguments).is_empty()
             }),
-            _ => scope::evident_type(&receiver)
-                .or_else(|| var_type(&receiver))
-                .is_some_and(|ty| names_class(&root_of(node), &ty, "java.lang.Class")),
+            _ => ctx.types().of(&receiver).is_class("java.lang.Class"),
         };
         if !is_class {
             return;
@@ -808,6 +823,10 @@ static SYSTEM_PRINTLN_META: RuleMeta = RuleMeta::new(
 impl Rule for SystemPrintln {
     fn meta(&self) -> &'static RuleMeta {
         &SYSTEM_PRINTLN_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -900,8 +919,12 @@ impl Rule for ArrayIsStoredDirectly {
         &ARRAY_IS_STORED_DIRECTLY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSIGN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ASSIGN_EXPR || ast::operator(node) != "=" {
+        if ast::operator(node) != "=" {
             return;
         }
         let mut sides = node.children();
@@ -946,29 +969,6 @@ impl Rule for ArrayIsStoredDirectly {
                 ast::name_text(&parameter.node)
             ),
         ));
-    }
-}
-
-/// The type of a variable declared with `var`, where its initializer says
-/// it: a cast or a `new`.
-pub(super) fn var_type(expr: &SyntaxNode) -> Option<String> {
-    let expr = ast::unparenthesized(expr);
-    if expr.kind() != NAME_EXPR {
-        return None;
-    }
-    let declared = scope::resolve(&expr, &ast::name_text(&expr))?;
-    if declared.node.kind() != VARIABLE_DECLARATOR
-        || declared
-            .ty
-            .as_ref()
-            .is_none_or(|ty| ast::compact(ty) != "var")
-    {
-        return None;
-    }
-    let init = ast::unparenthesized(&declared.node.children().last()?);
-    match init.kind() {
-        CAST_EXPR | NEW_EXPR => Some(scope::type_text(&ast::declared_type(&init)?)),
-        _ => None,
     }
 }
 
@@ -1107,10 +1107,11 @@ impl Rule for MethodReturnsInternalArray {
         &METHOD_RETURNS_INTERNAL_ARRAY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RETURN_STMT {
-            return;
-        }
         let Some(value) = node.children().next() else {
             return;
         };
@@ -1218,6 +1219,10 @@ impl Rule for AvoidThreadGroup {
         &AVOID_THREAD_GROUP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         const MESSAGE: &str = "avoid `ThreadGroup`; it is not thread safe";
         if let Some((name, _, args)) = call_parts(node)
@@ -1256,6 +1261,10 @@ static DO_NOT_CALL_GC_META: RuleMeta = RuleMeta::new(
 impl Rule for DoNotCallGarbageCollectionExplicitly {
     fn meta(&self) -> &'static RuleMeta {
         &DO_NOT_CALL_GC_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1302,6 +1311,10 @@ impl Rule for OptimizableToArrayCall {
         &OPTIMIZABLE_TO_ARRAY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, Some(_), args)) = call_parts(node) else {
             return;
@@ -1345,10 +1358,11 @@ impl Rule for ClassCastExceptionWithToArray {
         &CLASS_CAST_TO_ARRAY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CAST_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CAST_EXPR {
-            return;
-        }
         let Some(ty) = ast::declared_type(node).filter(|ty| ty.kind() == ARRAY_TYPE) else {
             return;
         };
@@ -1394,6 +1408,10 @@ impl Rule for InstantiationToGetClass {
         &INSTANTIATION_TO_GET_CLASS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, Some(_), args)) = call_parts(node) else {
             return;
@@ -1436,6 +1454,10 @@ fn is_privileged(node: &SyntaxNode) -> bool {
 impl Rule for AvoidAccessibilityAlteration {
     fn meta(&self) -> &'static RuleMeta {
         &AVOID_ACCESSIBILITY_ALTERATION_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1508,10 +1530,11 @@ impl Rule for AvoidFileStream {
         &AVOID_FILE_STREAM_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR {
-            return;
-        }
         let known = [
             "java.io.FileInputStream",
             "java.io.FileOutputStream",
@@ -1547,6 +1570,10 @@ impl Rule for ReplaceJavaUtilVector {
         &REPLACE_VECTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NAMED_TYPE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_type_use(
             node,
@@ -1571,6 +1598,10 @@ static REPLACE_HASHTABLE_META: RuleMeta =
 impl Rule for ReplaceHashtableWithMap {
     fn meta(&self) -> &'static RuleMeta {
         &REPLACE_HASHTABLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NAMED_TYPE]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1599,6 +1630,10 @@ static PRIMITIVE_WRAPPER_META: RuleMeta = RuleMeta::new(
 impl Rule for PrimitiveWrapperInstantiation {
     fn meta(&self) -> &'static RuleMeta {
         &PRIMITIVE_WRAPPER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1657,8 +1692,12 @@ impl Rule for BigIntegerInstantiation {
         &BIG_INTEGER_INSTANTIATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR || child_node(node, CLASS_BODY).is_some() {
+        if child_node(node, CLASS_BODY).is_some() {
             return;
         }
         let Some(class) = instantiates(node, &["java.math.BigInteger", "java.math.BigDecimal"])
@@ -1767,6 +1806,10 @@ impl Rule for UseStandardCharsets {
         &USE_STANDARD_CHARSETS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Methods and constructors that also take a `Charset` where they
         // take its name.
@@ -1819,9 +1862,12 @@ impl Rule for OverridingThreadRun {
         &OVERRIDING_THREAD_RUN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::name_text(node) != "run"
+        if ast::name_text(node) != "run"
             || !ast::params(node).is_empty()
             || ast::has_modifier(node, STATIC_KW)
         {
@@ -1840,12 +1886,537 @@ impl Rule for OverridingThreadRun {
         let Some(extended) = extended else {
             return;
         };
-        if is_a(ctx, &scope::type_text(&extended), &[&["java.lang.Thread"]]) {
+        let types = ctx.types();
+        if types.is_a(&types.written(&extended), "java.lang.Thread") {
             let name = ast::name(node).map_or_else(|| head(node), |name| name.text_range());
             out.push(Diagnostic::new(
                 &OVERRIDING_THREAD_RUN_META,
                 name,
                 "pass a `Runnable` to the `Thread` rather than override `run`",
+            ));
+        }
+    }
+}
+
+/// `notify()` wakes one waiting thread, and which one is chance: if it was
+/// waiting for something else, the thread that could go on sleeps on.
+/// `notifyAll()` lets each look for itself.
+pub(crate) struct UseNotifyAllInsteadOfNotify;
+
+static USE_NOTIFY_ALL_META: RuleMeta = RuleMeta::new(
+    "use-notify-all-instead-of-notify",
+    "wake waiting threads with `notifyAll()`, not `notify()`",
+)
+.pmd("multithreading", "UseNotifyAllInsteadOfNotify")
+.opt_in();
+
+impl Rule for UseNotifyAllInsteadOfNotify {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_NOTIFY_ALL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if let Some((name, _, args)) = call_parts(node)
+            && name == "notify"
+            && args.is_empty()
+        {
+            out.push(Diagnostic::new(
+                &USE_NOTIFY_ALL_META,
+                node.text_range(),
+                "`notify()` wakes one thread, chosen by chance; use `notifyAll()`",
+            ));
+        }
+    }
+}
+
+/// A `SimpleDateFormat` keeps the date it is working on in fields of its
+/// own. Shared by a static field and used by two threads at once, it gives
+/// one the other's answer.
+pub(crate) struct UnsynchronizedStaticFormatter;
+
+static UNSYNCHRONIZED_FORMATTER_META: RuleMeta = RuleMeta::new(
+    "unsynchronized-static-formatter",
+    "a `java.text` formatter in a static field should be used inside `synchronized`",
+)
+.pmd("multithreading", "UnsynchronizedStaticFormatter")
+.opt_in()
+.options(&[OptionSpec {
+    name: "allow-method-level-synchronization",
+    default: OptionDefault::Bool(false),
+    help: "accept the use of a formatter in a method that is `static synchronized`",
+}]);
+
+/// Whether an expression names a static field of this file whose type is a
+/// `java.text.Format`.
+fn is_static_formatter(ctx: &Context<'_>, expr: &SyntaxNode) -> bool {
+    let types = ctx.types();
+    let Some(field) = types.referenced(expr).filter(|field| field.is_field) else {
+        return false;
+    };
+    let is_static = field
+        .node
+        .and_then(|declarator| declarator.parent())
+        .is_some_and(|declaration| {
+            ast::has_modifier(&declaration, STATIC_KW)
+                || ast::owner(&declaration).is_some_and(|owner| ast::is_interface(&owner))
+        });
+    is_static && types.is_a(&field.ty, "java.text.Format")
+}
+
+impl Rule for UnsynchronizedStaticFormatter {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNSYNCHRONIZED_FORMATTER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(receiver) = ast::receiver(node) else {
+            return;
+        };
+        let used = ast::unparenthesized(&receiver);
+        if !matches!(used.kind(), NAME_EXPR | FIELD_ACCESS) {
+            return;
+        }
+        if !is_static_formatter(ctx, &used) {
+            return;
+        }
+        // While a class is initialized, one thread at a time has it.
+        if node
+            .ancestors()
+            .any(|outer| outer.kind() == INITIALIZER_BLOCK && ast::has_modifier(&outer, STATIC_KW))
+        {
+            return;
+        }
+        if ctx.options.bool("allow-method-level-synchronization")
+            && enclosing_method(node).is_some_and(|method| {
+                ast::has_modifier(&method, SYNCHRONIZED_KW) && ast::has_modifier(&method, STATIC_KW)
+            })
+        {
+            return;
+        }
+        // The innermost `synchronized` has to be on the formatter itself.
+        let lock = node
+            .ancestors()
+            .find(|outer| outer.kind() == SYNCHRONIZED_STMT)
+            .and_then(|statement| statement.children().next())
+            .map(|lock| ast::compact(&ast::unparenthesized(&lock)));
+        let written = ast::compact(&used);
+        if lock.as_ref() != Some(&written) {
+            out.push(Diagnostic::new(
+                &UNSYNCHRONIZED_FORMATTER_META,
+                receiver.text_range(),
+                format!(
+                    "`{written}` is shared by all threads and is not thread safe; use it inside `synchronized ({written})`"
+                ),
+            ));
+        }
+    }
+}
+
+/// A `Calendar` works out years, weeks and time zones. To know what time it
+/// is, `new Date()` or `System.currentTimeMillis()` will do.
+pub(crate) struct AvoidCalendarDateCreation;
+
+static CALENDAR_META: RuleMeta = RuleMeta::new(
+    "avoid-calendar-date-creation",
+    "a `Calendar` should not be made only to ask for the current time",
+)
+.pmd("performance", "AvoidCalendarDateCreation")
+.opt_in();
+
+/// Whether an expression makes a `Calendar` for now: `getInstance()` or
+/// `new GregorianCalendar()`.
+fn makes_calendar(ctx: &Context<'_>, expr: &SyntaxNode) -> bool {
+    let expr = ast::unparenthesized(expr);
+    let types = ctx.types();
+    match expr.kind() {
+        NEW_EXPR => {
+            new_arguments(&expr).is_empty()
+                && ast::declared_type(&expr)
+                    .is_some_and(|ty| types.written(&ty).is_class("java.util.GregorianCalendar"))
+        }
+        METHOD_CALL => ast::call(&expr).is_some_and(|(name, args)| {
+            name.text() == "getInstance"
+                && ast::arguments(&args).is_empty()
+                && ast::receiver(&expr)
+                    .and_then(|class| types.class_named(&class))
+                    .is_some_and(|class| types.is_a(&class, "java.util.Calendar"))
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a local variable holds the calendar it is initialized with as it
+/// was made: nothing is set or added.
+fn is_untouched_calendar(ctx: &Context<'_>, variable: &SyntaxNode) -> bool {
+    let is_made = variable
+        .children()
+        .next()
+        .is_some_and(|value| makes_calendar(ctx, &value));
+    let Some(scope) = usages::scope_of(variable).filter(|_| is_made) else {
+        return false;
+    };
+    usages::uses(&scope, variable).iter().all(|usage| {
+        let mut value = usage.clone();
+        while let Some(parent) = value.parent().filter(|parent| parent.kind() == PAREN_EXPR) {
+            value = parent;
+        }
+        let call = value
+            .parent()
+            .filter(|call| ast::receiver(call).as_ref() == Some(&value));
+        call.and_then(|call| ast::call(&call))
+            .is_none_or(|(name, _)| {
+                let name = name.text();
+                !name.starts_with("set") && !matches!(name, "add" | "clear" | "roll")
+            })
+    })
+}
+
+impl Rule for AvoidCalendarDateCreation {
+    fn meta(&self) -> &'static RuleMeta {
+        &CALENDAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let (Some((name, args)), Some(receiver)) = (ast::call(node), ast::receiver(node)) else {
+            return;
+        };
+        if !matches!(name.text(), "getTime" | "getTimeInMillis")
+            || !ast::arguments(&args).is_empty()
+        {
+            return;
+        }
+        let made_here = makes_calendar(ctx, &receiver)
+            || ast::unparenthesized(&receiver).kind() == NAME_EXPR
+                && ctx
+                    .types()
+                    .referenced(&receiver)
+                    .filter(|variable| !variable.is_field)
+                    .and_then(|variable| variable.node)
+                    .is_some_and(|variable| {
+                        variable.kind() == VARIABLE_DECLARATOR
+                            && is_untouched_calendar(ctx, &variable)
+                    });
+        if made_here {
+            let better = match name.text() {
+                "getTime" => "new Date()",
+                _ => "System.currentTimeMillis()",
+            };
+            out.push(Diagnostic::new(
+                &CALENDAR_META,
+                node.text_range(),
+                format!("a `Calendar` is a lot to make for the current time; `{better}` will do"),
+            ));
+        }
+    }
+}
+
+// --- DoNotTerminateVM --------------------------------------------------------
+
+/// `System.exit` ends every other application in the same JVM, and leaves
+/// callers no way to handle the failure. Throw an exception; only `main`
+/// knows that the program is its own.
+pub(crate) struct DoNotTerminateVm;
+
+static DO_NOT_TERMINATE_VM_META: RuleMeta = RuleMeta::new(
+    "do-not-terminate-vm",
+    "only a `main` method should call `System.exit` or stop the runtime",
+)
+.pmd("errorprone", "DoNotTerminateVM")
+.opt_in();
+
+/// Whether a method is one the launcher starts a program with.
+fn is_launched(method: &SyntaxNode) -> bool {
+    ast::name_text(method) == "main"
+        && ast::declared_type(method).is_none_or(|ty| ast::compact(&ty) == "void")
+        && match ast::params(method).as_slice() {
+            [] => true,
+            [args] => {
+                let mut declared = ast::compact(args);
+                if let Some(modifiers) = ast::modifiers(args) {
+                    declared = declared.split_off(ast::compact(&modifiers).len());
+                }
+                declared.starts_with("String[]")
+                    || declared.starts_with("String...")
+                    || (declared.starts_with("String") && declared.ends_with("[]"))
+            }
+            _ => false,
+        }
+}
+
+/// What a call ends the JVM with: `System.exit` or a method of `Runtime`.
+fn terminator(call: &SyntaxNode, ctx: &Context<'_>) -> Option<&'static str> {
+    let (name, list) = ast::call(call)?;
+    let exits = name.text() == "exit";
+    if !(exits || name.text() == "halt") {
+        return None;
+    }
+    let args = ast::arguments(&list);
+    let [status] = args.as_slice() else {
+        return None;
+    };
+    let types = ctx.types();
+    if types.of(status).is_string() {
+        return None;
+    }
+    let Some(receiver) = ast::receiver(call) else {
+        let is_imported = ast::names(ctx.root).imports.iter().any(|import| {
+            import.is_static
+                && import.qualifier() == "java.lang.System"
+                && import.simple_name().is_none_or(|name| name == "exit")
+        });
+        return (exits && is_imported).then_some("System.exit");
+    };
+    let is_system = types
+        .class_named(&receiver)
+        .is_some_and(|class| class.is_class("java.lang.System"));
+    if exits && is_system {
+        return Some("System.exit");
+    }
+    let holds_runtime = types.of(&receiver).is_class("java.lang.Runtime");
+    holds_runtime.then_some(if exits {
+        "Runtime.exit"
+    } else {
+        "Runtime.halt"
+    })
+}
+
+impl Rule for DoNotTerminateVm {
+    fn meta(&self) -> &'static RuleMeta {
+        &DO_NOT_TERMINATE_VM_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(method) = terminator(node, ctx) else {
+            return;
+        };
+        // As in PMD, code that runs while an object or class is initialized
+        // is left alone, but for initializer blocks.
+        let place = node.ancestors().skip(1).find(|around| {
+            matches!(
+                around.kind(),
+                METHOD_DECL | CONSTRUCTOR_DECL | FIELD_DECL | INITIALIZER_BLOCK | CLASS_BODY
+            )
+        });
+        let is_allowed = place.is_none_or(|place| match place.kind() {
+            METHOD_DECL => is_launched(&place),
+            kind => kind != INITIALIZER_BLOCK,
+        });
+        if is_allowed {
+            return;
+        }
+        out.push(Diagnostic::new(
+            &DO_NOT_TERMINATE_VM_META,
+            node.text_range(),
+            format!("`{method}` stops the whole JVM; throw an exception instead"),
+        ));
+    }
+}
+
+// --- UseTryWithResources -----------------------------------------------------
+
+/// `try (...)` closes what it opens on every way out, and keeps the first
+/// exception where closing throws another. A `finally` that does the same
+/// takes a check for `null` and a `try` of its own.
+pub(crate) struct UseTryWithResources;
+
+static USE_TRY_WITH_RESOURCES_META: RuleMeta = RuleMeta::new(
+    "use-try-with-resources",
+    "resources should be closed by a `try` with resources, not in a `finally`",
+)
+.pmd("bestpractices", "UseTryWithResources")
+.opt_in()
+.options(&[OptionSpec {
+    name: "close-methods",
+    default: OptionDefault::List(&["close", "closeQuietly"]),
+    help: "names of methods that close the object they are called on, or an argument",
+}]);
+
+/// Whether the value of an expression can be closed by a `try` with
+/// resources, as far as the file shows its type.
+fn is_closeable(types: &Types, expr: &SyntaxNode) -> bool {
+    types.is_a(&types.of(expr), "java.lang.AutoCloseable")
+}
+
+impl Rule for UseTryWithResources {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_TRY_WITH_RESOURCES_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(finally) = child_node(node, FINALLY_CLAUSE) else {
+            return;
+        };
+        let names = ctx.options.list("close-methods");
+        let mut walk = finally.preorder();
+        while let Some(event) = walk.next() {
+            let WalkEvent::Enter(inner) = event else {
+                continue;
+            };
+            if matches!(inner.kind(), LAMBDA_EXPR | CLASS_BODY) {
+                walk.skip_subtree();
+                continue;
+            }
+            let Some((name, list)) = ast::call(&inner) else {
+                continue;
+            };
+            if !names.iter().any(|listed| listed == name.text()) {
+                continue;
+            }
+            let closes = ast::receiver(&inner)
+                .into_iter()
+                .chain(ast::arguments(&list))
+                .any(|subject| is_closeable(ctx.types(), &subject));
+            if closes {
+                out.push(Diagnostic::new(
+                    &USE_TRY_WITH_RESOURCES_META,
+                    head(node),
+                    "open the resource in `try (...)` rather than close it in `finally`",
+                ));
+                return;
+            }
+        }
+    }
+}
+
+// --- MissingSerialVersionUID -------------------------------------------------
+
+/// Without a `serialVersionUID`, the version of a serializable class is
+/// computed from its members, so that any change to them, or another
+/// compiler, makes data written before unreadable.
+pub(crate) struct MissingSerialVersionUid;
+
+static MISSING_SERIAL_VERSION_UID_META: RuleMeta = RuleMeta::new(
+    "missing-serial-version-uid",
+    "a serializable class should declare its `serialVersionUID`",
+)
+.pmd("errorprone", "MissingSerialVersionUID")
+.opt_in();
+
+/// The `Serializable` classes of AWT and Swing that are most extended; what
+/// these two have is not in the table of the JDK's classes.
+const SERIALIZABLE_COMPONENTS: [&str; 66] = [
+    "java.awt.AWTEvent",
+    "java.awt.Canvas",
+    "java.awt.Color",
+    "java.awt.Component",
+    "java.awt.Container",
+    "java.awt.Dialog",
+    "java.awt.Dimension",
+    "java.awt.Font",
+    "java.awt.Frame",
+    "java.awt.Panel",
+    "java.awt.Point",
+    "java.awt.Rectangle",
+    "java.awt.Window",
+    "java.awt.datatransfer.DataFlavor",
+    "java.awt.datatransfer.FlavorEvent",
+    "java.awt.event.ActionEvent",
+    "javax.swing.AbstractAction",
+    "javax.swing.AbstractListModel",
+    "javax.swing.Box",
+    "javax.swing.DefaultCellEditor",
+    "javax.swing.DefaultComboBoxModel",
+    "javax.swing.DefaultListCellRenderer",
+    "javax.swing.DefaultListModel",
+    "javax.swing.ImageIcon",
+    "javax.swing.JApplet",
+    "javax.swing.JButton",
+    "javax.swing.JCheckBox",
+    "javax.swing.JComboBox",
+    "javax.swing.JComponent",
+    "javax.swing.JDesktopPane",
+    "javax.swing.JDialog",
+    "javax.swing.JEditorPane",
+    "javax.swing.JFrame",
+    "javax.swing.JInternalFrame",
+    "javax.swing.JLabel",
+    "javax.swing.JLayeredPane",
+    "javax.swing.JList",
+    "javax.swing.JMenu",
+    "javax.swing.JMenuBar",
+    "javax.swing.JMenuItem",
+    "javax.swing.JPanel",
+    "javax.swing.JPopupMenu",
+    "javax.swing.JProgressBar",
+    "javax.swing.JRadioButton",
+    "javax.swing.JScrollPane",
+    "javax.swing.JSlider",
+    "javax.swing.JSpinner",
+    "javax.swing.JSplitPane",
+    "javax.swing.JTabbedPane",
+    "javax.swing.JTable",
+    "javax.swing.JTextArea",
+    "javax.swing.JTextField",
+    "javax.swing.JTextPane",
+    "javax.swing.JToggleButton",
+    "javax.swing.JToolBar",
+    "javax.swing.JTree",
+    "javax.swing.JWindow",
+    "javax.swing.event.ChangeEvent",
+    "javax.swing.table.AbstractTableModel",
+    "javax.swing.table.DefaultTableCellRenderer",
+    "javax.swing.table.DefaultTableModel",
+    "javax.swing.text.DefaultStyledDocument",
+    "javax.swing.text.PlainDocument",
+    "javax.swing.tree.DefaultMutableTreeNode",
+    "javax.swing.tree.DefaultTreeCellRenderer",
+    "javax.swing.tree.DefaultTreeModel",
+];
+
+impl Rule for MissingSerialVersionUid {
+    fn meta(&self) -> &'static RuleMeta {
+        &MISSING_SERIAL_VERSION_UID_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // Enums and records are serialized without it.
+        if scope::field(node, "serialVersionUID").is_some() {
+            return;
+        }
+        let types = ctx.types();
+        let ty = types.declared_by(node);
+        let is_serializable = types.is_a(&ty, "java.io.Serializable")
+            || SERIALIZABLE_COMPONENTS
+                .iter()
+                .any(|component| types.is_a(&ty, component))
+            || classes::supertypes(node)
+                .iter()
+                .any(|supertype| exceptions::is_throwable(ctx.root, supertype));
+        if !is_serializable || is_suppressed(node, "serial") {
+            return;
+        }
+        if let Some(name) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &MISSING_SERIAL_VERSION_UID_META,
+                name.text_range(),
+                format!(
+                    "`{}` is serializable, so it should declare a `serialVersionUID`",
+                    name.text()
+                ),
             ));
         }
     }

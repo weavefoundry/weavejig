@@ -1,7 +1,8 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
+use crate::usages::{access, uses};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
 
 /// A field set to the value it would have anyway: `int n = 0;`,
@@ -93,6 +94,10 @@ impl Rule for ExplicitInitialization {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check(
             &META,
@@ -109,9 +114,38 @@ impl Rule for RedundantFieldInitializer {
         &PMD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check(&PMD_META, node, false, true, out);
     }
+}
+
+/// Whether a field may have been given a value before its initializer runs:
+/// the constructor of a superclass runs first, and may call a method of this
+/// class that sets the field. The initializer then takes that back.
+fn may_be_set_before(field: &SyntaxNode, declarator: &SyntaxNode) -> bool {
+    let Some(body) = field
+        .parent()
+        .filter(|_| !ast::has_modifier(field, STATIC_KW))
+    else {
+        return false;
+    };
+    let has_superclass = body.parent().is_some_and(|class| match class.kind() {
+        CLASS_DECL => child_node(&class, EXTENDS_CLAUSE).is_some(),
+        // The class of a constant extends the `enum`.
+        kind => matches!(kind, NEW_EXPR | ENUM_CONSTANT),
+    });
+    has_superclass
+        && uses(&body, declarator).iter().any(|usage| {
+            access(usage).writes()
+                && usage
+                    .ancestors()
+                    .find(|node| matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL | FIELD_DECL))
+                    .is_some_and(|member| member.kind() == METHOD_DECL)
+        })
 }
 
 /// Reports the fields of a declaration that are initialized to their
@@ -195,18 +229,20 @@ fn check(
             }
             let initializer =
                 TextRange::new(before_eq.text_range().end(), value.text_range().end());
-            out.push(
-                Diagnostic::new(
-                    meta,
-                    name.text_range(),
-                    format!(
-                        "field `{}` is explicitly initialized to `{}`, its default value",
-                        name.text(),
-                        literal.text()
-                    ),
-                )
-                .with_fix("remove the initializer", vec![Edit::delete(initializer)]),
+            let diagnostic = Diagnostic::new(
+                meta,
+                name.text_range(),
+                format!(
+                    "field `{}` is explicitly initialized to `{}`, its default value",
+                    name.text(),
+                    literal.text()
+                ),
             );
+            out.push(if may_be_set_before(node, &declarator) {
+                diagnostic
+            } else {
+                diagnostic.with_fix("remove the initializer", vec![Edit::delete(initializer)])
+            });
         }
     }
 }

@@ -40,6 +40,35 @@ pub const CHECKSTYLE: &[Variant] = &[
         "AbbreviationAsWordInName",
         &[("tokens", "CLASS_DEF,METHOD_DEF")],
     ),
+    (
+        "AnnotatedDeclarationVisibility",
+        &[("annotations", "java.lang.Override")],
+    ),
+    (
+        "AnnotatedDeclarationVisibility",
+        &[
+            (
+                "annotations",
+                "java.lang.Deprecated,org.junit.Test,org.junit.jupiter.api.Test",
+            ),
+            ("visibility", "package"),
+        ],
+    ),
+    (
+        "AnnotatedDeclarationVisibility",
+        &[
+            ("annotations", "org.junit.Test,org.junit.jupiter.api.Test"),
+            ("tokens", "METHOD_DEF,CLASS_DEF"),
+            ("visibility", "private"),
+        ],
+    ),
+    (
+        "AnnotationOnSameLine",
+        &[(
+            "tokens",
+            "ANNOTATION_DEF,PARAMETER_DEF,ANNOTATION_FIELD_DEF,TYPECAST,LITERAL_THROWS,IMPLEMENTS_CLAUSE,TYPE_ARGUMENT,LITERAL_NEW,DOT",
+        )],
+    ),
     ("AnonInnerLength", &[("max", "5")]),
     ("ArrayTypeStyle", &[("javaStyle", "false")]),
     (
@@ -66,6 +95,8 @@ pub const CHECKSTYLE: &[Variant] = &[
         "AvoidEscapedUnicodeCharacters",
         &[("allowNonPrintableEscapes", "true")],
     ),
+    ("AvoidModuleImport", &[("maxAllowedModuleImports", "1")]),
+    ("AvoidModuleImport", &[("excludes", "java.base,java.sql")]),
     ("AvoidNestedBlocks", &[("allowInSwitchCase", "true")]),
     ("AvoidStarImport", &[("allowClassImports", "true")]),
     ("AvoidStarImport", &[("allowStaticMemberImports", "true")]),
@@ -84,6 +115,7 @@ pub const CHECKSTYLE: &[Variant] = &[
             "org.junit.Assert.*,java.util.Objects.requireNonNull,org.junit.jupiter.api.Assertions.*",
         )],
     ),
+    ("BlockCommentEndPosition", &[("strategy", "alone")]),
     ("BooleanExpressionComplexity", &[("max", "1")]),
     (
         "BooleanExpressionComplexity",
@@ -191,6 +223,24 @@ pub const CHECKSTYLE: &[Variant] = &[
         "EmptyCatchBlock",
         &[("exceptionVariableName", "expected|ignore")],
     ),
+    (
+        "EmptyLineWrappingInBlock",
+        &[
+            ("topSeparator", "no_empty_line"),
+            ("bottomSeparator", "no_empty_line"),
+        ],
+    ),
+    (
+        "EmptyLineWrappingInBlock",
+        &[("topSeparator", "empty_line_allowed")],
+    ),
+    (
+        "EmptyLineWrappingInBlock",
+        &[(
+            "tokens",
+            "METHOD_DEF,CTOR_DEF,LITERAL_IF,LITERAL_ELSE,LITERAL_NEW,ARRAY_INIT,LAMBDA,SLIST,LITERAL_CASE,STATIC_INIT",
+        )],
+    ),
     ("EqualsAvoidNull", &[("ignoreEqualsIgnoreCase", "true")]),
     ("ExecutableStatementCount", &[("max", "10")]),
     (
@@ -235,6 +285,15 @@ pub const CHECKSTYLE: &[Variant] = &[
             "SuppressWarnings,Deprecated,GwtCompatible",
         )],
     ),
+    ("IllegalBlockTag", &[("tag", "@author")]),
+    (
+        "IllegalBlockTag",
+        &[("tag", "@since"), ("tagTextPattern", "^[0-9.]+$")],
+    ),
+    (
+        "IllegalBlockTag",
+        &[("tag", "@return"), ("tokens", "METHOD_DEF")],
+    ),
     (
         "IllegalImport",
         &[(
@@ -264,6 +323,16 @@ pub const CHECKSTYLE: &[Variant] = &[
             "classes",
             "java.lang.Boolean,java.util.ArrayList,java.lang.String,java.lang.Integer",
         )],
+    ),
+    (
+        "IllegalSymbol",
+        &[
+            (
+                "tokens",
+                "COMMENT_CONTENT,STRING_LITERAL,CHAR_LITERAL,TEXT_BLOCK_CONTENT,IDENT",
+            ),
+            ("symbolCodes", "0x0080-0x10FFFF"),
+        ],
     ),
     (
         "IllegalTokenText",
@@ -329,6 +398,14 @@ pub const CHECKSTYLE: &[Variant] = &[
     ("JavaNCSS", &[("recordMaximum", "5")]),
     ("JavadocContentLocation", &[("location", "first_line")]),
     ("JavadocLeadingAsteriskAlign", &[("indentation", "2")]),
+    (
+        "JavadocLinkWellKnownApi",
+        &[("wellKnownQualifiedPackages", "java.util,java.io")],
+    ),
+    (
+        "JavadocLinkWellKnownApi",
+        &[("wellKnownSimpleNames", "Object,List,Map")],
+    ),
     ("JavadocMethod", &[("accessModifiers", "public")]),
     (
         "JavadocMethod",
@@ -345,6 +422,19 @@ pub const CHECKSTYLE: &[Variant] = &[
     ),
     ("JavadocPackage", &[("allowLegacy", "true")]),
     ("JavadocParagraph", &[("allowNewlineParagraph", "false")]),
+    ("JavadocRegexp", &[("format", "\\bTODO\\b")]),
+    (
+        "JavadocRegexp",
+        &[("format", "\\bfixme\\b"), ("ignoreCase", "true")],
+    ),
+    (
+        "JavadocRegexp",
+        &[
+            ("format", "\\bthis method\\b"),
+            ("ignoreCase", "true"),
+            ("ignoreMarkup", "true"),
+        ],
+    ),
     ("JavadocTagContinuationIndentation", &[("offset", "2")]),
     ("JavadocType", &[("allowMissingParamTags", "true")]),
     ("JavadocType", &[("allowUnknownTags", "true")]),
@@ -369,11 +459,25 @@ pub const CHECKSTYLE: &[Variant] = &[
             ("authorFormat", "\\S"),
         ],
     ),
+    ("JavadocUtilizingTrailingSpace", &[("lineLimit", "100")]),
+    (
+        "JavadocUtilizingTrailingSpace",
+        &[("validateOnlyJoinableLines", "false")],
+    ),
+    (
+        "JavadocUtilizingTrailingSpace",
+        &[
+            ("ignoreTooShortPattern", "[.]$"),
+            ("ignorePattern", "\\{@link"),
+        ],
+    ),
     ("JavadocVariable", &[("accessModifiers", "public")]),
     ("JavadocVariable", &[("ignoreNamePattern", "^[a-z].*$")]),
     ("JavadocVariable", &[("tokens", "VARIABLE_DEF")]),
     ("LambdaBodyLength", &[("max", "3")]),
     ("LambdaParameterName", &[("format", "^[a-z]$")]),
+    ("LineEnding", &[("lineEnding", "crlf")]),
+    ("LineEnding", &[("lineEnding", "cr")]),
     ("LineLength", &[("max", "120")]),
     (
         "LineLength",
@@ -511,6 +615,13 @@ pub const CHECKSTYLE: &[Variant] = &[
             "public, protected, private, static, abstract, final, transient, volatile, synchronized, native, strictfp, default, sealed, non-sealed",
         )],
     ),
+    ("ModuleDirectiveOrder", &[("order", "exports,requires")]),
+    (
+        "ModuleDirectiveOrder",
+        &[("validateBlockSeparation", "false")],
+    ),
+    ("ModuleImportOrder", &[("option", "bottom")]),
+    ("ModuleImportOrder", &[("separated", "true")]),
     ("NPathComplexity", &[("max", "20")]),
     ("NeedBraces", &[("allowEmptyLoopBody", "true")]),
     ("NeedBraces", &[("allowSingleLineStatement", "true")]),
@@ -539,6 +650,10 @@ pub const CHECKSTYLE: &[Variant] = &[
     (
         "OneStatementPerLine",
         &[("treatTryResourcesAsStatement", "true")],
+    ),
+    (
+        "OpenjdkAnnotationLocation",
+        &[("tokens", "METHOD_DEF,ENUM_CONSTANT_DEF")],
     ),
     ("OuterTypeNumber", &[("max", "0")]),
     (
@@ -610,6 +725,8 @@ pub const CHECKSTYLE: &[Variant] = &[
             "VARIABLE_DEF,PATTERN_VARIABLE_DEF,LITERAL_CATCH,LAMBDA",
         )],
     ),
+    ("RedundantThis", &[("allowAdjacentToRequiredThis", "false")]),
+    ("RedundantThis", &[("checkMethods", "true")]),
     ("RegexpSingleline", &[("format", "\\s+$")]),
     (
         "RegexpSingleline",
@@ -642,6 +759,21 @@ pub const CHECKSTYLE: &[Variant] = &[
             ("ignoreCase", "true"),
             ("minimum", "1"),
             ("maximum", "100"),
+        ],
+    ),
+    ("RequireThis", &[("validateOnlyOverlapping", "false")]),
+    (
+        "RequireThis",
+        &[
+            ("validateOnlyOverlapping", "false"),
+            ("checkFields", "false"),
+        ],
+    ),
+    (
+        "RequireThis",
+        &[
+            ("validateOnlyOverlapping", "false"),
+            ("checkMethods", "false"),
         ],
     ),
     ("ReturnCount", &[("max", "1")]),
@@ -683,6 +815,12 @@ pub const CHECKSTYLE: &[Variant] = &[
         &[("max", "1"), ("ignorePrivateMethods", "false")],
     ),
     ("TodoComment", &[("format", "(TODO)|(FIXME)")]),
+    ("TypeBodyPadding", &[("allowEmpty", "false")]),
+    ("TypeBodyPadding", &[("atStartOfBody", "false")]),
+    ("TypeBodyPadding", &[("atEndOfBody", "false")]),
+    ("TypeBodyPadding", &[("skipInner", "false")]),
+    ("TypeBodyPadding", &[("skipLocal", "false")]),
+    ("TypeBodyPadding", &[("tokens", "INTERFACE_DEF,ENUM_DEF")]),
     (
         "TypeName",
         &[("applyToPublic", "false"), ("format", "^[A-Z][a-z]*$")],
@@ -739,6 +877,27 @@ pub const CHECKSTYLE: &[Variant] = &[
         )],
     ),
     ("UnusedImports", &[("processJavadoc", "false")]),
+    ("UnusedPrivateField", &[("ignoredFieldPattern", "a")]),
+    (
+        "UnusedPrivateField",
+        &[("ignoreAnnotationCanonicalNames", "Override")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("allowedDistance", "1")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("ignoreFinal", "false")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("ignoreVariablePattern", "[a-m].*")],
+    ),
+    (
+        "VariableDeclarationUsageDistance",
+        &[("validateBetweenScopes", "true"), ("allowedDistance", "2")],
+    ),
     ("VisibilityModifier", &[("packageAllowed", "true")]),
     ("VisibilityModifier", &[("protectedAllowed", "true")]),
     (
@@ -1323,6 +1482,10 @@ pub const CHECKSTYLE: &[Variant] = &[
     ("SingleSpaceSeparator", &[("validateComments", "true")]),
     ("TypecastParenPad", &[("option", "space")]),
     ("WhitespaceAfter", &[("tokens", "COMMA,SEMI")]),
+    (
+        "WhitespaceAfter",
+        &[("tokens", "ANNOTATIONS,SINGLE_LINE_COMMENT")],
+    ),
     ("WhitespaceAround", &[("allowEmptyCatches", "true")]),
     ("WhitespaceAround", &[("allowEmptyConstructors", "true")]),
     ("WhitespaceAround", &[("allowEmptyLambdas", "true")]),
@@ -1353,4 +1516,19 @@ pub const CHECKSTYLE: &[Variant] = &[
     // makes of the check with nothing set is here instead.
     ("UnusedLocalVariable", &[]),
     ("UnusedLocalVariable", &[("allowUnnamedVariables", "false")]),
+    ("WriteTag", &[("tag", "@author")]),
+    (
+        "WriteTag",
+        &[("tag", "@author"), ("tagFormat", "^\\S+ \\S+$")],
+    ),
+    (
+        "WriteTag",
+        &[
+            ("tag", "@since"),
+            (
+                "tokens",
+                "METHOD_DEF,CTOR_DEF,COMPACT_CTOR_DEF,ENUM_CONSTANT_DEF,ANNOTATION_FIELD_DEF",
+            ),
+        ],
+    ),
 ];

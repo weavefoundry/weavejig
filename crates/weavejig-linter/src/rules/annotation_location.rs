@@ -1,8 +1,8 @@
 //! The rule about where the annotations of a declaration are written.
 
 use weavejig_syntax::{
-    NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, first_token, last_token,
-    next_significant_token, significant_children,
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, child_node,
+    first_token, last_token, next_significant_token, significant_children,
 };
 
 use crate::layout::{Cs, blank_before, gap, indentation, line_break, space_before};
@@ -66,7 +66,7 @@ static META: RuleMeta = RuleMeta::new(
 
 /// What a declaration is to the rule. A field is a variable to it, and a
 /// local variable is not.
-fn annotated(node: &SyntaxNode) -> Option<Cs> {
+pub(super) fn annotated(node: &SyntaxNode) -> Option<Cs> {
     Some(match node.kind() {
         PACKAGE_DECL => Cs::PackageDef,
         CLASS_DECL => Cs::ClassDef,
@@ -106,6 +106,32 @@ fn has_arguments(annotation: &SyntaxNode) -> bool {
         })
 }
 
+/// The annotations of a declaration before its first modifier that is a
+/// keyword, and what follows each of them.
+pub(super) fn leading_annotations(node: &SyntaxNode) -> Vec<(SyntaxNode, SyntaxToken)> {
+    let mut annotations = Vec::new();
+    let Some(modifiers) = child_node(node, MODIFIERS) else {
+        return annotations;
+    };
+    let mut elements = significant_children(&modifiers).peekable();
+    while let Some(NodeOrToken::Node(annotation)) = elements.next() {
+        if annotation.kind() != ANNOTATION {
+            break;
+        }
+        let next = match elements.peek() {
+            Some(NodeOrToken::Node(next)) => first_token(next),
+            Some(NodeOrToken::Token(next)) => Some(next.clone()),
+            None => last_token(&modifiers).and_then(|last| next_significant_token(&last)),
+        };
+        // Only a broken file ends with an annotation.
+        let Some(next) = next else {
+            break;
+        };
+        annotations.push((annotation, next));
+    }
+    annotations
+}
+
 /// The edit that puts what follows `from` on a line of its own, indented
 /// as the line of `level`: if only whitespace is between them.
 fn break_between(
@@ -126,6 +152,10 @@ impl Rule for AnnotationLocation {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(kind) = annotated(node) else {
             return;
@@ -133,27 +163,7 @@ impl Rule for AnnotationLocation {
         if !ctx.checks(kind) {
             return;
         }
-        let Some(modifiers) = node.children().find(|child| child.kind() == MODIFIERS) else {
-            return;
-        };
-        // The annotations before the first modifier that is a keyword, and
-        // what follows each of them.
-        let mut elements = significant_children(&modifiers).peekable();
-        let mut annotations: Vec<(SyntaxNode, SyntaxToken)> = Vec::new();
-        while let Some(NodeOrToken::Node(annotation)) = elements.next() {
-            if annotation.kind() != ANNOTATION {
-                break;
-            }
-            let next = match elements.peek() {
-                Some(NodeOrToken::Node(next)) => first_token(next),
-                Some(NodeOrToken::Token(next)) => Some(next.clone()),
-                None => last_token(&modifiers).and_then(|last| next_significant_token(&last)),
-            };
-            let Some(next) = next else {
-                return;
-            };
-            annotations.push((annotation, next));
-        }
+        let annotations = leading_annotations(node);
         let Some(level) = annotations
             .first()
             .and_then(|(first, _)| first_token(first))

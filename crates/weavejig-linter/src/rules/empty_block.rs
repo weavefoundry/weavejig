@@ -1,4 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, first_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token, first_token,
+};
 
 use super::unused::is_meant_unused;
 use crate::options::{OptionDefault, OptionSpec};
@@ -54,6 +56,10 @@ static META: RuleMeta = RuleMeta::new(
 impl Rule for EmptyBlock {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_BLOCK, BLOCK]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -190,6 +196,10 @@ fn body_of(statement: &SyntaxNode) -> Option<SyntaxNode> {
 impl Rule for EmptyControlStatement {
     fn meta(&self) -> &'static RuleMeta {
         &PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

@@ -1,6 +1,6 @@
 //! Maps byte offsets to line and column numbers.
 
-use crate::{TextRange, TextSize};
+use crate::{BYTE_ORDER_MARK, TextRange, TextSize};
 
 /// A 1-based line and column. Columns count Unicode scalar values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -58,7 +58,13 @@ impl LineIndex {
         let offset = u32::from(offset).min(text.len() as u32);
         let line = self.line_starts.partition_point(|&start| start <= offset) - 1;
         let line_start = self.line_starts[line] as usize;
-        let column = text[line_start..offset as usize].chars().count() as u32;
+        let before = &text[line_start..offset as usize];
+        // Editors do not show a byte-order mark, so it is no column.
+        let before = match line {
+            0 => before.strip_prefix(BYTE_ORDER_MARK).unwrap_or(before),
+            _ => before,
+        };
+        let column = before.chars().count() as u32;
         LineCol {
             line: line as u32 + 1,
             column: column + 1,
@@ -86,6 +92,14 @@ mod tests {
         // `é` is two bytes but one column.
         assert_eq!(at(10), (3, 3));
         assert_eq!(at(12), (4, 1));
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_no_column() {
+        let text = "\u{feff}ab";
+        let index = LineIndex::new(text);
+        let column = |offset| index.line_col(text, TextSize::new(offset)).column;
+        assert_eq!((column(0), column(3), column(4)), (1, 1, 2));
     }
 
     #[test]

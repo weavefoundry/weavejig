@@ -2,7 +2,7 @@
 //! is recorded in `diagnostics.txt`, which the scoring harness has checked
 //! against Checkstyle and PMD. See the README there.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,21 +15,25 @@ fn probes_dir() -> PathBuf {
 
 /// Rules the probes cannot trip with default options: a file would have to
 /// be thousands of lines long, the rule does nothing until configured, or
-/// what it reports does not compile. They are tested in `rules.rs` and
-/// `takeover.rs`.
-const NOT_PROBED: [&str; 12] = [
+/// what it reports does not compile. They are tested in `rules.rs`,
+/// `takeover.rs` and `pmd_types.rs`.
+const NOT_PROBED: [&str; 16] = [
     "file-length",
     "header",
+    "illegal-block-tag",
     "illegal-instantiation",
     "illegal-token-text",
     "import-control",
+    "invalid-java-bean",
     "method-length",
+    "multi-file-regexp-header",
     "package-annotation",
     "regexp-header",
     "regexp-multiline",
     "regexp-on-filename",
     "regexp-singleline",
     "regexp-singleline-java",
+    "write-tag",
 ];
 
 /// The Java files in `dir` and the directories under it.
@@ -63,14 +67,21 @@ fn probes_report_what_is_recorded() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
+        // A line for each rule, with all the places it reports: a line for
+        // each place would make a file of many megabytes.
+        let mut places: BTreeMap<&str, String> = BTreeMap::new();
         for diagnostic in lint(Source::new(&text, Some(path)), &rules) {
             let at = index.line_col(&text, diagnostic.range.start());
-            actual.push_str(&format!(
-                "{name}:{}:{}: {}\n",
-                at.line, at.column, diagnostic.rule
-            ));
-            reported.insert(diagnostic.rule);
+            places
+                .entry(diagnostic.rule)
+                .or_default()
+                .push_str(&format!(" {}:{}", at.line, at.column));
         }
+        actual.push_str(&format!("{name}\n"));
+        for (rule, places) in &places {
+            actual.push_str(&format!("  {rule}{places}\n"));
+        }
+        reported.extend(places.into_keys());
     }
 
     let recorded = dir.join("diagnostics.txt");
@@ -95,17 +106,39 @@ fn probes_report_what_is_recorded() {
     }
 }
 
+/// The first line that differs, by file and rule, and the places that only
+/// one side has.
 fn first_difference(expected: &str, actual: &str) -> String {
     let (mut expected, mut actual) = (expected.lines(), actual.lines());
+    let mut file = "";
     loop {
         match (expected.next(), actual.next()) {
-            (Some(e), Some(a)) if e == a => {}
             (None, None) => return String::new(),
+            (Some(e), Some(a)) if e == a => {
+                if !a.starts_with(' ') {
+                    file = a;
+                }
+            }
             (e, a) => {
+                let (e, a) = (e.unwrap_or_default(), a.unwrap_or_default());
+                let rule = |line: &str| line.split(' ').nth(2).unwrap_or("nothing").to_string();
+                if rule(e) != rule(a) {
+                    return format!(
+                        "{file}: recorded is `{}`, reported is `{}`",
+                        rule(e),
+                        rule(a)
+                    );
+                }
+                let only = |line: &str, other: &str| {
+                    let other: BTreeSet<&str> = other.split(' ').collect();
+                    let only: Vec<_> = line.split(' ').filter(|at| !other.contains(at)).collect();
+                    only.join(" ")
+                };
                 return format!(
-                    "first difference:\n  recorded: {}\n  reported: {}",
-                    e.unwrap_or("(nothing more)"),
-                    a.unwrap_or("(nothing more)")
+                    "{file}: {}\n  only recorded: {}\n  only reported: {}",
+                    rule(a),
+                    only(e, a),
+                    only(a, e)
                 );
             }
         }

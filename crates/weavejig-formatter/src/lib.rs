@@ -19,7 +19,7 @@
 //! there are (only unused ones may go), how string literals joined by `+`
 //! are split, the indentation of text blocks ([`textblock`]), which is not
 //! part of their value, and whether the tokens that do nothing are there. If
-//! any other token or comment would be added, dropped or changed, [`format`]
+//! any other token or comment would be added, dropped or changed, [`format()`]
 //! returns an error instead of the text, so a formatter bug cannot silently
 //! damage code.
 
@@ -31,12 +31,19 @@ mod javadoc;
 mod modifiers;
 mod printer;
 mod redundant;
+mod references;
 mod spacing;
 mod strings;
 mod textblock;
 mod verify;
+mod width;
 
-use weavejig_syntax::{SyntaxError, SyntaxNode, TextRange, TextSize, parse};
+use std::borrow::Cow;
+use std::ops::Range;
+
+use weavejig_syntax::{
+    BYTE_ORDER_MARK, Parse, SyntaxError, SyntaxNode, TextRange, TextSize, parse,
+};
 
 /// The two styles google-java-format offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,23 +114,93 @@ pub fn format(text: &str, options: &FormatOptions) -> Result<String, FormatError
     if !parse.is_ok() {
         return Err(FormatError::Syntax(parse.errors().to_vec()));
     }
-    let fixed = fix(text, &parse.syntax());
-    let parse = match &fixed {
-        Some(fixed) => weavejig_syntax::parse(fixed),
-        None => parse,
-    };
+    let original = parse.syntax();
+    let parse = fix(text, parse);
     if !parse.is_ok() {
         return Err(FormatError::Internal(
             "fixing modifiers, imports or redundant tokens broke the syntax".to_string(),
         ));
     }
-    let root = parse.syntax();
-    let doc = doc::place_comment_breaks(format::Formatter::new(&root, options).node(&root));
-    let formatted = printer::print(&doc, FormatOptions::LINE_WIDTH);
-    let formatted = strings::reflow(&formatted, FormatOptions::LINE_WIDTH).unwrap_or(formatted);
-    let formatted = with_line_separator(&formatted, line_separator(text));
-    verify::check(text, &formatted).map_err(FormatError::Internal)?;
+    let formatted = lay_out(&parse.syntax(), options);
+    let split = |text: &str| strings::reflow(text, FormatOptions::LINE_WIDTH);
+    let formatted = match split(&formatted) {
+        None => formatted,
+        Some(first) => match lay_out_again(&formatted, &first.statements, options) {
+            Some(again) => split(&again).map_or(again, |second| second.text),
+            None => first.text,
+        },
+    };
+
+    let mut formatted = with_line_separator(&formatted, line_separator(text));
+    if text.starts_with(BYTE_ORDER_MARK) {
+        formatted.insert(0, BYTE_ORDER_MARK);
+    }
+    verify::check(text, &original, &formatted).map_err(FormatError::Internal)?;
     Ok(formatted)
+}
+
+fn lay_out(root: &SyntaxNode, options: &FormatOptions) -> String {
+    let doc = format::Formatter::new(root, options).node(root);
+    printer::print(&doc::place_comment_breaks(doc), FormatOptions::LINE_WIDTH)
+}
+
+/// google-java-format lays the statements out again that it splits a string
+/// in, before it does so. That only shows if there are comments: a `//`
+/// comment that wrapped at the end of a line is several by then, and all but
+/// the first have lines of their own.
+fn lay_out_again(
+    text: &str,
+    statements: &[Range<usize>],
+    options: &FormatOptions,
+) -> Option<String> {
+    let parse = parse(text);
+    let before = significant_ranges(&parse.syntax());
+    // From the end of the token before a statement, so that comments above it
+    // are part of it.
+    let mut commented = Vec::new();
+    for statement in statements {
+        let first = before.partition_point(|token| token.end <= statement.start);
+        let after = before.partition_point(|token| token.start < statement.end);
+        let start = first.checked_sub(1).map_or(0, |token| before[token].end);
+        if text[start..statement.end].contains("//") {
+            commented.push(first..after);
+        }
+    }
+    if commented.is_empty() || !parse.is_ok() {
+        return None;
+    }
+    let again = lay_out(&parse.syntax(), options);
+    let after = significant_ranges(&weavejig_syntax::parse(&again).syntax());
+    if after.len() != before.len() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for tokens in commented {
+        // From the end of one token to the end of another.
+        let part = |ranges: &[Range<usize>]| {
+            let start = tokens.start.checked_sub(1).map_or(0, |i| ranges[i].end);
+            start..ranges[tokens.end - 1].end
+        };
+        let (old, new) = (part(&before), part(&after));
+        // Statements inside one that was laid out again went with it.
+        if old.start >= at {
+            out.push_str(&text[at..old.start]);
+            out.push_str(&again[new]);
+            at = old.end;
+        }
+    }
+    out.push_str(&text[at..]);
+    Some(out)
+}
+
+/// Where the tokens are that are not whitespace or comments.
+fn significant_ranges(root: &SyntaxNode) -> Vec<Range<usize>> {
+    root.descendants_with_tokens()
+        .filter_map(|element| element.into_token())
+        .filter(|token| !token.kind().is_trivia() && !token.text().is_empty())
+        .map(|token| token.text_range().into())
+        .collect()
 }
 
 /// A replacement of part of the source text.
@@ -132,15 +209,31 @@ pub(crate) struct Edit {
     pub(crate) text: String,
 }
 
-/// The source with modifiers reordered, unused imports removed and tokens
-/// that do nothing dropped, or `None` if none of that changes anything.
-fn fix(text: &str, root: &SyntaxNode) -> Option<String> {
-    let mut edits = modifiers::reorder(root);
-    edits.extend(imports::fix(text, root));
-    edits.extend(removals(text, redundant::tokens(root)));
-    if edits.is_empty() {
-        return None;
+/// Puts modifiers in order, removes unused imports and tokens that do
+/// nothing, and then sorts the imports that are left.
+fn fix(text: &str, parse: Parse) -> Parse {
+    let root = parse.syntax();
+    let mut edits = modifiers::reorder(&root);
+    edits.extend(imports::remove_unused(text, &root));
+    edits.extend(removals(text, redundant::tokens(&root)));
+    let (text, parse) = if edits.is_empty() {
+        (Cow::Borrowed(text), parse)
+    } else {
+        let fixed = apply(text, edits);
+        let parse = weavejig_syntax::parse(&fixed);
+        (Cow::Owned(fixed), parse)
+    };
+    if !parse.is_ok() {
+        return parse;
     }
+    match imports::sort(&text, &parse.syntax()) {
+        Some(sorted) => weavejig_syntax::parse(&apply(&text, vec![sorted])),
+        None => parse,
+    }
+}
+
+/// The text with edits made, no two of which overlap.
+fn apply(text: &str, mut edits: Vec<Edit>) -> String {
     edits.sort_by_key(|edit| edit.range.start());
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -151,7 +244,7 @@ fn fix(text: &str, root: &SyntaxNode) -> Option<String> {
         at = usize::from(edit.range.end());
     }
     out.push_str(&text[at..]);
-    Some(out)
+    out
 }
 
 /// The edits that remove the tokens at `ranges`, which are in source order.
@@ -293,6 +386,14 @@ mod tests {
         assert_eq!(
             format("class A {\n  int x;\n  ;;\n  ; ;\n  int y;\n}\n", &options).unwrap(),
             "class A {\n  int x;\n  int y;\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_stays() {
+        assert_eq!(
+            format("\u{feff}class A{}", &FormatOptions::default()).unwrap(),
+            "\u{feff}class A {}\n"
         );
     }
 

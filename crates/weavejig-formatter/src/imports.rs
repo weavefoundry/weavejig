@@ -1,8 +1,9 @@
 //! Unused imports, and the order of the import section.
 //!
 //! Before it formats a file, google-java-format removes the imports nothing
-//! uses and then sorts the rest. [`fix`] does both to the source text, and
-//! the formatter lays the result out. The rules, as observed:
+//! uses ([`remove_unused`]) and then sorts the rest ([`sort`]). Both happen to
+//! the source text, and the formatter lays the result out. The rules, as
+//! observed:
 //!
 //! - A single-type or static import is used when its simple name is: when
 //!   an identifier in the code has that name ([`code_names`]), or a Javadoc
@@ -10,7 +11,7 @@
 //!   `@see Name#member(Name)`, and so on). Javadoc elsewhere, ordinary
 //!   comments, `{@code Name}`, member names (`x.Name`) and the names
 //!   declarations introduce do not count.
-//! - Wildcard imports always stay. Non-static imports from `java.lang` or
+//! - Wildcard and module imports always stay. Non-static imports from `java.lang` or
 //!   from the file's own package always go, used or not.
 //! - Each import carries the comments that follow it: a `//` comment on its
 //!   line, then `//` comments that start in the first column of each line
@@ -20,18 +21,19 @@
 //!   of comment, followed by more imports, is refused by google-java-format.
 //!   For such a file, unused imports are removed here and the formatter
 //!   sorts what is left in its own way.
-//! - The comments of a removed import join those of the import before it,
-//!   or the comments at the top when there is none.
+//! - An unused import goes with the line break right after it. Its comments
+//!   and the blank lines around it stay where they are.
 
 use std::collections::HashSet;
 
 use weavejig_syntax::{
+    NodeOrToken, SyntaxElement,
     SyntaxKind::{self, *},
     SyntaxNode, SyntaxToken, TextRange, TextSize, child_node, first_token, last_token,
     prev_significant_token, significant_children,
 };
 
-use crate::Edit;
+use crate::{Edit, references};
 
 /// Nodes whose own identifiers are names they declare, not references.
 const DECLARES_NAMES: [SyntaxKind; 15] = [
@@ -53,7 +55,7 @@ const DECLARES_NAMES: [SyntaxKind; 15] = [
 ];
 
 /// Declarations whose Javadoc google-java-format reads for references.
-const DOCUMENTED: [SyntaxKind; 11] = [
+pub(crate) const DOCUMENTED: [SyntaxKind; 11] = [
     PACKAGE_DECL,
     MODULE_DECL,
     CLASS_DECL,
@@ -67,37 +69,65 @@ const DOCUMENTED: [SyntaxKind; 11] = [
     ENUM_CONSTANT,
 ];
 
-/// The dotted name an import declaration names, and whether it is static.
-pub(crate) fn import_name(import: &SyntaxNode) -> (bool, String) {
-    let mut is_static = false;
+/// The kinds of import, in the order their blocks come in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ImportKind {
+    /// `import static a.B.c;`
+    Static,
+    /// `import module a.b;`
+    Module,
+    /// `import a.B;`
+    Type,
+}
+
+/// Whether `node` is an import declaration of any kind.
+pub(crate) fn is_import(node: &SyntaxNode) -> bool {
+    matches!(node.kind(), IMPORT_DECL | MODULE_IMPORT_DECL)
+}
+
+/// The kind of an import declaration and the dotted name it names.
+pub(crate) fn import_name(import: &SyntaxNode) -> (ImportKind, String) {
+    let mut kind = ImportKind::Type;
     let mut name = String::new();
-    for element in significant_children(import) {
-        match element.kind() {
-            IMPORT_KW | SEMI => {}
-            STATIC_KW => is_static = true,
-            _ => name.push_str(&element.to_string()),
+    if import.kind() == MODULE_IMPORT_DECL {
+        kind = ImportKind::Module;
+        name.extend(child_node(import, NAME).map(|name| code(&name.into())));
+    } else {
+        for element in significant_children(import) {
+            match element.kind() {
+                IMPORT_KW | SEMI => {}
+                STATIC_KW => kind = ImportKind::Static,
+                _ => name.push_str(&code(&element)),
+            }
         }
     }
-    (is_static, name.split_whitespace().collect())
+    (kind, name)
+}
+
+/// The text of a name, less the whitespace and comments in it.
+fn code(element: &SyntaxElement) -> String {
+    match element {
+        NodeOrToken::Token(token) => token.text().to_string(),
+        NodeOrToken::Node(node) => node
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| !token.kind().is_trivia())
+            .map(|token| token.text().to_string())
+            .collect(),
+    }
 }
 
 /// The package the file declares.
 pub(crate) fn package_name(root: &SyntaxNode) -> Option<String> {
     let name = child_node(&child_node(root, PACKAGE_DECL)?, NAME)?;
-    Some(
-        name.descendants_with_tokens()
-            .filter_map(|element| element.into_token())
-            .filter(|token| !token.kind().is_trivia())
-            .map(|token| token.text().to_string())
-            .collect(),
-    )
+    Some(code(&name.into()))
 }
 
 /// Whether an import does nothing: it imports a class, or every class, from
 /// `java.lang` or from the file's own package, which are in scope anyway.
-pub(crate) fn is_redundant(is_static: bool, name: &str, package: Option<&str>) -> bool {
+pub(crate) fn is_redundant(kind: ImportKind, name: &str, package: Option<&str>) -> bool {
     match name.rsplit_once('.') {
-        Some((qualifier, _)) if !is_static => {
+        Some((qualifier, _)) if kind == ImportKind::Type => {
             qualifier == "java.lang" || Some(qualifier) == package
         }
         _ => false,
@@ -118,7 +148,7 @@ pub(crate) fn code_names(root: &SyntaxNode) -> HashSet<String> {
             continue;
         };
         let in_header = parent.ancestors().any(|node| {
-            node.kind() == IMPORT_DECL
+            is_import(&node)
                 || (node.kind() == NAME && node.parent().is_some_and(|p| p.kind() == PACKAGE_DECL))
         });
         let is_member = prev_significant_token(&token)
@@ -141,86 +171,48 @@ fn javadoc_names(root: &SyntaxNode, names: &mut HashSet<String>) {
         .filter(|node| DOCUMENTED.contains(&node.kind()))
     {
         let mut token = first_token(&node).and_then(|first| first.prev_token());
+        // The lines of a comment in Markdown, last first, which documents
+        // the declaration if no other Javadoc comes after it.
+        let mut markdown: Vec<SyntaxToken> = Vec::new();
+        let mut found = false;
         while let Some(trivia) = token.filter(|token| token.kind().is_trivia()) {
             if trivia.kind() == BLOCK_COMMENT && is_javadoc(trivia.text()) {
-                references(trivia.text(), names);
+                references::collect(trivia.text(), names);
+                found = true;
+            } else if trivia.kind() == LINE_COMMENT && trivia.text().starts_with("///") {
+                markdown.push(trivia.clone());
+            }
+            let run_ends = !matches!(trivia.kind(), LINE_COMMENT if trivia.text().starts_with("///"))
+                && !(trivia.kind() == WHITESPACE && trivia.text().matches('\n').count() < 2);
+            if run_ends && !markdown.is_empty() {
+                if !found {
+                    references::collect_markdown(&joined(&markdown), names);
+                }
+                found = true;
+                markdown.clear();
             }
             token = trivia.prev_token();
         }
-    }
-}
-
-/// Adds the names a Javadoc comment's references start with: those of
-/// `{@link}`, `{@linkplain}`, `{@value}`, `@see`, `@throws` and
-/// `@exception`, and the parameter types of a referenced method.
-fn references(comment: &str, names: &mut HashSet<String>) {
-    let body = comment
-        .strip_prefix("/**")
-        .and_then(|body| body.strip_suffix("*/"))
-        .unwrap_or(comment);
-    let lines: Vec<&str> = body
-        .lines()
-        .map(|line| {
-            let line = line.trim_start();
-            line.strip_prefix('*').unwrap_or(line).trim_start()
-        })
-        .collect();
-    for line in &lines {
-        for tag in ["@see", "@throws", "@exception"] {
-            if let Some(rest) = line.strip_prefix(tag)
-                && rest.starts_with(char::is_whitespace)
-            {
-                reference(rest, names);
-            }
-        }
-    }
-    let text = lines.join("\n");
-    let mut rest = text.as_str();
-    while let Some(at) = rest.find("{@") {
-        rest = &rest[at + 2..];
-        let tag_end = rest
-            .find(|c: char| !c.is_ascii_alphabetic())
-            .unwrap_or(rest.len());
-        let (tag, after) = rest.split_at(tag_end);
-        if matches!(tag, "link" | "linkplain" | "value") && after.starts_with(char::is_whitespace) {
-            reference(after, names);
+        if !found && !markdown.is_empty() {
+            references::collect_markdown(&joined(&markdown), names);
         }
     }
 }
 
-/// Adds the names a Javadoc reference such as `Foo.Bar#baz(Qux, int)` at
-/// the start of `text` begins with.
-fn reference(text: &str, names: &mut HashSet<String>) {
-    let text = text.trim_start();
-    let end = text
-        .find(|c: char| c.is_whitespace() || c == '}' || c == '(')
-        .unwrap_or(text.len());
-    names.extend(leading_identifier(&text[..end]));
-    if let Some(params) = text[end..].strip_prefix('(') {
-        let params = &params[..params.find(')').unwrap_or(params.len())];
-        for param in params.split(',') {
-            names.extend(leading_identifier(param.trim_start()));
-        }
-    }
-}
-
-fn leading_identifier(text: &str) -> Option<String> {
-    let end = text
-        .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-        .unwrap_or(text.len());
-    let name = &text[..end];
-    (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit())).then(|| name.to_string())
+/// The text of the comments in `lines`, which are given last to first.
+fn joined(lines: &[SyntaxToken]) -> String {
+    let lines: Vec<&str> = lines.iter().rev().map(SyntaxToken::text).collect();
+    lines.join("\n")
 }
 
 /// An import declaration and the comments that travel with it.
 struct Entry {
-    is_static: bool,
+    kind: ImportKind,
     name: String,
     /// The declaration as written, `import` to `;`.
     range: TextRange,
     /// Comments, and whether each is on the import's own line.
     comments: Vec<(bool, String)>,
-    keep: bool,
 }
 
 fn line_breaks(whitespace: &str) -> usize {
@@ -263,99 +255,102 @@ fn trailing(semi: &SyntaxToken) -> (Vec<(bool, String)>, TextSize, Option<Syntax
     (comments, end, None)
 }
 
-/// The edits that remove unused imports and sort the import section.
-pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
-    let imports: Vec<SyntaxNode> = root
-        .children()
-        .filter(|child| child.kind() == IMPORT_DECL)
-        .collect();
+/// Whether there is a comment inside an import. Removing it would lose that.
+fn has_comment(import: &SyntaxNode) -> bool {
+    import
+        .descendants_with_tokens()
+        .any(|element| element.kind().is_comment())
+}
+
+/// `import` to `;`, without the whitespace and comments around it.
+fn range_of(import: &SyntaxNode) -> Option<TextRange> {
+    let (first, last) = (first_token(import)?, last_token(import)?);
+    Some(first.text_range().cover(last.text_range()))
+}
+
+/// The edits that remove the imports nothing uses.
+pub(crate) fn remove_unused(text: &str, root: &SyntaxNode) -> Vec<Edit> {
+    let imports: Vec<SyntaxNode> = root.children().filter(is_import).collect();
     if imports.is_empty() {
         return Vec::new();
     }
     let mut used = code_names(root);
     javadoc_names(root, &mut used);
     let package = package_name(root);
-
-    let mut entries = Vec::new();
-    let mut contiguous = true;
-    let mut section_end = TextSize::default();
-    for (i, import) in imports.iter().enumerate() {
-        let (Some(first), Some(semi)) = (first_token(import), last_token(import)) else {
-            return Vec::new();
-        };
-        let (is_static, name) = import_name(import);
-        let keep = !is_redundant(is_static, &name, package.as_deref())
-            && (name.ends_with('*')
-                || name
-                    .rsplit('.')
-                    .next()
-                    .is_some_and(|simple| used.contains(simple)));
-        let (comments, end, next) = trailing(&semi);
-        if let Some(following) = imports.get(i + 1) {
-            let next_start = next.map(|token| token.text_range().start());
-            contiguous &= next_start == first_token(following).map(|t| t.text_range().start());
-        }
-        section_end = end;
-        entries.push(Entry {
-            is_static,
-            name,
-            range: TextRange::new(first.text_range().start(), semi.text_range().end()),
-            comments,
-            keep,
-        });
-    }
-
-    if !contiguous {
-        return entries
-            .iter()
-            .filter(|entry| !entry.keep)
-            .map(|entry| Edit {
-                range: entry.range,
+    let is_unused = |import: &&SyntaxNode| {
+        let (kind, name) = import_name(import);
+        let simple = name.rsplit('.').next().unwrap_or_default();
+        !has_comment(import)
+            && (is_redundant(kind, &name, package.as_deref())
+                || kind != ImportKind::Module && simple != "*" && !used.contains(simple))
+    };
+    imports
+        .iter()
+        .filter(is_unused)
+        .filter_map(range_of)
+        .map(|range| {
+            let after = &text[usize::from(range.end())..];
+            let rest = after.trim_start_matches([' ', '\t']);
+            let line_break = match rest.as_bytes() {
+                [b'\r', b'\n', ..] => 2,
+                [b'\r' | b'\n', ..] => 1,
+                _ => 0,
+            };
+            let end = range.end() + TextSize::of(&after[..after.len() - rest.len() + line_break]);
+            Edit {
+                range: TextRange::new(range.start(), end),
                 text: String::new(),
-            })
-            .collect();
-    }
+            }
+        })
+        .collect()
+}
 
-    // Comments of removed imports, with no kept import before them.
-    let mut top: Vec<String> = Vec::new();
-    let mut kept: Vec<Entry> = Vec::new();
-    for entry in entries.drain(..) {
-        if entry.keep {
-            kept.push(entry);
-            continue;
+/// The edit that sorts the import section and drops duplicates, if it is not
+/// sorted, and has nothing in it that keeps it from being sorted.
+pub(crate) fn sort(text: &str, root: &SyntaxNode) -> Option<Edit> {
+    let imports: Vec<SyntaxNode> = root.children().filter(is_import).collect();
+    let mut entries = Vec::new();
+    let mut section: Option<TextRange> = None;
+    for (i, import) in imports.iter().enumerate() {
+        let range = range_of(import)?;
+        let (kind, name) = import_name(import);
+        let (comments, end, next) = trailing(&last_token(import)?);
+        if let Some(following) = imports.get(i + 1)
+            && next != first_token(following)
+        {
+            return None;
         }
-        let moved = entry.comments.into_iter().map(|(_, comment)| comment);
-        match kept.last_mut() {
-            Some(last) => last.comments.extend(moved.map(|comment| (false, comment))),
-            None => top.extend(moved),
-        }
+        let with_comments = TextRange::new(range.start(), end);
+        section = Some(section.map_or(with_comments, |all| all.cover(with_comments)));
+        entries.push((
+            Entry {
+                kind,
+                name,
+                range,
+                comments,
+            },
+            has_comment(import),
+        ));
     }
-    kept.sort_by(|a, b| (!a.is_static, &a.name).cmp(&(!b.is_static, &b.name)));
+    entries.sort_by(|(a, _), (b, _)| (a.kind, &a.name).cmp(&(b.kind, &b.name)));
     // Of duplicates, the first stays, and keeps the comments of the others.
     let mut unique: Vec<Entry> = Vec::new();
-    for entry in kept {
+    for (entry, commented) in entries {
         match unique.last_mut() {
-            Some(last) if last.is_static == entry.is_static && last.name == entry.name => {
-                last.comments.extend(
-                    entry
-                        .comments
-                        .into_iter()
-                        .map(|(_, comment)| (false, comment)),
-                )
+            Some(last) if !commented && last.kind == entry.kind && last.name == entry.name => {
+                let comments = entry.comments.into_iter();
+                last.comments
+                    .extend(comments.map(|(_, comment)| (false, comment)));
             }
             _ => unique.push(entry),
         }
     }
 
     let mut out = String::new();
-    for comment in &top {
-        out.push_str(comment);
-        out.push('\n');
-    }
     for (i, entry) in unique.iter().enumerate() {
         if i > 0 {
             out.push('\n');
-            if unique[i - 1].is_static != entry.is_static {
+            if unique[i - 1].kind != entry.kind {
                 out.push('\n');
             }
         }
@@ -365,19 +360,14 @@ pub(crate) fn fix(text: &str, root: &SyntaxNode) -> Vec<Edit> {
             out.push_str(comment);
         }
     }
-    let start = imports
-        .first()
-        .and_then(first_token)
-        .map_or_else(TextSize::default, |token| token.text_range().start());
-    let after = &text[usize::from(section_end)..];
+    // The section ends with a blank line.
+    let section = section?;
+    let after = &text[usize::from(section.end())..];
     let rest = after.trim_start();
-    let rest_start = section_end + TextSize::of(&after[..after.len() - rest.len()]);
-    if !out.is_empty() {
-        out.push_str(if rest.is_empty() { "\n" } else { "\n\n" });
-    }
-    let range = TextRange::new(start, rest_start);
-    if text[range] == out {
-        return Vec::new();
-    }
-    vec![Edit { range, text: out }]
+    out.push_str(if rest.is_empty() { "\n" } else { "\n\n" });
+    let range = TextRange::new(
+        section.start(),
+        section.end() + TextSize::of(&after[..after.len() - rest.len()]),
+    );
+    (text[range] != out).then_some(Edit { range, text: out })
 }

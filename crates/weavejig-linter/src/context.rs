@@ -1,12 +1,14 @@
 //! What a rule knows about the file it is checking.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 
 use weavejig_syntax::{LineIndex, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
 use crate::Options;
+use crate::javadoc::Javadoc;
 
 /// A source file to lint: its text, and its path if it has one.
 #[derive(Debug, Clone, Copy)]
@@ -38,10 +40,14 @@ impl<'a> From<&'a String> for Source<'a> {
 /// What several rules want to know about a file, worked out once, when the
 /// first of them asks.
 #[derive(Default)]
-pub(crate) struct Facts {
+pub(crate) struct Facts<'a> {
     javadocs: OnceCell<Vec<(SyntaxToken, Option<SyntaxNode>)>>,
+    /// Javadoc comments taken apart, by where they start.
+    parsed_javadocs: RefCell<HashMap<TextSize, Rc<Javadoc<'a>>>>,
     types: OnceCell<HashMap<String, SyntaxNode>>,
     indent: OnceCell<String>,
+    types_of: OnceCell<crate::types::Types>,
+    flow: OnceCell<crate::flow::Flow>,
 }
 
 /// The file being checked, and the options of the rule checking it.
@@ -54,7 +60,7 @@ pub struct Context<'a> {
     /// name are relative to. `None` for the working directory.
     pub base: Option<&'a Path>,
     lines: &'a LineIndex,
-    facts: &'a Facts,
+    facts: &'a Facts<'a>,
     /// The kinds of token the option `tokens` lists, for the rules that
     /// take Checkstyle's names there.
     tokens: OnceCell<crate::layout::CsSet>,
@@ -67,7 +73,7 @@ impl<'a> Context<'a> {
         lines: &'a LineIndex,
         options: &'a Options,
         base: Option<&'a Path>,
-        facts: &'a Facts,
+        facts: &'a Facts<'a>,
     ) -> Context<'a> {
         Context {
             text: source.text,
@@ -123,6 +129,16 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// A Javadoc comment of the file, taken apart.
+    pub(crate) fn javadoc(&self, comment: &SyntaxToken) -> Rc<Javadoc<'a>> {
+        let range = comment.text_range();
+        let mut parsed = self.facts.parsed_javadocs.borrow_mut();
+        let doc = parsed
+            .entry(range.start())
+            .or_insert_with(|| Rc::new(Javadoc::parse(&self.text[range], range.start())));
+        Rc::clone(doc)
+    }
+
     /// The class, interface, enum or record the file declares under a
     /// simple name: the first, if there are several.
     pub(crate) fn type_named(&self, simple: &str) -> Option<&'a SyntaxNode> {
@@ -138,6 +154,18 @@ impl<'a> Context<'a> {
                 types
             })
             .get(simple)
+    }
+
+    /// The types of the file's expressions.
+    pub(crate) fn types(&self) -> &'a crate::types::Types {
+        self.facts
+            .types_of
+            .get_or_init(|| crate::types::Types::new(self.root))
+    }
+
+    /// What becomes of the values given to the file's variables.
+    pub(crate) fn flow(&self) -> &'a crate::flow::Flow {
+        self.facts.flow.get_or_init(|| crate::flow::of(self.root))
     }
 
     /// The Javadoc comments that document a declaration.

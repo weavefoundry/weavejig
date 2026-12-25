@@ -1,7 +1,8 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
+use crate::types::Types;
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
 /// Parentheses that could be removed without changing what the expression
 /// means are noise, with two exceptions that are left alone unless asked
@@ -71,20 +72,7 @@ enum Verdict {
     Balancing,
 }
 
-/// Whether an expression is evidently a string: a literal, a `String`
-/// variable, or a concatenation with one.
-fn is_string(expr: &SyntaxNode) -> bool {
-    let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        BINARY_EXPR => {
-            ast::operator(&expr) == "+" && expr.children().any(|operand| is_string(&operand))
-        }
-        _ => scope::evident_type(&expr)
-            .is_some_and(|ty| matches!(ty.as_str(), "String" | "java.lang.String")),
-    }
-}
-
-fn verdict(paren: &SyntaxNode, inner: &SyntaxNode, parent: &SyntaxNode) -> Verdict {
+fn verdict(types: &Types, paren: &SyntaxNode, inner: &SyntaxNode, parent: &SyntaxNode) -> Verdict {
     let is_first = parent.children().next().as_ref() == Some(paren);
     let Some(inner_precedence) = precedence(inner) else {
         // A name, a literal, a call and the like bind tighter than anything
@@ -181,8 +169,8 @@ fn verdict(paren: &SyntaxNode, inner: &SyntaxNode, parent: &SyntaxNode) -> Verdi
                 && parent
                     .children()
                     .next()
-                    .is_some_and(|left| is_string(&left))
-                && !is_string(inner)
+                    .is_some_and(|left| types.of(&left).is_string())
+                && !types.of(inner).is_string()
             {
                 return Verdict::Necessary;
             }
@@ -207,10 +195,11 @@ impl Rule for UselessParentheses {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PAREN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PAREN_EXPR {
-            return;
-        }
         let Some(parent) = node.parent() else {
             return;
         };
@@ -226,7 +215,7 @@ impl Rule for UselessParentheses {
         let verdict = if doubled {
             Verdict::Useless
         } else {
-            verdict(node, &inner, &parent)
+            verdict(ctx.types(), node, &inner, &parent)
         };
         let reported = match verdict {
             Verdict::Necessary => false,

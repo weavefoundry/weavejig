@@ -30,9 +30,10 @@ pub(crate) fn space_between(left: &SyntaxToken, right: &SyntaxToken) -> bool {
     if lp == MODIFIERS && rp == MODIFIERS && (lk == MINUS || rk == MINUS) {
         return false;
     }
-    // A prefix operator binds to its operand, but `- -x` must not become `--x`.
+    // A prefix operator binds to its operand, but a sign before another
+    // operator does not: `- -x` must not become `--x`.
     if lp == PREFIX_EXPR && (is_sign(lk) || matches!(lk, BANG | TILDE)) {
-        return is_sign(lk) && is_sign(rk) && left.text()[..1] == right.text()[..1];
+        return matches!(lk, PLUS | MINUS) && (is_sign(rk) || matches!(rk, BANG | TILDE));
     }
 
     match rk {
@@ -59,7 +60,9 @@ pub(crate) fn space_between(left: &SyntaxToken, right: &SyntaxToken) -> bool {
         L_PAREN | L_BRACK | DOT | AT | COLON_COLON => false,
         LT if matches!(lp, TYPE_ARGS | TYPE_PARAMS) => false,
         // `List<String> names` but `Collections.<String>emptyList()`.
-        GT if lp == TYPE_ARGS => !matches!(grandparent_kind(left), METHOD_CALL | METHOD_REF),
+        GT if lp == TYPE_ARGS => {
+            !matches!(grandparent_kind(left), METHOD_CALL | METHOD_REF | NEW_EXPR)
+        }
         _ => true,
     }
 }

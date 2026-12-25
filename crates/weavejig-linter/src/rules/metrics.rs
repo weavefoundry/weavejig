@@ -5,9 +5,9 @@
 //! both have rules for most of them; where the two count alike one rule
 //! here mirrors both, and where they do not there are two.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
-use super::complexity::{self, Cyclo, NPath};
+use super::complexity::{self, Cyclo};
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -38,7 +38,7 @@ fn kind_name(node: &SyntaxNode) -> &'static str {
 
 /// The methods and constructors of a type, as PMD measures them: with or
 /// without a body, but not the compact constructor of a record.
-fn operations(ty: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn operations(ty: &SyntaxNode) -> Vec<SyntaxNode> {
     ast::members(ty)
         .into_iter()
         .filter(|member| match member.kind() {
@@ -85,6 +85,18 @@ static CYCLO_PMD_META: RuleMeta = RuleMeta::new(
 impl Rule for CyclomaticComplexityPmd {
     fn meta(&self) -> &'static RuleMeta {
         &CYCLO_PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -140,7 +152,7 @@ impl Rule for CyclomaticComplexityPmd {
 
 /// Where a type is reported, and what it is called in a message: a named
 /// type at its name, an anonymous class at its `new`.
-fn type_label(node: &SyntaxNode) -> Option<(TextRange, String)> {
+pub(super) fn type_label(node: &SyntaxNode) -> Option<(TextRange, String)> {
     if node.kind() == NEW_EXPR {
         let new = child_token(node, NEW_KW)?;
         return Some((new.text_range(), "the anonymous class".to_string()));
@@ -154,7 +166,7 @@ fn type_label(node: &SyntaxNode) -> Option<(TextRange, String)> {
 }
 
 /// Whether a node is an anonymous class or an enum constant with a body.
-fn is_anonymous(node: &SyntaxNode) -> bool {
+pub(super) fn is_anonymous(node: &SyntaxNode) -> bool {
     matches!(node.kind(), NEW_EXPR | ENUM_CONSTANT) && child_node(node, CLASS_BODY).is_some()
 }
 
@@ -224,6 +236,10 @@ impl Rule for CyclomaticComplexity {
         &CYCLO_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL, INITIALIZER_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_checkstyle_operation(node) {
             return;
@@ -272,6 +288,18 @@ impl Rule for NPathComplexityPmd {
         &NPATH_PMD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl() && !is_anonymous(node) {
             return;
@@ -279,7 +307,7 @@ impl Rule for NPathComplexityPmd {
         let level = ctx.options.int("report-level");
         for operation in operations(node) {
             let body = complexity::operation_body(&operation);
-            let value = body.map_or(1, |body| complexity::npath(&body, NPath::Pmd));
+            let value = body.map_or(1, |body| complexity::pmd_paths(ctx.types(), &body));
             if value >= level.max(0) as u128
                 && let Some(name) = ast::name(&operation)
             {
@@ -318,6 +346,10 @@ impl Rule for NPathComplexity {
         &NPATH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL, INITIALIZER_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_checkstyle_operation(node) {
             return;
@@ -325,7 +357,7 @@ impl Rule for NPathComplexity {
         let Some(body) = complexity::operation_body(node) else {
             return;
         };
-        let value = complexity::npath(&body, NPath::Checkstyle);
+        let value = complexity::checkstyle_paths(&body);
         let max = ctx.options.int("max");
         if value > max.max(0) as u128 {
             out.push(Diagnostic::new(
@@ -340,12 +372,12 @@ impl Rule for NPathComplexity {
 // --- Counting members and imports -----------------------------------------------
 
 /// Reads a non-negative limit from an option.
-fn limit(ctx: &Context<'_>, option: &str) -> usize {
+pub(super) fn limit(ctx: &Context<'_>, option: &str) -> usize {
     usize::try_from(ctx.options.int(option)).unwrap_or(0)
 }
 
 /// Where a class is reported: at its name.
-fn report_at_name(
+pub(super) fn report_at_name(
     meta: &'static RuleMeta,
     node: &SyntaxNode,
     message: String,
@@ -367,7 +399,7 @@ fn is_accessor(method: &SyntaxNode) -> bool {
 }
 
 /// Whether a member is public, written so or implied by an interface.
-fn is_public(member: &SyntaxNode) -> bool {
+pub(super) fn is_public(member: &SyntaxNode) -> bool {
     ast::has_modifier(member, PUBLIC_KW)
         || member.kind() == ENUM_CONSTANT
         || (ast::owner(member).is_some_and(|owner| ast::is_interface(&owner))
@@ -402,10 +434,11 @@ impl Rule for TooManyMethods {
         &TOO_MANY_METHODS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let count = ast::members(node)
             .iter()
             .filter(|member| member.kind() == METHOD_DECL && !is_accessor(member))
@@ -526,10 +559,11 @@ impl Rule for ExcessivePublicCount {
         &EXCESSIVE_PUBLIC_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !node.kind().is_type_decl() {
-            return;
-        }
         // A declaration counts once, however many variables it declares.
         let count = ast::members(node)
             .iter()
@@ -573,10 +607,11 @@ impl Rule for TooManyFields {
         &TOO_MANY_FIELDS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL {
-            return;
-        }
         // A declaration counts once, however many variables it declares.
         let count = ast::members(node)
             .iter()
@@ -631,8 +666,12 @@ impl Rule for AvoidDeeplyNestedIfStmts {
         &DEEPLY_NESTED_IF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT || is_else_if(node) {
+        if is_else_if(node) {
             return;
         }
         let depth = node
@@ -674,6 +713,18 @@ static COGNITIVE_META: RuleMeta = RuleMeta::new(
 impl Rule for CognitiveComplexity {
     fn meta(&self) -> &'static RuleMeta {
         &COGNITIVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -739,6 +790,18 @@ static NCSS_PMD_META: RuleMeta = RuleMeta::new(
 impl Rule for NcssCount {
     fn meta(&self) -> &'static RuleMeta {
         &NCSS_PMD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            NEW_EXPR,
+            ENUM_CONSTANT,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -860,6 +923,10 @@ impl Rule for JavaNcss {
                 format!("this file has {value} statements; the limit is {max}"),
             ));
         }
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1028,17 +1095,22 @@ impl Rule for BooleanExpressionComplexity {
         &BOOLEAN_COMPLEXITY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Checkstyle measures only expressions in methods and constructors,
         // and not in `equals` methods, which compare field after field.
+        if !is_whole_expression(node) {
+            return;
+        }
         let operation = node
             .ancestors()
             .find(|ancestor| matches!(ancestor.kind(), METHOD_DECL | CONSTRUCTOR_DECL));
-        if !is_whole_expression(node)
-            || operation.is_none_or(|operation| {
-                operation.kind() == METHOD_DECL && ast::name_text(&operation) == "equals"
-            })
-        {
+        if operation.is_none_or(|operation| {
+            operation.kind() == METHOD_DECL && ast::name_text(&operation) == "equals"
+        }) {
             return;
         }
         let tokens = ctx.options.list("tokens");
@@ -1218,27 +1290,26 @@ fn coupled_classes(
         .iter()
         .filter_map(|pattern| regex::Regex::new(pattern).ok())
         .collect();
-    let imports = ast::imports(ctx.root);
+    let names = ast::names(ctx.root);
     // The full name of a class, where the file says it: as written, or
     // from its import.
     let full_name = |name: &str| -> String {
         if name.contains('.') {
             return name.to_string();
         }
-        imports
-            .iter()
-            .find(|(_, import)| !import.is_static && import.simple_name() == Some(name))
-            .map_or_else(
-                || name.to_string(),
-                |(_, import)| format!("{}.{name}", import.qualifier()),
-            )
+        names.imported(name).unwrap_or(name).to_string()
     };
     let own = ast::name_text(node);
     // The class's own name with the file's package before it is the class
     // itself as well, as Checkstyle has it.
     let own_in_package = format!("{}.{own}", ast::package_name(ctx.root));
     let mut classes = std::collections::BTreeSet::new();
+    // Most classes are named over and over.
+    let mut seen = std::collections::HashSet::new();
     let mut count = |name: String| {
+        if !seen.insert(name.clone()) {
+            return;
+        }
         let full = full_name(&name);
         let package = full.rsplit_once('.').map_or("", |(package, _)| package);
         let significant = !name.is_empty()
@@ -1356,6 +1427,10 @@ impl Rule for ClassDataAbstractionCoupling {
         &DATA_ABSTRACTION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl() || node.kind() == ANNOTATION_TYPE_DECL {
             return;
@@ -1414,6 +1489,10 @@ static FAN_OUT_META: RuleMeta = RuleMeta::new(
 impl Rule for ClassFanOutComplexity {
     fn meta(&self) -> &'static RuleMeta {
         &FAN_OUT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

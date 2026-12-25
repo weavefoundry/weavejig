@@ -7,19 +7,20 @@ use weavejig_syntax::{
 
 use super::jdk_usage::names_class;
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
+use crate::types::Types;
+use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast, scope, usages};
 
 // --- Shapes -----------------------------------------------------------------
 
 /// The parts of a `for (init; condition; update) body` statement.
-struct ForParts {
+pub(super) struct ForParts {
     init: Vec<SyntaxNode>,
-    condition: Option<SyntaxNode>,
+    pub(super) condition: Option<SyntaxNode>,
     update: Vec<SyntaxNode>,
     body: Option<SyntaxNode>,
 }
 
-fn for_parts(node: &SyntaxNode) -> ForParts {
+pub(super) fn for_parts(node: &SyntaxNode) -> ForParts {
     let mut parts = ForParts {
         init: Vec::new(),
         condition: None,
@@ -63,7 +64,7 @@ fn loop_body(node: &SyntaxNode) -> Option<SyntaxNode> {
 }
 
 /// The condition of a `while` or `do` loop.
-fn loop_condition(node: &SyntaxNode) -> Option<SyntaxNode> {
+pub(super) fn loop_condition(node: &SyntaxNode) -> Option<SyntaxNode> {
     match node.kind() {
         WHILE_STMT => node.children().next(),
         DO_STMT => node.children().nth(1),
@@ -148,10 +149,11 @@ impl Rule for ForLoopVariableCount {
         &FOR_LOOP_VARIABLE_COUNT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         let declared = for_parts(node)
             .init
             .iter()
@@ -205,32 +207,16 @@ fn is_plain_path(expr: &SyntaxNode) -> bool {
     }
 }
 
-/// The lists of `java.util`, and Guava's: the types whose `get(i)` a
-/// for-each loop can stand in for. Other types with `size()` and
-/// `get(int)` need not be iterable.
-const LISTS: [&str; 9] = [
-    "com.google.common.collect.ImmutableList",
-    "java.util.List",
-    "java.util.ArrayList",
-    "java.util.LinkedList",
-    "java.util.Vector",
-    "java.util.Stack",
-    "java.util.AbstractList",
-    "java.util.AbstractSequentialList",
-    "java.util.concurrent.CopyOnWriteArrayList",
-];
-
-/// Whether a variable or field is declared, in this file, as a list.
-fn is_list(expr: &SyntaxNode) -> bool {
-    let Some(ty) = scope::evident_type(expr) else {
-        return false;
-    };
-    let root = expr.ancestors().last().unwrap_or_else(|| expr.clone());
-    LISTS.iter().any(|list| names_class(&root, &ty, list))
+/// Whether an expression is a list: a type whose `get(i)` a for-each loop
+/// can stand in for. Other types with `size()` and `get(int)` need not be
+/// iterable.
+fn is_list(types: &Types, expr: &SyntaxNode) -> bool {
+    let ty = types.of(expr);
+    types.is_a(&ty, "java.util.List") || types.is_a(&ty, "com.google.common.collect.ImmutableList")
 }
 
 /// `x.length` or `x.size()`, for a variable or field `x`.
-fn size_of(expr: &SyntaxNode) -> Option<Indexed> {
+fn size_of(types: &Types, expr: &SyntaxNode) -> Option<Indexed> {
     let expr = ast::unparenthesized(expr);
     let receiver = ast::receiver(&expr)?;
     if !is_plain_path(&receiver) || receiver.kind() == THIS_EXPR {
@@ -250,7 +236,7 @@ fn size_of(expr: &SyntaxNode) -> Option<Indexed> {
             let (name, arguments) = ast::call(&expr)?;
             if name.text() != "size"
                 || !ast::arguments(&arguments).is_empty()
-                || !is_list(&receiver)
+                || !is_list(types, &receiver)
             {
                 return None;
             }
@@ -266,7 +252,7 @@ fn size_of(expr: &SyntaxNode) -> Option<Indexed> {
 
 /// The collection an index loop runs to the end of: `i < x.length`,
 /// `i < x.size()`, or `i <= x.length - 1`.
-fn bound(condition: &SyntaxNode, index: &str) -> Option<Indexed> {
+fn bound(types: &Types, condition: &SyntaxNode, index: &str) -> Option<Indexed> {
     let condition = ast::unparenthesized(condition);
     if condition.kind() != BINARY_EXPR {
         return None;
@@ -276,14 +262,14 @@ fn bound(condition: &SyntaxNode, index: &str) -> Option<Indexed> {
         return None;
     }
     match ast::operator(&condition).as_str() {
-        "<" => size_of(&right),
+        "<" => size_of(types, &right),
         "<=" => {
             let right = ast::unparenthesized(&right);
             if right.kind() != BINARY_EXPR || ast::operator(&right) != "-" {
                 return None;
             }
             let (size, one) = operands(&right)?;
-            is_int(&one, "1").then(|| size_of(&size)).flatten()
+            is_int(&one, "1").then(|| size_of(types, &size)).flatten()
         }
         _ => None,
     }
@@ -354,10 +340,11 @@ impl Rule for ForLoopCanBeForeach {
         &FOR_LOOP_CAN_BE_FOREACH_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let parts = for_parts(node);
         let [init] = parts.init.as_slice() else {
             return;
@@ -387,7 +374,7 @@ impl Rule for ForLoopCanBeForeach {
                 && parts
                     .condition
                     .as_ref()
-                    .and_then(|condition| bound(condition, &name))
+                    .and_then(|condition| bound(ctx.types(), condition, &name))
                     .is_some_and(|indexed| {
                         parts
                             .body
@@ -448,6 +435,10 @@ fn last_statement(body: &SyntaxNode) -> Option<SyntaxNode> {
 impl Rule for AvoidBranchingStatementAsLastInLoop {
     fn meta(&self) -> &'static RuleMeta {
         &AVOID_BRANCHING_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT, FOREACH_STMT, WHILE_STMT, DO_STMT]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -514,11 +505,13 @@ fn label_count(switch: &SyntaxNode) -> usize {
         .sum()
 }
 
-/// Whether a switch names every constant of an enum declared in this file,
-/// and has no `default`: such a switch is a table of the enum, however
+/// Whether a switch names every constant of an enum, as far as that is
+/// known, and has no `default`: such a switch is a table of the enum, however
 /// small.
-fn covers_enum(switch: &SyntaxNode) -> bool {
-    let Some(block) = child_node(switch, SWITCH_BLOCK) else {
+fn covers_enum(types: &Types, switch: &SyntaxNode) -> bool {
+    let (Some(selector), Some(block)) =
+        (switch.children().next(), child_node(switch, SWITCH_BLOCK))
+    else {
         return false;
     };
     let mut constants = Vec::new();
@@ -530,53 +523,11 @@ fn covers_enum(switch: &SyntaxNode) -> bool {
         if child_token(&label, DEFAULT_KW).is_some() {
             return false;
         }
-        for value in label.children() {
-            match variable(&value) {
-                Some(name) => constants.push(name.text().to_string()),
-                None => return false,
-            }
-        }
+        constants.extend(label.children().map(|value| ast::name_text(&value)));
     }
-    constants.sort();
-    let Some(root) = switch.ancestors().last() else {
-        return false;
-    };
-    // Where the file says what is switched on, the enum is that type.
-    let selector = switch
-        .children()
-        .next()
-        .filter(|selector| ast::unparenthesized(selector).kind() == NAME_EXPR);
-    let enum_name = match &selector {
-        Some(selector) => match scope::evident_type(selector) {
-            Some(ty) => Some(classes::simple_name(&ty).to_string()),
-            None => return false,
-        },
-        None => None,
-    };
-    let declared = |declaration: &SyntaxNode| {
-        let mut declared: Vec<String> = ast::members(declaration)
-            .iter()
-            .filter(|member| member.kind() == ENUM_CONSTANT)
-            .map(ast::name_text)
-            .collect();
-        declared.sort();
-        declared
-    };
-    let enums = root.descendants().filter(|node| node.kind() == ENUM_DECL);
-    match enum_name {
-        Some(name) => enums
-            .filter(|node| ast::name_text(node) == name)
-            .any(|declaration| declared(&declaration) == constants),
-        // Not knowing the enum, every enum here that has these constants
-        // has to have no others.
-        None => {
-            let candidates: Vec<Vec<String>> = enums
-                .map(|declaration| declared(&declaration))
-                .filter(|names| constants.iter().all(|constant| names.contains(constant)))
-                .collect();
-            !candidates.is_empty() && candidates.iter().all(|names| *names == constants)
-        }
-    }
+    types
+        .covers(&types.of(&selector), &constants)
+        .unwrap_or(false)
 }
 
 /// Whether a switch without `default` has a pattern for a label, as in
@@ -604,8 +555,8 @@ fn is_exhaustive_pattern_switch(switch: &SyntaxNode) -> bool {
 /// A `switch` with one or two branches is an `if` with more ceremony.
 ///
 /// A `switch` that covers every constant of an enum is let be, as PMD lets
-/// it be, but only where the enum is declared in the same file: PMD, which
-/// can look an enum up on its class path, skips more of them.
+/// it be, but only where the enum is declared in the same file or the JDK's:
+/// PMD, which can look an enum up on its class path, skips more of them.
 pub(crate) struct TooFewBranchesForSwitch;
 
 static TOO_FEW_BRANCHES_META: RuleMeta = RuleMeta::new(
@@ -625,15 +576,16 @@ impl Rule for TooFewBranchesForSwitch {
         &TOO_FEW_BRANCHES_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let labels = label_count(node);
         let minimum = ctx.options.int("minimum-number-case-for-a-switch");
         if labels > 0
             && (labels as i64) < minimum
-            && !covers_enum(node)
+            && !covers_enum(ctx.types(), node)
             && !is_exhaustive_pattern_switch(node)
         {
             out.push(Diagnostic::new(
@@ -685,10 +637,11 @@ impl Rule for SwitchDensity {
         &SWITCH_DENSITY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let labels = label_count(node);
         if labels == 0 {
             return;
@@ -785,6 +738,10 @@ impl Rule for AvoidArrayLoops {
         &AVOID_ARRAY_LOOPS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT, WHILE_STMT, DO_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_for = match node.kind() {
             FOR_STMT => true,
@@ -855,10 +812,11 @@ impl Rule for LabeledStatement {
         &LABELED_STATEMENT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LABELED_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LABELED_STMT {
-            return;
-        }
         let Some(label) = ast::name(node) else {
             return;
         };
@@ -887,6 +845,112 @@ impl Rule for LabeledStatement {
     }
 }
 
+// --- NonCaseLabelInSwitch -----------------------------------------------------
+
+/// Inside a `switch`, a label that is not a `case` looks like one: a
+/// misspelled `defualt:` compiles, as the name of the statement after it.
+pub(crate) struct NonCaseLabelInSwitch;
+
+static NON_CASE_LABEL_META: RuleMeta = RuleMeta::new(
+    "non-case-label-in-switch",
+    "a `switch` should not contain labels that are not cases",
+)
+.pmd("errorprone", "NonCaseLabelInSwitch")
+.opt_in();
+
+impl Rule for NonCaseLabelInSwitch {
+    fn meta(&self) -> &'static RuleMeta {
+        &NON_CASE_LABEL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LABELED_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let in_switch = node
+            .ancestors()
+            .any(|outer| matches!(outer.kind(), SWITCH_STMT | SWITCH_EXPR));
+        if in_switch && let Some(label) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &NON_CASE_LABEL_META,
+                label.text_range(),
+                format!(
+                    "`{}` is a statement label, not a case of the `switch`",
+                    label.text()
+                ),
+            ));
+        }
+    }
+}
+
+// --- UnusedLabel ------------------------------------------------------------
+
+/// A label that nothing jumps to is left over from code that has changed,
+/// and makes the reader look for the jump.
+pub(crate) struct UnusedLabel;
+
+static UNUSED_LABEL_META: RuleMeta = RuleMeta::new(
+    "unused-label",
+    "a label should have a `break` or `continue` that jumps to it",
+)
+.pmd("bestpractices", "UnusedLabel")
+.opt_in()
+.fixable();
+
+/// Whether `jump` is a `break` or `continue` to the label `name` of the
+/// statement `labeled`, which it is in.
+fn jumps_to(jump: &SyntaxNode, name: &str, labeled: &SyntaxNode) -> bool {
+    matches!(jump.kind(), BREAK_STMT | CONTINUE_STMT)
+        && ast::tokens(jump).any(|token| token.kind() == IDENT && token.text() == name)
+        && jump
+            .ancestors()
+            .find(|around| {
+                // A jump cannot leave a lambda or a class.
+                matches!(around.kind(), LAMBDA_EXPR | CLASS_BODY)
+                    || (around.kind() == LABELED_STMT && ast::name_text(around) == name)
+            })
+            .as_ref()
+            == Some(labeled)
+}
+
+impl Rule for UnusedLabel {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNUSED_LABEL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LABELED_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let (Some(label), Some(statement)) = (ast::name(node), node.children().next()) else {
+            return;
+        };
+        if node
+            .descendants()
+            .any(|inner| jumps_to(&inner, label.text(), node))
+        {
+            return;
+        }
+        let diagnostic = Diagnostic::new(
+            &UNUSED_LABEL_META,
+            label.text_range(),
+            format!("nothing jumps to the label `{}`", label.text()),
+        );
+        let between = TextRange::new(node.text_range().start(), statement.text_range().start());
+        let has_comment = node
+            .children_with_tokens()
+            .take_while(|element| element.as_node().is_none())
+            .any(|element| element.kind().is_comment());
+        out.push(if has_comment {
+            diagnostic
+        } else {
+            diagnostic.with_fix("remove the label", vec![Edit::delete(between)])
+        });
+    }
+}
+
 // --- UnnecessaryBlock -------------------------------------------------------
 
 /// A block inside a block does one thing: it ends the scope of what is
@@ -906,10 +970,11 @@ impl Rule for UnnecessaryBlock {
         &UNNECESSARY_BLOCK_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BLOCK {
-            return;
-        }
         let Some(parent) = node.parent().filter(|parent| parent.kind() == BLOCK) else {
             return;
         };
@@ -957,6 +1022,10 @@ fn boolean_literal(expr: &SyntaxNode) -> Option<bool> {
 impl Rule for WhileLoopWithLiteralBoolean {
     fn meta(&self) -> &'static RuleMeta {
         &WHILE_LOOP_LITERAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[DO_STMT, WHILE_STMT]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1047,10 +1116,11 @@ impl Rule for OnlyOneReturn {
         &ONLY_ONE_RETURN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let name = ast::name_text(node);
         if ctx.options.list("ignored-method-names").contains(&name) {
             return;
@@ -1113,48 +1183,8 @@ static AVOID_INSTANTIATING_META: RuleMeta = RuleMeta::new(
 .pmd("performance", "AvoidInstantiatingObjectsInLoops")
 .opt_in();
 
-/// The collection types that the JDK and Guava have: an object passed to
-/// one of them is being kept.
-const COLLECTIONS: [&str; 52] = [
-    "java.util.Collection",
-    "java.util.List",
-    "java.util.Set",
-    "java.util.SortedSet",
-    "java.util.NavigableSet",
-    "java.util.SequencedCollection",
-    "java.util.SequencedSet",
-    "java.util.Queue",
-    "java.util.Deque",
-    "java.util.ArrayList",
-    "java.util.LinkedList",
-    "java.util.Vector",
-    "java.util.Stack",
-    "java.util.HashSet",
-    "java.util.LinkedHashSet",
-    "java.util.TreeSet",
-    "java.util.EnumSet",
-    "java.util.ArrayDeque",
-    "java.util.PriorityQueue",
-    "java.util.AbstractCollection",
-    "java.util.AbstractList",
-    "java.util.AbstractSequentialList",
-    "java.util.AbstractSet",
-    "java.util.AbstractQueue",
-    "java.util.concurrent.BlockingQueue",
-    "java.util.concurrent.BlockingDeque",
-    "java.util.concurrent.TransferQueue",
-    "java.util.concurrent.CopyOnWriteArrayList",
-    "java.util.concurrent.CopyOnWriteArraySet",
-    "java.util.concurrent.ConcurrentLinkedQueue",
-    "java.util.concurrent.ConcurrentLinkedDeque",
-    "java.util.concurrent.ConcurrentSkipListSet",
-    "java.util.concurrent.LinkedBlockingQueue",
-    "java.util.concurrent.LinkedBlockingDeque",
-    "java.util.concurrent.ArrayBlockingQueue",
-    "java.util.concurrent.PriorityBlockingQueue",
-    "java.util.concurrent.DelayQueue",
-    "java.util.concurrent.SynchronousQueue",
-    "java.util.concurrent.LinkedTransferQueue",
+/// The collections of Guava.
+const GUAVA_COLLECTIONS: [&str; 13] = [
     "com.google.common.collect.ImmutableCollection",
     "com.google.common.collect.ImmutableList",
     "com.google.common.collect.ImmutableSet",
@@ -1170,37 +1200,14 @@ const COLLECTIONS: [&str; 52] = [
     "com.google.common.collect.EvictingQueue",
 ];
 
-/// The type an expression has as far as this file says: of a variable or
-/// field, or of a call to a method of the class around.
-fn evident_type(expr: &SyntaxNode) -> Option<String> {
-    let expr = ast::unparenthesized(expr);
-    if let Some((name, _)) = ast::call(&expr)
-        && ast::receiver(&expr).is_none_or(|receiver| receiver.kind() == THIS_EXPR)
-    {
-        return expr
-            .ancestors()
-            .filter(|ancestor| child_node(ancestor, CLASS_BODY).is_some())
-            .flat_map(|owner| ast::members(&owner))
-            .find(|member| member.kind() == METHOD_DECL && ast::name_text(member) == name.text())
-            .and_then(|method| ast::declared_type(&method))
-            .map(|ty| scope::type_text(&ty));
-    }
-    scope::evident_type(&expr)
-}
-
-fn is_collection(expr: &SyntaxNode) -> bool {
-    let root = expr.ancestors().last().unwrap_or_else(|| expr.clone());
-    // `ImmutableList.of(...)`: a static method of a collection class.
-    let unparenthesized = ast::unparenthesized(expr);
-    let static_receiver = (unparenthesized.kind() == NAME_EXPR
-        && scope::resolve(&unparenthesized, &ast::name_text(&unparenthesized)).is_none())
-    .then(|| ast::name_text(&unparenthesized));
-    let Some(ty) = evident_type(expr).or(static_receiver) else {
-        return false;
-    };
-    COLLECTIONS
-        .iter()
-        .any(|collection| names_class(&root, &ty, collection))
+/// Whether an expression is a collection, or the name of the class of one,
+/// as in `ImmutableList.of(...)`: an object passed to it is being kept.
+fn is_collection(types: &Types, expr: &SyntaxNode) -> bool {
+    let ty = types.class_named(expr).unwrap_or_else(|| types.of(expr));
+    types.is_a(&ty, "java.util.Collection")
+        || GUAVA_COLLECTIONS
+            .iter()
+            .any(|class| types.is_class(&ty, class))
 }
 
 /// Whether `inner`, a child of the loop `looped`, is a part of it that runs
@@ -1243,7 +1250,11 @@ impl Rule for AvoidInstantiatingObjectsInLoops {
         &AVOID_INSTANTIATING_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR, ARRAY_CREATION_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let creates = match node.kind() {
             NEW_EXPR => true,
             ARRAY_CREATION_EXPR => child_token(node, NEW_KW).is_some(),
@@ -1258,7 +1269,8 @@ impl Rule for AvoidInstantiatingObjectsInLoops {
         for ancestor in node.ancestors().skip(1) {
             if ancestor.kind() == METHOD_CALL
                 && below.kind() == ARG_LIST
-                && ast::receiver(&ancestor).is_some_and(|receiver| is_collection(&receiver))
+                && ast::receiver(&ancestor)
+                    .is_some_and(|receiver| is_collection(ctx.types(), &receiver))
             {
                 return;
             }
@@ -1293,7 +1305,7 @@ impl Rule for AvoidInstantiatingObjectsInLoops {
                 METHOD_CALL
                     if inner.kind() == ARG_LIST
                         && ast::receiver(&ancestor)
-                            .is_some_and(|receiver| is_collection(&receiver)) =>
+                            .is_some_and(|receiver| is_collection(ctx.types(), &receiver)) =>
                 {
                     return;
                 }
@@ -1335,10 +1347,11 @@ impl Rule for VariableCanBeInlined {
         &VARIABLE_CAN_BE_INLINED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT, THROW_STMT, YIELD_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), RETURN_STMT | THROW_STMT | YIELD_STMT) {
-            return;
-        }
         let Some(name) = node.children().next().and_then(|value| variable(&value)) else {
             return;
         };
@@ -1426,6 +1439,10 @@ fn is_list_variable(expr: &SyntaxNode) -> bool {
 impl Rule for UseArraysAsList {
     fn meta(&self) -> &'static RuleMeta {
         &USE_ARRAYS_AS_LIST_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

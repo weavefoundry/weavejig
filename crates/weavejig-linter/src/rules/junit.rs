@@ -1,6 +1,6 @@
 //! Rules about unit tests: JUnit 3, 4 and Jupiter, and TestNG.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
@@ -43,8 +43,12 @@ impl Rule for UnitTestShouldUseTestAnnotation {
         &USE_TEST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || has_test_annotation(node) {
+        if has_test_annotation(node) {
             return;
         }
         let Some(name) = ast::name(node) else {
@@ -93,9 +97,12 @@ impl Rule for DetachedTestCase {
         &DETACHED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || !ast::annotations(node).is_empty()
+        if !ast::annotations(node).is_empty()
             || !ast::params(node).is_empty()
             || ast::has_modifier(node, PRIVATE_KW)
             || ast::has_modifier(node, PROTECTED_KW)
@@ -167,7 +174,7 @@ fn is_jupiter_test(method: &SyntaxNode, root: &SyntaxNode) -> bool {
 
 /// Whether a declaration has one of the annotations `known`, written in
 /// full or imported by name or with `*`.
-fn has_annotation_of(node: &SyntaxNode, root: &SyntaxNode, known: &[&str]) -> bool {
+pub(super) fn has_annotation_of(node: &SyntaxNode, root: &SyntaxNode, known: &[&str]) -> bool {
     ast::annotations(node).iter().any(|annotation| {
         known
             .iter()
@@ -178,7 +185,7 @@ fn has_annotation_of(node: &SyntaxNode, root: &SyntaxNode, known: &[&str]) -> bo
 /// Whether a method is a test: annotated as one, or a JUnit 3 test, public,
 /// returning nothing and named `test…` in a concrete class that extends
 /// `TestCase`.
-fn is_test(method: &SyntaxNode, root: &SyntaxNode) -> bool {
+pub(super) fn is_test(method: &SyntaxNode, root: &SyntaxNode) -> bool {
     if method.kind() != METHOD_DECL
         || ast::has_modifier(method, STATIC_KW)
         || ast::has_modifier(method, PRIVATE_KW)
@@ -256,6 +263,10 @@ impl Rule for UnitTestContainsTooManyAsserts {
         &TOO_MANY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_test(node, ctx.root) {
             return;
@@ -295,6 +306,10 @@ static INCLUDE_ASSERT_META: RuleMeta = RuleMeta::new(
 impl Rule for UnitTestShouldIncludeAssert {
     fn meta(&self) -> &'static RuleMeta {
         &INCLUDE_ASSERT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -346,6 +361,199 @@ fn expects_exception(method: &SyntaxNode, root: &SyntaxNode) -> bool {
         })
 }
 
+// --- Set-up and tear-down methods that are not run -----------------------------
+
+/// The `@Test` annotations of the frameworks in which `setUp` and
+/// `tearDown` are nothing but names.
+const TESTS: [&str; 3] = [
+    "org.junit.Test",
+    "org.junit.jupiter.api.Test",
+    "org.testng.annotations.Test",
+];
+
+/// Reports a method without parameters named `name`, in a class with tests,
+/// that has none of the annotations `known`.
+fn check_lifecycle_method(
+    node: &SyntaxNode,
+    ctx: &Context<'_>,
+    name: &str,
+    known: &[&str],
+    meta: &'static RuleMeta,
+    out: &mut Vec<Diagnostic>,
+) {
+    if ast::name_text(node) != name
+        || !ast::params(node).is_empty()
+        || has_annotation_of(node, ctx.root, known)
+    {
+        return;
+    }
+    let has_tests = ast::owner(node).is_some_and(|class| {
+        ast::members(&class).iter().any(|member| {
+            member.kind() == METHOD_DECL && has_annotation_of(member, ctx.root, &TESTS)
+        })
+    });
+    if has_tests && let Some(token) = ast::name(node) {
+        out.push(Diagnostic::new(
+            meta,
+            token.text_range(),
+            format!("`{name}` has no annotation that makes the test framework run it"),
+        ));
+    }
+}
+
+/// JUnit 3 ran a method because it was called `setUp`. Later frameworks go
+/// by its annotation: without `@Before`, `@BeforeEach` or the like it is
+/// never called.
+pub(crate) struct UnitTestShouldUseBeforeAnnotation;
+
+static USE_BEFORE_META: RuleMeta = RuleMeta::new(
+    "unit-test-should-use-before-annotation",
+    "a `setUp` method should be annotated to run before the tests",
+)
+.pmd("bestpractices", "UnitTestShouldUseBeforeAnnotation")
+.opt_in();
+
+impl Rule for UnitTestShouldUseBeforeAnnotation {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_BEFORE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let known = [
+            "org.junit.Before",
+            "org.junit.jupiter.api.BeforeEach",
+            "org.junit.jupiter.api.BeforeAll",
+            "org.testng.annotations.BeforeMethod",
+            "org.testng.annotations.BeforeClass",
+        ];
+        check_lifecycle_method(node, ctx, "setUp", &known, &USE_BEFORE_META, out);
+    }
+}
+
+/// As `setUp`, `tearDown` is run for its annotation, not for its name.
+pub(crate) struct UnitTestShouldUseAfterAnnotation;
+
+static USE_AFTER_META: RuleMeta = RuleMeta::new(
+    "unit-test-should-use-after-annotation",
+    "a `tearDown` method should be annotated to run after the tests",
+)
+.pmd("bestpractices", "UnitTestShouldUseAfterAnnotation")
+.opt_in();
+
+impl Rule for UnitTestShouldUseAfterAnnotation {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_AFTER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let known = [
+            "org.junit.After",
+            "org.junit.jupiter.api.AfterEach",
+            "org.junit.jupiter.api.AfterAll",
+            "org.testng.annotations.AfterMethod",
+            "org.testng.annotations.AfterClass",
+        ];
+        check_lifecycle_method(node, ctx, "tearDown", &known, &USE_AFTER_META, out);
+    }
+}
+
+/// `setup()` in a JUnit 3 `TestCase` is just another method: the one JUnit
+/// calls is `setUp()`.
+pub(crate) struct JUnitSpelling;
+
+static SPELLING_META: RuleMeta = RuleMeta::new(
+    "junit-spelling",
+    "JUnit 3's methods are spelled `setUp` and `tearDown`",
+)
+.pmd("errorprone", "JUnitSpelling")
+.opt_in();
+
+impl Rule for JUnitSpelling {
+    fn meta(&self) -> &'static RuleMeta {
+        &SPELLING_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if !is_test_case_method(node, ctx.root) {
+            return;
+        }
+        let Some(name) = ast::name(node) else {
+            return;
+        };
+        let meant = ["setUp", "tearDown"]
+            .into_iter()
+            .find(|meant| meant.eq_ignore_ascii_case(name.text()) && *meant != name.text());
+        if let Some(meant) = meant {
+            out.push(Diagnostic::new(
+                &SPELLING_META,
+                name.text_range(),
+                format!("JUnit calls `{meant}`, not `{}`", name.text()),
+            ));
+        }
+    }
+}
+
+/// Whether a method is one without parameters of a concrete JUnit 3
+/// `TestCase`.
+pub(super) fn is_test_case_method(node: &SyntaxNode, root: &SyntaxNode) -> bool {
+    node.kind() == METHOD_DECL
+        && ast::params(node).is_empty()
+        && ast::owner(node).is_some_and(|class| {
+            class.kind() == CLASS_DECL
+                && !ast::has_modifier(&class, ABSTRACT_KW)
+                && extends_test_case(&class, root)
+        })
+}
+
+/// JUnit 3 finds a class's own suite in a method `public static Test
+/// suite()`. One that is not public, or not static, is passed over.
+pub(crate) struct JUnitStaticSuite;
+
+static STATIC_SUITE_META: RuleMeta = RuleMeta::new(
+    "junit-static-suite",
+    "a JUnit 3 `suite()` method should be public and static",
+)
+.pmd("errorprone", "JUnitStaticSuite")
+.opt_in();
+
+impl Rule for JUnitStaticSuite {
+    fn meta(&self) -> &'static RuleMeta {
+        &STATIC_SUITE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if !is_test_case_method(node, ctx.root)
+            || ast::name_text(node) != "suite"
+            || ast::has_modifier(node, PUBLIC_KW) && ast::has_modifier(node, STATIC_KW)
+        {
+            return;
+        }
+        if let Some(name) = ast::name(node) {
+            out.push(Diagnostic::new(
+                &STATIC_SUITE_META,
+                name.text_range(),
+                "JUnit calls `suite()` only where it is public and static",
+            ));
+        }
+    }
+}
+
 // --- Jupiter tests' access --------------------------------------------------------
 
 /// What a Jupiter test, or a class that has Jupiter tests, says of its
@@ -387,41 +595,28 @@ fn is_jupiter_class(class: &SyntaxNode, root: &SyntaxNode) -> bool {
         && (classes::annotation_names(class)
             .iter()
             .any(|name| name == "ParameterizedClass")
-            || has_jupiter_tests(class, root, 0))
+            || has_jupiter_tests(class, root))
 }
 
-/// The simple names of the types a class extends and implements.
-fn supertypes(class: &SyntaxNode) -> Vec<String> {
-    class
-        .children()
-        .filter(|clause| matches!(clause.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-        .flat_map(|clause| clause.children().filter(|ty| ty.kind() == NAMED_TYPE))
-        .map(|ty| classes::simple_name(&classes::type_name(&ty)).to_string())
-        .collect()
+/// A class, and its superclasses and interfaces that the file declares.
+fn lineage(class: &SyntaxNode, root: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> {
+    classes::lineage(class, root, classes::supertypes)
+        .into_iter()
+        .filter(|node| matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
 }
 
 /// Whether a class has Jupiter tests, its own or those of a supertype in
 /// this file, or has `@Nested` classes.
-fn has_jupiter_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let members = ast::members(class);
-    members.iter().any(|member| is_jupiter_test(member, root))
-        || members.iter().any(|member| {
-            member.kind() == CLASS_DECL
-                && classes::annotation_names(member)
-                    .iter()
-                    .any(|name| name == "Nested")
+fn has_jupiter_tests(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+    lineage(class, root).any(|class| {
+        ast::members(&class).iter().any(|member| {
+            is_jupiter_test(member, root)
+                || member.kind() == CLASS_DECL
+                    && classes::annotation_names(member)
+                        .iter()
+                        .any(|name| name == "Nested")
         })
-        || supertypes(class).iter().any(|simple| {
-            root.descendants()
-                .filter(|node| {
-                    matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-                        && ast::name_text(node) == *simple
-                })
-                .any(|supertype| has_jupiter_tests(&supertype, root, depth + 1))
-        })
+    })
 }
 
 /// JUnit Jupiter runs tests and test classes that are package-private, so
@@ -438,6 +633,10 @@ static PACKAGE_PRIVATE_META: RuleMeta = RuleMeta::new(
 impl Rule for JUnitJupiterTestShouldBePackagePrivate {
     fn meta(&self) -> &'static RuleMeta {
         &PACKAGE_PRIVATE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -477,6 +676,10 @@ static NO_PRIVATE_META: RuleMeta = RuleMeta::new(
 impl Rule for JUnitJupiterTestNoPrivateModifier {
     fn meta(&self) -> &'static RuleMeta {
         &NO_PRIVATE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -523,8 +726,12 @@ impl Rule for TestClassWithoutTestCases {
         &WITHOUT_TESTS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL || ast::has_modifier(node, ABSTRACT_KW) {
+        if ast::has_modifier(node, ABSTRACT_KW) {
             return;
         }
         let Some(name) = ast::name(node) else {
@@ -540,10 +747,7 @@ impl Rule for TestClassWithoutTestCases {
                 .parent()
                 .is_some_and(|parent| parent.kind() != COMPILATION_UNIT);
         let junit3 = extends_test_case(node, ctx.root);
-        if local && !nested
-            || !(named_like_test || junit3 || nested)
-            || has_tests(node, ctx.root, 0)
-        {
+        if local && !nested || !(named_like_test || junit3 || nested) || has_tests(node, ctx.root) {
             return;
         }
         out.push(Diagnostic::new(
@@ -560,7 +764,7 @@ impl Rule for TestClassWithoutTestCases {
 /// Whether a class is a JUnit 3 test class: a top-level class that extends
 /// `TestCase`, itself or through superclasses declared in this file, and
 /// not a class of that name in this file.
-fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+pub(super) fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode) -> bool {
     let top_level = class
         .parent()
         .is_some_and(|parent| parent.kind() == COMPILATION_UNIT);
@@ -569,26 +773,18 @@ fn extends_test_case(class: &SyntaxNode, root: &SyntaxNode) -> bool {
 
 /// Whether a class has tests: its own, as `TestClassWithoutTestCases` sees
 /// them, `@Nested` classes, or those of a supertype in this file.
-fn has_tests(class: &SyntaxNode, root: &SyntaxNode, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    let junit3 = extends_test_case(class, root);
-    ast::members(class).iter().any(|member| {
-        member.kind() == METHOD_DECL
-            && (has_known_test_annotation(member, root)
-                || junit3
-                    && ast::has_modifier(member, PUBLIC_KW)
-                    && ast::name_text(member).starts_with("test"))
-            || member.kind() == CLASS_DECL
-                && has_annotation_of(member, root, &["org.junit.jupiter.api.Nested"])
-    }) || supertypes(class).iter().any(|simple| {
-        root.descendants()
-            .filter(|node| {
-                matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-                    && ast::name_text(node) == *simple
-            })
-            .any(|supertype| has_tests(&supertype, root, depth + 1))
+fn has_tests(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+    lineage(class, root).any(|class| {
+        let junit3 = extends_test_case(&class, root);
+        ast::members(&class).iter().any(|member| {
+            member.kind() == METHOD_DECL
+                && (has_known_test_annotation(member, root)
+                    || junit3
+                        && ast::has_modifier(member, PUBLIC_KW)
+                        && ast::name_text(member).starts_with("test"))
+                || member.kind() == CLASS_DECL
+                    && has_annotation_of(member, root, &["org.junit.jupiter.api.Nested"])
+        })
     })
 }
 
@@ -610,9 +806,12 @@ impl Rule for JUnit4SuitesShouldUseSuiteAnnotation {
         &SUITE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::name_text(node) != "suite"
+        if ast::name_text(node) != "suite"
             || !ast::params(node).is_empty()
             || !ast::declared_type(node).is_some_and(|ty| {
                 matches!(
@@ -654,10 +853,11 @@ impl Rule for JUnitUseExpected {
         &EXPECTED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let Some(method) = node.ancestors().find(|n| n.kind() == METHOD_DECL) else {
             return;
         };
@@ -718,10 +918,11 @@ impl Rule for UnnecessaryBooleanAssertion {
         &BOOLEAN_ASSERTION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_CALL {
-            return;
-        }
         let Some((name, args)) = ast::call(node) else {
             return;
         };
@@ -793,10 +994,11 @@ impl Rule for WrongTestAnnotation {
         &WRONG_ANNOTATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         for annotation in ast::annotations(node) {
             let Some((qualified, framework)) = FOREIGN_ANNOTATIONS
                 .iter()
@@ -824,7 +1026,7 @@ pub(crate) fn names_annotation(
     let (package, simple) = qualified.rsplit_once('.').unwrap_or_default();
     written == qualified
         || written == simple
-            && ast::imports(root).iter().any(|(_, import)| {
+            && ast::names(root).imports.iter().any(|import| {
                 !import.is_static
                     && if import.is_wildcard {
                         import.name == package

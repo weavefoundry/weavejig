@@ -14,6 +14,8 @@ mod checkstyle;
 mod classes;
 mod context;
 mod fix;
+mod flow;
+mod frames;
 mod javadoc;
 mod layout;
 mod options;
@@ -21,31 +23,38 @@ mod pattern;
 mod rules;
 mod ruleset;
 mod scope;
+mod selector;
 mod suppress;
+mod types;
 mod usages;
 
-use weavejig_syntax::{LineIndex, NodeOrToken, SyntaxNode, SyntaxToken, TextRange, WalkEvent};
+use weavejig_syntax::{
+    LineIndex, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, WalkEvent,
+};
 
 pub use crate::checkstyle::{CHECKSTYLE_FILE_CHECKS, checkstyle_class_name};
 pub use crate::context::{Context, Source};
 pub use crate::fix::{FixOutcome, apply_fixes, fix_all};
 pub use crate::options::{OptionDefault, OptionError, OptionSpec, Options, RawValue};
 pub use crate::pattern::{Flags, Pattern};
-pub use crate::ruleset::{ALL_RULES, RuleSet, Selection, SelectionError, Settings};
+pub use crate::ruleset::{RuleSet, Selection, SelectionError, Settings};
+pub use crate::selector::{is_group, is_selector, mirrors, selects, suggestion};
 pub use crate::suppress::{CommentFilter, Covers, Marks, SuppressionNames};
 
 /// Checkstyle's checks about layout: indentation, whitespace, and where
 /// braces and line breaks go. Each has a rule that mirrors it, for a
 /// project that keeps the layout it has instead of the formatter's; the
 /// formatter needs none of them. Sorted.
-pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
+pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 32] = [
     "AnnotationLocation",
     "ArrayBracketNoWhitespace",
+    "ClassHeaderWrapOpenjdk",
     "CommentsIndentation",
     "CustomImportOrder",
     "EmptyForInitializerPad",
     "EmptyForIteratorPad",
     "EmptyLineSeparator",
+    "EmptyLineWrappingInBlock",
     "GenericWhitespace",
     "GoogleRightCurly",
     "ImportOrder",
@@ -56,6 +65,9 @@ pub const CHECKSTYLE_LAYOUT_CHECKS: [&str; 27] = [
     "NoWhitespaceAfter",
     "NoWhitespaceBefore",
     "NoWhitespaceBeforeCaseDefaultColon",
+    "OpenjdkAnnotationLocation",
+    "OpenjdkMethodParameterAlignment",
+    "OpenjdkMethodThrowsAlignment",
     "OperatorWrap",
     "ParenPad",
     "RightCurly",
@@ -80,28 +92,15 @@ pub fn layout_token(checkstyle: &str) -> Option<&'static str> {
 pub const CHECKSTYLE_OTHER_FILE_CHECKS: [&str; 3] =
     ["OrderedProperties", "Translation", "UniqueProperties"];
 
-/// PMD rules without a rule of their own for which another rule does
-/// nearly the same: what `weavejig migrate` selects in their place. The
-/// rules named do not mirror the PMD rule, and are not scored against it;
-/// each differs from it in ways the rule's documentation gives.
-pub const PMD_NEAR_RULES: [(&str, &[&str]); 1] = [("ModifierOrder", &["modifier-order"])];
+/// PMD's rules against words that have since become keywords, for code from
+/// before Java 1.4 and 1.5. WeaveJig reads the Java of today, in which what
+/// they report is a syntax error. Sorted.
+pub const PMD_KEYWORD_RULES: [&str; 2] = ["AvoidAssertAsIdentifier", "AvoidEnumAsIdentifier"];
 
-/// PMD's rules that cannot be decided from one file's syntax: they need the
-/// types of expressions, the members of classes in other files, or how
-/// values flow through a method. Type-aware analysis is not something
-/// WeaveJig does, so the linter has no rules for them. Sorted.
-pub const PMD_TYPE_RULES: [&str; 10] = [
-    "AvoidUncheckedExceptionsInSignatures",
-    "CloseResource",
-    "CompareObjectsWithEquals",
-    "DoNotUseThreads",
-    "ExceptionAsFlowControl",
-    "LambdaCanBeMethodReference",
-    "MissingOverride",
-    "PrematureDeclaration",
-    "UnitTestAssertionsShouldIncludeMessage",
-    "UnnecessaryInterfaceDeclaration",
-];
+/// PMD's rules that cannot be decided well from one file: what
+/// `LawOfDemeter` reports hangs on the classes of other files and on how
+/// PMD follows values through a method. Sorted.
+pub const PMD_TYPE_RULES: [&str; 1] = ["LawOfDemeter"];
 
 /// The rule id used for lexical and syntax errors.
 pub const SYNTAX_ERROR: &str = "syntax-error";
@@ -141,6 +140,7 @@ impl Severity {
 pub struct Diagnostic {
     /// Id of the rule that produced this diagnostic, or [`SYNTAX_ERROR`].
     pub rule: &'static str,
+    /// One line.
     pub message: String,
     pub range: TextRange,
     pub fix: Option<Fix>,
@@ -158,9 +158,19 @@ impl Diagnostic {
         range: TextRange,
         message: impl Into<String>,
     ) -> Diagnostic {
+        let mut message = message.into();
+        // Code that a message quotes may go over several lines.
+        if message.contains(['\n', '\r']) {
+            message = message
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
         Diagnostic {
             rule: meta.id,
-            message: message.into(),
+            message,
             range,
             fix: None,
             severity: Severity::Warning,
@@ -239,6 +249,10 @@ pub struct RuleMeta {
     /// Whether the rule runs when the configuration selects nothing. Rules
     /// that are a matter of taste, or noisy on ordinary code, are opt-in.
     pub default: bool,
+    /// Whether the rule is about old versions of Java only, for which PMD
+    /// does not run it on current ones either. Such a rule runs if it is
+    /// named, but is in no group of PMD's rules.
+    pub old_java: bool,
     pub options: &'static [OptionSpec],
 }
 
@@ -254,6 +268,7 @@ impl RuleMeta {
             pmd: None,
             fixable: false,
             default: true,
+            old_java: false,
             options: &[],
         }
     }
@@ -293,6 +308,14 @@ impl RuleMeta {
         self
     }
 
+    /// Leaves the rule out of the default selection and of PMD's groups. See
+    /// [`RuleMeta::old_java`].
+    pub const fn old_java(mut self) -> RuleMeta {
+        self.default = false;
+        self.old_java = true;
+        self
+    }
+
     pub const fn options(mut self, options: &'static [OptionSpec]) -> RuleMeta {
         self.options = options;
         self
@@ -308,6 +331,12 @@ pub trait Rule: Sync {
     /// file as a whole, or that need to look at all of it at once.
     fn check_file(&self, _ctx: &Context<'_>, _out: &mut Vec<Diagnostic>) {}
 
+    /// The kinds of node the rule looks at. It is not offered any other.
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[]
+    }
+
+    /// Called for every node that is of one of the [`kinds`](Rule::kinds).
     fn check_node(&self, _node: &SyntaxNode, _ctx: &Context<'_>, _out: &mut Vec<Diagnostic>) {}
 
     /// Whether the rule looks at tokens. Most rules are about nodes, and
@@ -383,13 +412,22 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
         .enumerate()
         .filter(|(_, (rule, _))| rule.checks_tokens())
         .collect();
+    // For each kind of node, the rules that look at it.
+    let mut by_kind: Vec<Vec<usize>> = vec![Vec::new(); SyntaxKind::NODES.len()];
+    let first_kind = SyntaxKind::NODES[0] as usize;
+    for (entry, (rule, _)) in contexts.iter().enumerate() {
+        for kind in rule.kinds() {
+            by_kind[*kind as usize - first_kind].push(entry);
+        }
+    }
     for event in root.preorder_with_tokens() {
         let WalkEvent::Enter(element) = event else {
             continue;
         };
         match element {
             NodeOrToken::Node(node) => {
-                for (entry, (rule, ctx)) in contexts.iter().enumerate() {
+                for &entry in &by_kind[node.kind() as usize - first_kind] {
+                    let (rule, ctx) = &contexts[entry];
                     let from = diagnostics.len();
                     rule.check_node(&node, ctx, &mut diagnostics);
                     mark(&mut diagnostics, from, entry);
@@ -405,6 +443,7 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
             NodeOrToken::Token(_) => {}
         }
     }
+    ast::forget_names();
     let suppressions = suppress::Suppressions::collect(
         root,
         &lines,
@@ -423,6 +462,9 @@ pub fn lint_tree(root: &SyntaxNode, source: Source<'_>, rules: &RuleSet) -> Vec<
         });
     }
     for diagnostic in &mut diagnostics {
+        diagnostic
+            .fix
+            .take_if(|fix| fix::drops_comment(root, source.text, fix));
         let settings = rules.settings(diagnostic.entry);
         diagnostic.severity = settings.severity.unwrap_or(rules.severity());
         if let Some(message) = &settings.message {
