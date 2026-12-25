@@ -11,6 +11,7 @@ static META: RuleMeta = RuleMeta::new(
     "array brackets should be on the type, not the variable name",
 )
 .checkstyle("ArrayTypeStyle")
+.pmd("codestyle", "CStyleArrayDeclaration")
 .fixable()
 .options(&[OptionSpec {
     name: "java-style",

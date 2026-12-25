@@ -10,7 +10,7 @@ use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
 /// A choice as configuration writes it: `compact-no-array`, whatever the
 /// case, and with `_` for `-` as Checkstyle has it.
-fn choice(ctx: &Context<'_>, option: &str) -> String {
+pub(super) fn choice(ctx: &Context<'_>, option: &str) -> String {
     ctx.options
         .str(option)
         .trim()

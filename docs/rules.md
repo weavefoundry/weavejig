@@ -12,6 +12,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`abstract-class-name`](#abstract-class-name) | Checkstyle AbstractClassName |  |  |
 | [`abstract-class-without-abstract-method`](#abstract-class-without-abstract-method) | PMD AbstractClassWithoutAbstractMethod |  |  |
 | [`abstract-class-without-any-method`](#abstract-class-without-any-method) | PMD AbstractClassWithoutAnyMethod |  |  |
+| [`accessor-class-generation`](#accessor-class-generation) | PMD AccessorClassGeneration |  |  |
+| [`accessor-method-generation`](#accessor-method-generation) | PMD AccessorMethodGeneration |  |  |
 | [`add-empty-string`](#add-empty-string) | PMD AddEmptyString |  |  |
 | [`annotation-location`](#annotation-location) | Checkstyle AnnotationLocation |  | yes |
 | [`annotation-use-style`](#annotation-use-style) | Checkstyle AnnotationUseStyle |  |  |
@@ -20,7 +22,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`array-bracket-no-whitespace`](#array-bracket-no-whitespace) | Checkstyle ArrayBracketNoWhitespace |  | yes |
 | [`array-is-stored-directly`](#array-is-stored-directly) | PMD ArrayIsStoredDirectly |  |  |
 | [`array-trailing-comma`](#array-trailing-comma) | Checkstyle ArrayTrailingComma |  |  |
-| [`array-type-style`](#array-type-style) | Checkstyle ArrayTypeStyle | yes | yes |
+| [`array-type-style`](#array-type-style) | Checkstyle ArrayTypeStyle, PMD CStyleArrayDeclaration | yes | yes |
+| [`assert-statement-in-test`](#assert-statement-in-test) | PMD AssertStatementInTest |  |  |
 | [`assignment-in-operand`](#assignment-in-operand) | PMD AssignmentInOperand |  |  |
 | [`assignment-to-non-final-static`](#assignment-to-non-final-static) | PMD AssignmentToNonFinalStatic |  |  |
 | [`at-least-one-constructor`](#at-least-one-constructor) | PMD AtLeastOneConstructor |  |  |
@@ -28,6 +31,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`avoid-accessibility-alteration`](#avoid-accessibility-alteration) | PMD AvoidAccessibilityAlteration |  |  |
 | [`avoid-array-loops`](#avoid-array-loops) | PMD AvoidArrayLoops |  |  |
 | [`avoid-branching-statement-as-last-in-loop`](#avoid-branching-statement-as-last-in-loop) | PMD AvoidBranchingStatementAsLastInLoop |  |  |
+| [`avoid-calendar-date-creation`](#avoid-calendar-date-creation) | PMD AvoidCalendarDateCreation |  |  |
 | [`avoid-calling-finalize`](#avoid-calling-finalize) | PMD AvoidCallingFinalize |  |  |
 | [`avoid-catching-generic-exception`](#avoid-catching-generic-exception) | PMD AvoidCatchingGenericException |  |  |
 | [`avoid-decimal-literals-in-big-decimal-constructor`](#avoid-decimal-literals-in-big-decimal-constructor) | PMD AvoidDecimalLiteralsInBigDecimalConstructor |  |  |
@@ -69,7 +73,9 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`boolean-expression-complexity`](#boolean-expression-complexity) | Checkstyle BooleanExpressionComplexity |  |  |
 | [`boolean-get-method-name`](#boolean-get-method-name) | PMD BooleanGetMethodName |  |  |
 | [`broken-null-check`](#broken-null-check) | PMD BrokenNullCheck |  |  |
+| [`call-super-first`](#call-super-first) | PMD CallSuperFirst |  |  |
 | [`call-super-in-constructor`](#call-super-in-constructor) | PMD CallSuperInConstructor |  |  |
+| [`call-super-last`](#call-super-last) | PMD CallSuperLast |  |  |
 | [`catch-parameter-name`](#catch-parameter-name) | Checkstyle CatchParameterName |  |  |
 | [`check-result-set`](#check-result-set) | PMD CheckResultSet |  |  |
 | [`check-skip-result`](#check-skip-result) | PMD CheckSkipResult |  |  |
@@ -85,9 +91,12 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`clone-method-return-type-must-match-class-name`](#clone-method-return-type-must-match-class-name) | PMD CloneMethodReturnTypeMustMatchClassName |  |  |
 | [`cognitive-complexity`](#cognitive-complexity) | PMD CognitiveComplexity |  |  |
 | [`collapsible-if-statements`](#collapsible-if-statements) | PMD CollapsibleIfStatements |  |  |
+| [`comment-content`](#comment-content) | PMD CommentContent |  |  |
 | [`comment-default-access-modifier`](#comment-default-access-modifier) | PMD CommentDefaultAccessModifier |  |  |
+| [`comment-required`](#comment-required) | PMD CommentRequired |  |  |
 | [`comment-size`](#comment-size) | PMD CommentSize |  |  |
 | [`comments-indentation`](#comments-indentation) | Checkstyle CommentsIndentation |  | yes |
+| [`comparison-with-nan`](#comparison-with-nan) | PMD ComparisonWithNaN |  |  |
 | [`confusing-ternary`](#confusing-ternary) | PMD ConfusingTernary |  |  |
 | [`consecutive-appends-should-reuse`](#consecutive-appends-should-reuse) | PMD ConsecutiveAppendsShouldReuse |  |  |
 | [`consecutive-literal-appends`](#consecutive-literal-appends) | PMD ConsecutiveLiteralAppends |  |  |
@@ -95,11 +104,13 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`constants-in-interface`](#constants-in-interface) | PMD ConstantsInInterface |  |  |
 | [`constructor-calls-overridable-method`](#constructor-calls-overridable-method) | PMD ConstructorCallsOverridableMethod |  |  |
 | [`constructors-declaration-grouping`](#constructors-declaration-grouping) | Checkstyle ConstructorsDeclarationGrouping |  |  |
+| [`coupling-between-objects`](#coupling-between-objects) | PMD CouplingBetweenObjects |  |  |
 | [`covariant-equals`](#covariant-equals) | Checkstyle CovariantEquals | yes |  |
 | [`custom-import-order`](#custom-import-order) | Checkstyle CustomImportOrder |  | yes |
 | [`cyclomatic-complexity`](#cyclomatic-complexity) | Checkstyle CyclomaticComplexity |  |  |
 | [`cyclomatic-complexity-pmd`](#cyclomatic-complexity-pmd) | PMD CyclomaticComplexity |  |  |
 | [`dangling-javadoc`](#dangling-javadoc) | PMD DanglingJavadoc |  |  |
+| [`data-class`](#data-class) | PMD DataClass |  |  |
 | [`declaration-order`](#declaration-order) | Checkstyle DeclarationOrder |  |  |
 | [`default-comes-last`](#default-comes-last) | Checkstyle DefaultComesLast, PMD DefaultLabelNotLastInSwitch | yes |  |
 | [`design-for-extension`](#design-for-extension) | Checkstyle DesignForExtension |  |  |
@@ -122,6 +133,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`empty-line-separator`](#empty-line-separator) | Checkstyle EmptyLineSeparator |  | yes |
 | [`empty-method-in-abstract-class-should-be-abstract`](#empty-method-in-abstract-class-should-be-abstract) | PMD EmptyMethodInAbstractClassShouldBeAbstract |  |  |
 | [`empty-statement`](#empty-statement) | Checkstyle EmptyStatement | yes | yes |
+| [`enum-comparison`](#enum-comparison) | PMD EnumComparison |  |  |
 | [`equals-avoid-null`](#equals-avoid-null) | Checkstyle EqualsAvoidNull |  | yes |
 | [`equals-hash-code`](#equals-hash-code) | Checkstyle EqualsHashCode | yes |  |
 | [`equals-null`](#equals-null) | PMD EqualsNull |  |  |
@@ -129,6 +141,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`excessive-parameter-list`](#excessive-parameter-list) | PMD ExcessiveParameterList |  |  |
 | [`excessive-public-count`](#excessive-public-count) | PMD ExcessivePublicCount |  |  |
 | [`executable-statement-count`](#executable-statement-count) | Checkstyle ExecutableStatementCount |  |  |
+| [`exhaustive-switch-has-default`](#exhaustive-switch-has-default) | PMD ExhaustiveSwitchHasDefault |  |  |
 | [`explicit-initialization`](#explicit-initialization) | Checkstyle ExplicitInitialization | yes | yes |
 | [`extends-object`](#extends-object) | PMD ExtendsObject |  |  |
 | [`fall-through`](#fall-through) | Checkstyle FallThrough, PMD ImplicitSwitchFallThrough | yes |  |
@@ -150,6 +163,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`for-loop-variable-count`](#for-loop-variable-count) | PMD ForLoopVariableCount |  |  |
 | [`formal-parameter-naming-conventions`](#formal-parameter-naming-conventions) | PMD FormalParameterNamingConventions |  |  |
 | [`generic-whitespace`](#generic-whitespace) | Checkstyle GenericWhitespace |  | yes |
+| [`god-class`](#god-class) | PMD GodClass |  |  |
 | [`google-method-name`](#google-method-name) | Checkstyle GoogleMethodName |  |  |
 | [`google-non-constant-field-name`](#google-non-constant-field-name) | Checkstyle GoogleNonConstantFieldName |  |  |
 | [`google-right-curly`](#google-right-curly) | Checkstyle GoogleRightCurly |  | yes |
@@ -161,6 +175,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`hide-utility-class-constructor`](#hide-utility-class-constructor) | Checkstyle HideUtilityClassConstructor | yes |  |
 | [`idempotent-operations`](#idempotent-operations) | PMD IdempotentOperations |  |  |
 | [`identical-catch-branches`](#identical-catch-branches) | PMD IdenticalCatchBranches |  |  |
+| [`identical-conditional-branches`](#identical-conditional-branches) | PMD IdenticalConditionalBranches |  |  |
 | [`illegal-catch`](#illegal-catch) | Checkstyle IllegalCatch |  |  |
 | [`illegal-identifier-name`](#illegal-identifier-name) | Checkstyle IllegalIdentifierName |  |  |
 | [`illegal-import`](#illegal-import) | Checkstyle IllegalImport | yes |  |
@@ -170,6 +185,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`illegal-token-text`](#illegal-token-text) | Checkstyle IllegalTokenText |  |  |
 | [`illegal-type`](#illegal-type) | Checkstyle IllegalType |  |  |
 | [`immutable-field`](#immutable-field) | PMD ImmutableField |  |  |
+| [`implicit-functional-interface`](#implicit-functional-interface) | PMD ImplicitFunctionalInterface |  |  |
 | [`import-control`](#import-control) | Checkstyle ImportControl, once configured |  |  |
 | [`import-order`](#import-order) | Checkstyle ImportOrder |  | yes |
 | [`indentation`](#indentation) | Checkstyle Indentation |  | yes |
@@ -201,6 +217,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`jumbled-incrementer`](#jumbled-incrementer) | PMD JumbledIncrementer |  |  |
 | [`junit-jupiter-test-no-private-modifier`](#junit-jupiter-test-no-private-modifier) | PMD JUnitJupiterTestNoPrivateModifier |  |  |
 | [`junit-jupiter-test-should-be-package-private`](#junit-jupiter-test-should-be-package-private) | PMD JUnitJupiterTestShouldBePackagePrivate |  |  |
+| [`junit-spelling`](#junit-spelling) | PMD JUnitSpelling |  |  |
+| [`junit-static-suite`](#junit-static-suite) | PMD JUnitStaticSuite |  |  |
 | [`junit-suites-should-use-suite-annotation`](#junit-suites-should-use-suite-annotation) | PMD JUnit4SuitesShouldUseSuiteAnnotation |  |  |
 | [`junit-use-expected`](#junit-use-expected) | PMD JUnitUseExpected |  |  |
 | [`labeled-statement`](#labeled-statement) | PMD LabeledStatement |  |  |
@@ -212,6 +230,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`literals-first-in-comparisons`](#literals-first-in-comparisons) | PMD LiteralsFirstInComparisons |  |  |
 | [`local-final-variable-name`](#local-final-variable-name) | Checkstyle LocalFinalVariableName | yes |  |
 | [`local-variable-could-be-final`](#local-variable-could-be-final) | PMD LocalVariableCouldBeFinal |  |  |
+| [`local-variable-declaration-should-be-at-start-of-block`](#local-variable-declaration-should-be-at-start-of-block) | PMD LocalVariableDeclarationShouldBeAtStartOfBlock |  |  |
 | [`local-variable-name`](#local-variable-name) | Checkstyle LocalVariableName | yes |  |
 | [`local-variable-naming-conventions`](#local-variable-naming-conventions) | PMD LocalVariableNamingConventions |  |  |
 | [`logic-inversion`](#logic-inversion) | PMD LogicInversion |  |  |
@@ -240,6 +259,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`missing-switch-default`](#missing-switch-default) | Checkstyle MissingSwitchDefault | yes |  |
 | [`modified-control-variable`](#modified-control-variable) | Checkstyle ModifiedControlVariable |  |  |
 | [`modifier-order`](#modifier-order) | Checkstyle ModifierOrder | yes | yes |
+| [`modifier-order-pmd`](#modifier-order-pmd) | PMD ModifierOrder |  | yes |
 | [`more-than-one-logger`](#more-than-one-logger) | PMD MoreThanOneLogger |  |  |
 | [`multiline-comment-leading-asterisk-presence`](#multiline-comment-leading-asterisk-presence) | Checkstyle MultilineCommentLeadingAsteriskPresence |  |  |
 | [`multiple-string-literals`](#multiple-string-literals) | Checkstyle MultipleStringLiterals |  |  |
@@ -262,6 +282,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`no-whitespace-after`](#no-whitespace-after) | Checkstyle NoWhitespaceAfter |  | yes |
 | [`no-whitespace-before`](#no-whitespace-before) | Checkstyle NoWhitespaceBefore |  | yes |
 | [`no-whitespace-before-case-default-colon`](#no-whitespace-before-case-default-colon) | Checkstyle NoWhitespaceBeforeCaseDefaultColon |  | yes |
+| [`non-case-label-in-switch`](#non-case-label-in-switch) | PMD NonCaseLabelInSwitch |  |  |
 | [`non-empty-atclause-description`](#non-empty-atclause-description) | Checkstyle NonEmptyAtclauseDescription |  |  |
 | [`non-exhaustive-switch`](#non-exhaustive-switch) | PMD NonExhaustiveSwitch |  |  |
 | [`non-static-initializer`](#non-static-initializer) | PMD NonStaticInitializer |  |  |
@@ -278,9 +299,11 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`outer-type-filename`](#outer-type-filename) | Checkstyle OuterTypeFilename | yes |  |
 | [`outer-type-number`](#outer-type-number) | Checkstyle OuterTypeNumber |  |  |
 | [`overload-methods-declaration-order`](#overload-methods-declaration-order) | Checkstyle OverloadMethodsDeclarationOrder |  |  |
+| [`override-both-equals-and-hash-code-on-comparable`](#override-both-equals-and-hash-code-on-comparable) | PMD OverrideBothEqualsAndHashCodeOnComparable |  |  |
 | [`override-both-equals-and-hashcode`](#override-both-equals-and-hashcode) | PMD OverrideBothEqualsAndHashcode |  |  |
 | [`overriding-thread-run`](#overriding-thread-run) | PMD OverridingThreadRun |  |  |
 | [`package-annotation`](#package-annotation) | Checkstyle PackageAnnotation |  |  |
+| [`package-case`](#package-case) | PMD PackageCase |  |  |
 | [`package-declaration`](#package-declaration) | Checkstyle PackageDeclaration |  |  |
 | [`package-name`](#package-name) | Checkstyle PackageName | yes |  |
 | [`parameter-assignment`](#parameter-assignment) | Checkstyle ParameterAssignment |  |  |
@@ -307,6 +330,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`regexp-on-filename`](#regexp-on-filename) | Checkstyle RegexpOnFilename |  |  |
 | [`regexp-singleline`](#regexp-singleline) | Checkstyle RegexpSingleline | yes |  |
 | [`regexp-singleline-java`](#regexp-singleline-java) | Checkstyle RegexpSinglelineJava | yes |  |
+| [`reliance-on-default-charset`](#reliance-on-default-charset) | PMD RelianceOnDefaultCharset |  |  |
+| [`replace-enumeration-with-iterator`](#replace-enumeration-with-iterator) | PMD ReplaceEnumerationWithIterator |  |  |
 | [`replace-hashtable-with-map`](#replace-hashtable-with-map) | PMD ReplaceHashtableWithMap |  |  |
 | [`replace-java-util-calendar`](#replace-java-util-calendar) | PMD ReplaceJavaUtilCalendar |  |  |
 | [`replace-java-util-date`](#replace-java-util-date) | PMD ReplaceJavaUtilDate |  |  |
@@ -323,8 +348,10 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`short-variable`](#short-variable) | PMD ShortVariable |  |  |
 | [`signature-declare-throws-exception`](#signature-declare-throws-exception) | PMD SignatureDeclareThrowsException |  |  |
 | [`simple-date-format-needs-locale`](#simple-date-format-needs-locale) | PMD SimpleDateFormatNeedsLocale |  |  |
+| [`simplifiable-test-assertion`](#simplifiable-test-assertion) | PMD SimplifiableTestAssertion |  |  |
 | [`simplified-ternary`](#simplified-ternary) | PMD SimplifiedTernary |  |  |
 | [`simplify-boolean-expression`](#simplify-boolean-expression) | Checkstyle SimplifyBooleanExpression | yes |  |
+| [`simplify-boolean-expressions`](#simplify-boolean-expressions) | PMD SimplifyBooleanExpressions |  |  |
 | [`simplify-boolean-return`](#simplify-boolean-return) | Checkstyle SimplifyBooleanReturn | yes |  |
 | [`simplify-boolean-returns`](#simplify-boolean-returns) | PMD SimplifyBooleanReturns |  |  |
 | [`simplify-conditional`](#simplify-conditional) | PMD SimplifyConditional |  |  |
@@ -334,6 +361,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`singleton-class-returning-new-instance`](#singleton-class-returning-new-instance) | PMD SingletonClassReturningNewInstance |  |  |
 | [`singular-field`](#singular-field) | PMD SingularField |  |  |
 | [`static-variable-name`](#static-variable-name) | Checkstyle StaticVariableName | yes |  |
+| [`string-buffer-instantiation-with-char`](#string-buffer-instantiation-with-char) | PMD StringBufferInstantiationWithChar |  |  |
 | [`string-instantiation`](#string-instantiation) | PMD StringInstantiation |  |  |
 | [`string-literal-equality`](#string-literal-equality) | Checkstyle StringLiteralEquality | yes |  |
 | [`string-to-string`](#string-to-string) | PMD StringToString |  |  |
@@ -365,10 +393,15 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unconditional-if-statement`](#unconditional-if-statement) | PMD UnconditionalIfStatement |  |  |
 | [`unit-test-contains-too-many-asserts`](#unit-test-contains-too-many-asserts) | PMD UnitTestContainsTooManyAsserts |  |  |
 | [`unit-test-should-include-assert`](#unit-test-should-include-assert) | PMD UnitTestShouldIncludeAssert |  |  |
+| [`unit-test-should-use-after-annotation`](#unit-test-should-use-after-annotation) | PMD UnitTestShouldUseAfterAnnotation |  |  |
+| [`unit-test-should-use-before-annotation`](#unit-test-should-use-before-annotation) | PMD UnitTestShouldUseBeforeAnnotation |  |  |
 | [`unit-test-should-use-test-annotation`](#unit-test-should-use-test-annotation) | PMD UnitTestShouldUseTestAnnotation |  |  |
 | [`unnecessary-annotation-value-element`](#unnecessary-annotation-value-element) | PMD UnnecessaryAnnotationValueElement |  |  |
 | [`unnecessary-block`](#unnecessary-block) | PMD UnnecessaryBlock |  |  |
 | [`unnecessary-boolean-assertion`](#unnecessary-boolean-assertion) | PMD UnnecessaryBooleanAssertion |  |  |
+| [`unnecessary-boxing`](#unnecessary-boxing) | PMD UnnecessaryBoxing |  | yes |
+| [`unnecessary-case-change`](#unnecessary-case-change) | PMD UnnecessaryCaseChange |  |  |
+| [`unnecessary-cast`](#unnecessary-cast) | PMD UnnecessaryCast |  | yes |
 | [`unnecessary-constructor`](#unnecessary-constructor) | PMD UnnecessaryConstructor |  |  |
 | [`unnecessary-conversion-temporary`](#unnecessary-conversion-temporary) | PMD UnnecessaryConversionTemporary |  |  |
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
@@ -381,6 +414,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-semicolon-after-type-member-declaration`](#unnecessary-semicolon-after-type-member-declaration) | Checkstyle UnnecessarySemicolonAfterTypeMemberDeclaration |  |  |
 | [`unnecessary-semicolon-in-enumeration`](#unnecessary-semicolon-in-enumeration) | Checkstyle UnnecessarySemicolonInEnumeration |  |  |
 | [`unnecessary-semicolon-in-try-with-resources`](#unnecessary-semicolon-in-try-with-resources) | Checkstyle UnnecessarySemicolonInTryWithResources |  |  |
+| [`unnecessary-varargs-array-creation`](#unnecessary-varargs-array-creation) | PMD UnnecessaryVarargsArrayCreation |  | yes |
+| [`unsynchronized-static-formatter`](#unsynchronized-static-formatter) | PMD UnsynchronizedStaticFormatter |  |  |
 | [`unused-assignment`](#unused-assignment) | PMD UnusedAssignment |  |  |
 | [`unused-catch-parameter-should-be-unnamed`](#unused-catch-parameter-should-be-unnamed) | Checkstyle UnusedCatchParameterShouldBeUnnamed |  |  |
 | [`unused-formal-parameter`](#unused-formal-parameter) | PMD UnusedFormalParameter |  |  |
@@ -391,12 +426,18 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unused-null-check-in-equals`](#unused-null-check-in-equals) | PMD UnusedNullCheckInEquals |  |  |
 | [`unused-private-field`](#unused-private-field) | PMD UnusedPrivateField |  |  |
 | [`unused-private-method`](#unused-private-method) | PMD UnusedPrivateMethod |  |  |
-| [`upper-ell`](#upper-ell) | Checkstyle UpperEll | yes | yes |
+| [`upper-ell`](#upper-ell) | Checkstyle UpperEll, PMD LongLiteralEndingWithLowercaseL | yes | yes |
 | [`use-arrays-as-list`](#use-arrays-as-list) | PMD UseArraysAsList |  |  |
+| [`use-collection-is-empty`](#use-collection-is-empty) | PMD UseCollectionIsEmpty |  | yes |
 | [`use-concurrent-hash-map`](#use-concurrent-hash-map) | PMD UseConcurrentHashMap |  |  |
 | [`use-correct-exception-logging`](#use-correct-exception-logging) | PMD UseCorrectExceptionLogging |  |  |
+| [`use-diamond-operator`](#use-diamond-operator) | PMD UseDiamondOperator |  | yes |
+| [`use-enum-collections`](#use-enum-collections) | PMD UseEnumCollections |  |  |
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
+| [`use-explicit-types`](#use-explicit-types) | PMD UseExplicitTypes |  |  |
 | [`use-index-of-char`](#use-index-of-char) | PMD UseIndexOfChar |  |  |
+| [`use-locale-with-case-conversions`](#use-locale-with-case-conversions) | PMD UseLocaleWithCaseConversions |  |  |
+| [`use-notify-all-instead-of-notify`](#use-notify-all-instead-of-notify) | PMD UseNotifyAllInsteadOfNotify |  |  |
 | [`use-proper-class-loader`](#use-proper-class-loader) | PMD UseProperClassLoader |  |  |
 | [`use-short-array-initializer`](#use-short-array-initializer) | PMD UseShortArrayInitializer |  |  |
 | [`use-standard-charsets`](#use-standard-charsets) | PMD UseStandardCharsets |  |  |
@@ -448,6 +489,14 @@ An abstract class should have an abstract method.
 ### abstract-class-without-any-method
 
 An abstract class should have methods.
+
+### accessor-class-generation
+
+A constructor that another class of the file calls should not be private (Java 10 and older).
+
+### accessor-method-generation
+
+A member that another class of the file uses should not be private (Java 10 and older).
 
 ### add-empty-string
 
@@ -510,6 +559,10 @@ Array brackets should be on the type, not the variable name.
 |---|---|---|
 | `java-style` | `true` | whether the brackets belong on the type (`int[] a`); when false, on the name (`int a[]`) |
 
+### assert-statement-in-test
+
+A test should use the assertions of its framework rather than `assert`.
+
 ### assignment-in-operand
 
 Assignments and increments should not be part of a larger expression.
@@ -561,6 +614,10 @@ A loop body should not end in `break`, `continue` or `return`.
 | `check-break-loop-types` | `["for", "do", "while"]` | the loops in which a last `break` is reported: `for`, `do`, `while` |
 | `check-continue-loop-types` | `["for", "do", "while"]` | the loops in which a last `continue` is reported: `for`, `do`, `while` |
 | `check-return-loop-types` | `["for", "do", "while"]` | the loops in which a last `return` is reported: `for`, `do`, `while` |
+
+### avoid-calendar-date-creation
+
+A `Calendar` should not be made only to ask for the current time.
 
 ### avoid-calling-finalize
 
@@ -793,9 +850,17 @@ A `get` method that returns a boolean should be named `is…`.
 
 A null check should not lead to a use of the value when it is null.
 
+### call-super-first
+
+A method that starts an Android component should call `super` first.
+
 ### call-super-in-constructor
 
 A constructor of a subclass should call `super()` or `this()`.
+
+### call-super-last
+
+A method that ends an Android component should call `super` last.
 
 ### catch-parameter-name
 
@@ -899,6 +964,14 @@ Methods should not be too hard to understand.
 
 An `if` that is all another `if` contains should be joined to it with `&&`.
 
+### comment-content
+
+Comments should not have words in them that a project does not want.
+
+| Option | Default | |
+|---|---|---|
+| `forbidden-regex` | `"idiot\|jerk"` | what no line of a comment should match |
+
 ### comment-default-access-modifier
 
 Package-private members should say so in a comment.
@@ -908,6 +981,22 @@ Package-private members should say so in a comment.
 | `regex` | `'^/\*\s*(default\|package)\s*\*/$'` | what the comment must match |
 | `check-top-level-types` | `false` | ask for the comment on top-level types too |
 | `ignored-annotations` | `["com.google.common.annotations.VisibleForTesting", "android.support.annotation.VisibleForTesting", "co.elastic.clients.util.VisibleForTesting", "org.junit.jupiter.api.Test", "org.junit.jupiter.api.extension.RegisterExtension", "org.junit.jupiter.params.ParameterizedTest", "org.junit.jupiter.api.RepeatedTest", "org.junit.jupiter.api.TestFactory", "org.junit.jupiter.api.TestTemplate", "org.junit.jupiter.api.BeforeEach", "org.junit.jupiter.api.BeforeAll", "org.junit.jupiter.api.AfterEach", "org.junit.jupiter.api.AfterAll", "org.testng.annotations.Test", "org.testng.annotations.AfterClass", "org.testng.annotations.AfterGroups", "org.testng.annotations.AfterMethod", "org.testng.annotations.AfterSuite", "org.testng.annotations.AfterTest", "org.testng.annotations.BeforeClass", "org.testng.annotations.BeforeGroups", "org.testng.annotations.BeforeMethod", "org.testng.annotations.BeforeSuite", "org.testng.annotations.BeforeTest"]` | annotations of a member that explain why it is package-private |
+
+### comment-required
+
+Classes, fields and methods should have a Javadoc comment, or should not.
+
+| Option | Default | |
+|---|---|---|
+| `class-comment-requirement` | `"required"` | for classes and interfaces: `required`, `ignored` or `unwanted` |
+| `enum-comment-requirement` | `"required"` | for enums |
+| `field-comment-requirement` | `"required"` | for fields |
+| `public-method-comment-requirement` | `"required"` | for public methods and constructors |
+| `protected-method-comment-requirement` | `"required"` | for protected methods and constructors |
+| `accessor-comment-requirement` | `"ignored"` | for the getters and setters of fields |
+| `method-with-override-comment-requirement` | `"ignored"` | for methods that override or implement another |
+| `serial-version-uid-comment-required` | `"ignored"` | for `serialVersionUID` |
+| `serial-persistent-fields-comment-required` | `"ignored"` | for `serialPersistentFields` |
 
 ### comment-size
 
@@ -926,6 +1015,10 @@ A comment on its own line should be indented like the code around it.
 |---|---|---|
 | `tokens` | `["single-line-comment", "block-comment-begin"]` | the comments to check: `single-line-comment` and `block-comment-begin` |
 | `tab-width` | `8` | how many columns a tab reaches to, when indentation is measured |
+
+### comparison-with-nan
+
+Use `Double.isNaN` or `Float.isNaN`: nothing compares equal to `NaN`.
 
 ### confusing-ternary
 
@@ -980,6 +1073,14 @@ Constructors should be declared next to each other.
 |---|---|---|
 | `order-by-increasing-parameter-count` | `false` | whether each should also have at least as many parameters as the one before it |
 
+### coupling-between-objects
+
+A class should not use too many other types.
+
+| Option | Default | |
+|---|---|---|
+| `threshold` | `20` | the most types that the fields, local variables, parameters and return types of a class may have, not counting primitive types and those of `java.lang` |
+
 ### covariant-equals
 
 Classes that define `equals` for their own type should also override `equals(Object)`.
@@ -1020,6 +1121,10 @@ Methods should not have too many branches, nor the methods of a class together.
 ### dangling-javadoc
 
 A Javadoc comment should document a declaration.
+
+### data-class
+
+A class should do something with the data it holds.
 
 ### declaration-order
 
@@ -1152,6 +1257,10 @@ An empty method of an abstract class should be abstract.
 
 Empty statements (a lone `;`) should be removed.
 
+### enum-comparison
+
+Compare enum constants with `==`, not `equals`.
+
 ### equals-avoid-null
 
 String literals should be on the left side of `equals`.
@@ -1200,6 +1309,10 @@ Methods should not have too many statements.
 |---|---|---|
 | `max` | `30` | the most statements a method, constructor, initializer or lambda may have |
 | `tokens` | `["constructor", "method", "instance-init", "static-init", "compact-constructor", "lambda"]` | what to check: `constructor`, `method`, `instance-init`, `static-init`, `compact-constructor`, `lambda` |
+
+### exhaustive-switch-has-default
+
+A `switch` that covers every case should have no `default`.
 
 ### explicit-initialization
 
@@ -1341,6 +1454,10 @@ Parameters of methods and lambdas should be named in camel case.
 
 The angle brackets of generics should be spaced the conventional way.
 
+### god-class
+
+A class should not do the work of others besides much of its own.
+
 ### google-method-name
 
 Method names should be lower camel case, as the Google Java Style Guide has it.
@@ -1407,6 +1524,10 @@ A variable should not be assigned to itself.
 ### identical-catch-branches
 
 `catch` clauses that do the same should be one multi-catch.
+
+### identical-conditional-branches
+
+The branches of an `if` or `?:` should not be the same.
 
 ### illegal-catch
 
@@ -1489,6 +1610,10 @@ Declarations should not use particular classes as types.
 ### immutable-field
 
 A private field that never changes once the object is constructed should be final.
+
+### implicit-functional-interface
+
+An interface with one abstract method should be annotated `@FunctionalInterface`.
 
 ### import-control
 
@@ -1718,6 +1843,14 @@ A JUnit Jupiter test and its class should not be private.
 
 A JUnit Jupiter test and its class should be package-private.
 
+### junit-spelling
+
+JUnit 3's methods are spelled `setUp` and `tearDown`.
+
+### junit-static-suite
+
+A JUnit 3 `suite()` method should be public and static.
+
 ### junit-suites-should-use-suite-annotation
 
 A test suite should be declared with `@RunWith(Suite.class)`, not a `suite()` method.
@@ -1808,6 +1941,16 @@ Local variables that are assigned once should be `final`.
 | Option | Default | |
 |---|---|---|
 | `ignore-for-each-decl` | `false` | leave the variables of for-each loops alone |
+
+### local-variable-declaration-should-be-at-start-of-block
+
+Local variables should be declared at the start of their block, without a value.
+
+| Option | Default | |
+|---|---|---|
+| `sort-by` | `"none"` | the order of the declarations: `none`, `name`, or `type` and then name |
+| `case-sensitive-sorting` | `false` | sort capital letters before small ones |
+| `require-before-this-super` | `true` | declare them before `this(…)` and `super(…)`, as Java 25 allows, rather than after |
 
 ### local-variable-name
 
@@ -2034,6 +2177,14 @@ Modifiers should follow the order suggested by the JLS.
 |---|---|---|
 | `modifiers-order` | `["public", "protected", "private", "abstract", "default", "static", "sealed", "non-sealed", "final", "transient", "volatile", "synchronized", "native", "strictfp"]` | the order modifiers should be written in |
 
+### modifier-order-pmd
+
+Modifiers should follow the order suggested by the JLS, after the annotations.
+
+| Option | Default | |
+|---|---|---|
+| `type-annotations` | `"anywhere"` | where type annotations go: `on-type`, next to the type; `on-decl`, before the keywords; or `anywhere`, for either |
+
 ### more-than-one-logger
 
 A class should have one logger.
@@ -2176,6 +2327,10 @@ Commas, semicolons and postfix operators should not be preceded by whitespace.
 
 The colon of a `case` or `default` should not be preceded by whitespace.
 
+### non-case-label-in-switch
+
+A `switch` should not contain labels that are not cases.
+
 ### non-empty-atclause-description
 
 Javadoc block tags should have a description.
@@ -2282,6 +2437,10 @@ Overloaded methods should be declared next to each other.
 |---|---|---|
 | `order-by-increasing-parameter-count` | `false` | whether each should also have at least as many parameters as the one before it |
 
+### override-both-equals-and-hash-code-on-comparable
+
+A class with a `compareTo` should override `equals` and `hashCode`.
+
 ### override-both-equals-and-hashcode
 
 Classes that declare `equals` or `hashCode` should declare both.
@@ -2293,6 +2452,10 @@ Pass a `Runnable` to a `Thread`, not override `Thread.run`.
 ### package-annotation
 
 Package annotations should be in `package-info.java`.
+
+### package-case
+
+Package names should be in lower case.
 
 ### package-declaration
 
@@ -2500,6 +2663,14 @@ Lines of code should not match the configured pattern.
 | `minimum` | `0` | how many lines of a file must match, at least |
 | `ignore-comments` | `false` | whether a match inside a comment does not count |
 
+### reliance-on-default-charset
+
+Text should be read and written with a character set that is named.
+
+### replace-enumeration-with-iterator
+
+Implement `Iterator` in place of `Enumeration`.
+
 ### replace-hashtable-with-map
 
 Use a `Map`, not `Hashtable`.
@@ -2597,6 +2768,10 @@ Methods and constructors should not declare `throws Exception`.
 
 A `SimpleDateFormat` should be made with a locale.
 
+### simplifiable-test-assertion
+
+A test should use the assertion that fits what it checks.
+
 ### simplified-ternary
 
 `? :` with a boolean literal for a branch should be `&&` or `||`.
@@ -2604,6 +2779,10 @@ A `SimpleDateFormat` should be made with a locale.
 ### simplify-boolean-expression
 
 Boolean expressions should not contain `true` or `false` literals.
+
+### simplify-boolean-expressions
+
+Boolean expressions should not be compared with `true` or `false`.
 
 ### simplify-boolean-return
 
@@ -2661,6 +2840,10 @@ Static fields that are not constants should be named in camel case.
 | `apply-to-protected` | `true` | whether protected ones are checked |
 | `apply-to-package` | `true` | whether ones without an access modifier are checked |
 | `apply-to-private` | `true` | whether private ones are checked |
+
+### string-buffer-instantiation-with-char
+
+A `StringBuilder` made with a `char` does not start with it.
 
 ### string-instantiation
 
@@ -2864,6 +3047,14 @@ A test should make an assertion.
 |---|---|---|
 | `extra-assert-method-names` | `[]` | the names of more methods that assert |
 
+### unit-test-should-use-after-annotation
+
+A `tearDown` method should be annotated to run after the tests.
+
+### unit-test-should-use-before-annotation
+
+A `setUp` method should be annotated to run before the tests.
+
 ### unit-test-should-use-test-annotation
 
 A test method should be annotated as one.
@@ -2883,6 +3074,18 @@ A nested block should be needed for the scope of what it declares.
 ### unnecessary-boolean-assertion
 
 An assertion should not assert a boolean literal.
+
+### unnecessary-boxing
+
+Boxing and unboxing that the compiler does by itself should be left to it.
+
+### unnecessary-case-change
+
+Compare with `equalsIgnoreCase`, not by changing the case first.
+
+### unnecessary-cast
+
+Casts that the compiler does not need should be left out.
 
 ### unnecessary-constructor
 
@@ -2956,6 +3159,18 @@ The last resource of a `try` needs no semicolon after it.
 | Option | Default | |
 |---|---|---|
 | `allow-when-no-brace-after-semicolon` | `true` | whether the semicolon may stay when the closing parenthesis is on a later line |
+
+### unnecessary-varargs-array-creation
+
+Arguments for a varargs method should not be put in an array first.
+
+### unsynchronized-static-formatter
+
+A `java.text` formatter in a static field should be used inside `synchronized`.
+
+| Option | Default | |
+|---|---|---|
+| `allow-method-level-synchronization` | `false` | accept the use of a formatter in a method that is `static synchronized` |
 
 ### unused-assignment
 
@@ -3035,6 +3250,10 @@ Long literals should use an upper-case `L` suffix.
 
 Use `Arrays.asList`, not a loop, to make a list of an array.
 
+### use-collection-is-empty
+
+Ask a collection whether it is empty with `isEmpty()`, not `size()`.
+
 ### use-concurrent-hash-map
 
 A `Map` that threads share should be a `ConcurrentHashMap`.
@@ -3043,13 +3262,41 @@ A `Map` that threads share should be a `ConcurrentHashMap`.
 
 Exceptions should be logged as the second argument, not as the message.
 
+### use-diamond-operator
+
+Type arguments of `new` that can be inferred should be left out with `<>`.
+
+### use-enum-collections
+
+Sets and maps of enum constants should be an `EnumSet` or `EnumMap`.
+
 ### use-equals-to-compare-strings
 
 Strings should be compared with `equals`, not `==` or `!=`.
 
+### use-explicit-types
+
+A local variable should have its type written out rather than `var`.
+
+| Option | Default | |
+|---|---|---|
+| `allow-literals` | `false` | allow `var` for a variable that is given a literal: `var name = "x";` |
+| `allow-ctors` | `false` | allow `var` for a variable that is given a new object: `var names = new Names();` |
+| `allow-casts` | `false` | allow `var` for a variable that is given a cast: `var name = (String) value;` |
+| `allow-loop-variable` | `false` | allow `var` for the variable of a `for (var name : names)` |
+| `allow-long-type-names` | `0` | allow `var` for a type whose name, type arguments included, has at least this many characters; 0 for none |
+
 ### use-index-of-char
 
 `indexOf` should be given a `char` when looking for one character.
+
+### use-locale-with-case-conversions
+
+`toLowerCase()` and `toUpperCase()` should be given a `Locale`.
+
+### use-notify-all-instead-of-notify
+
+Wake waiting threads with `notifyAll()`, not `notify()`.
 
 ### use-proper-class-loader
 

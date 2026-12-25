@@ -10,7 +10,7 @@ use super::unused::is_suppressed;
 use super::{exceptions, strings};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Types, as far as one file knows them -----------------------------------
 
@@ -1929,6 +1929,230 @@ impl Rule for OverridingThreadRun {
                 &OVERRIDING_THREAD_RUN_META,
                 name,
                 "pass a `Runnable` to the `Thread` rather than override `run`",
+            ));
+        }
+    }
+}
+
+/// `notify()` wakes one waiting thread, and which one is chance: if it was
+/// waiting for something else, the thread that could go on sleeps on.
+/// `notifyAll()` lets each look for itself.
+pub(crate) struct UseNotifyAllInsteadOfNotify;
+
+static USE_NOTIFY_ALL_META: RuleMeta = RuleMeta::new(
+    "use-notify-all-instead-of-notify",
+    "wake waiting threads with `notifyAll()`, not `notify()`",
+)
+.pmd("multithreading", "UseNotifyAllInsteadOfNotify")
+.opt_in();
+
+impl Rule for UseNotifyAllInsteadOfNotify {
+    fn meta(&self) -> &'static RuleMeta {
+        &USE_NOTIFY_ALL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        if let Some((name, _, args)) = call_parts(node)
+            && name == "notify"
+            && args.is_empty()
+        {
+            out.push(Diagnostic::new(
+                &USE_NOTIFY_ALL_META,
+                node.text_range(),
+                "`notify()` wakes one thread, chosen by chance; use `notifyAll()`",
+            ));
+        }
+    }
+}
+
+/// A `SimpleDateFormat` keeps the date it is working on in fields of its
+/// own. Shared by a static field and used by two threads at once, it gives
+/// one the other's answer.
+pub(crate) struct UnsynchronizedStaticFormatter;
+
+static UNSYNCHRONIZED_FORMATTER_META: RuleMeta = RuleMeta::new(
+    "unsynchronized-static-formatter",
+    "a `java.text` formatter in a static field should be used inside `synchronized`",
+)
+.pmd("multithreading", "UnsynchronizedStaticFormatter")
+.opt_in()
+.options(&[OptionSpec {
+    name: "allow-method-level-synchronization",
+    default: OptionDefault::Bool(false),
+    help: "accept the use of a formatter in a method that is `static synchronized`",
+}]);
+
+/// Whether an expression names a static field of this file whose type is a
+/// `java.text.Format`.
+fn is_static_formatter(ctx: &Context<'_>, expr: &SyntaxNode) -> bool {
+    let types = ctx.types();
+    let Some(field) = types.referenced(expr).filter(|field| field.is_field) else {
+        return false;
+    };
+    let is_static = field
+        .node
+        .and_then(|declarator| declarator.parent())
+        .is_some_and(|declaration| {
+            ast::has_modifier(&declaration, STATIC_KW)
+                || ast::owner(&declaration).is_some_and(|owner| ast::is_interface(&owner))
+        });
+    is_static && types.is_a(&field.ty, "java.text.Format")
+}
+
+impl Rule for UnsynchronizedStaticFormatter {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNSYNCHRONIZED_FORMATTER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(receiver) = ast::receiver(node) else {
+            return;
+        };
+        let used = ast::unparenthesized(&receiver);
+        if !matches!(used.kind(), NAME_EXPR | FIELD_ACCESS) {
+            return;
+        }
+        if !is_static_formatter(ctx, &used) {
+            return;
+        }
+        // While a class is initialized, one thread at a time has it.
+        if node
+            .ancestors()
+            .any(|outer| outer.kind() == INITIALIZER_BLOCK && ast::has_modifier(&outer, STATIC_KW))
+        {
+            return;
+        }
+        if ctx.options.bool("allow-method-level-synchronization")
+            && enclosing_method(node).is_some_and(|method| {
+                ast::has_modifier(&method, SYNCHRONIZED_KW) && ast::has_modifier(&method, STATIC_KW)
+            })
+        {
+            return;
+        }
+        // The innermost `synchronized` has to be on the formatter itself.
+        let lock = node
+            .ancestors()
+            .find(|outer| outer.kind() == SYNCHRONIZED_STMT)
+            .and_then(|statement| statement.children().next())
+            .map(|lock| ast::compact(&ast::unparenthesized(&lock)));
+        let written = ast::compact(&used);
+        if lock.as_ref() != Some(&written) {
+            out.push(Diagnostic::new(
+                &UNSYNCHRONIZED_FORMATTER_META,
+                receiver.text_range(),
+                format!(
+                    "`{written}` is shared by all threads and is not thread safe; use it inside `synchronized ({written})`"
+                ),
+            ));
+        }
+    }
+}
+
+/// A `Calendar` works out years, weeks and time zones. To know what time it
+/// is, `new Date()` or `System.currentTimeMillis()` will do.
+pub(crate) struct AvoidCalendarDateCreation;
+
+static CALENDAR_META: RuleMeta = RuleMeta::new(
+    "avoid-calendar-date-creation",
+    "a `Calendar` should not be made only to ask for the current time",
+)
+.pmd("performance", "AvoidCalendarDateCreation")
+.opt_in();
+
+/// Whether an expression makes a `Calendar` for now: `getInstance()` or
+/// `new GregorianCalendar()`.
+fn makes_calendar(ctx: &Context<'_>, expr: &SyntaxNode) -> bool {
+    let expr = ast::unparenthesized(expr);
+    let types = ctx.types();
+    match expr.kind() {
+        NEW_EXPR => {
+            new_arguments(&expr).is_empty()
+                && ast::declared_type(&expr)
+                    .is_some_and(|ty| types.written(&ty).is_class("java.util.GregorianCalendar"))
+        }
+        METHOD_CALL => ast::call(&expr).is_some_and(|(name, args)| {
+            name.text() == "getInstance"
+                && ast::arguments(&args).is_empty()
+                && ast::receiver(&expr)
+                    .and_then(|class| types.class_named(&class))
+                    .is_some_and(|class| types.is_a(&class, "java.util.Calendar"))
+        }),
+        _ => false,
+    }
+}
+
+/// Whether a local variable holds the calendar it is initialized with as it
+/// was made: nothing is set or added.
+fn is_untouched_calendar(ctx: &Context<'_>, variable: &SyntaxNode) -> bool {
+    let is_made = variable
+        .children()
+        .next()
+        .is_some_and(|value| makes_calendar(ctx, &value));
+    let Some(scope) = usages::scope_of(variable).filter(|_| is_made) else {
+        return false;
+    };
+    usages::uses(&scope, variable).iter().all(|usage| {
+        let mut value = usage.clone();
+        while let Some(parent) = value.parent().filter(|parent| parent.kind() == PAREN_EXPR) {
+            value = parent;
+        }
+        let call = value
+            .parent()
+            .filter(|call| ast::receiver(call).as_ref() == Some(&value));
+        call.and_then(|call| ast::call(&call))
+            .is_none_or(|(name, _)| {
+                let name = name.text();
+                !name.starts_with("set") && !matches!(name, "add" | "clear" | "roll")
+            })
+    })
+}
+
+impl Rule for AvoidCalendarDateCreation {
+    fn meta(&self) -> &'static RuleMeta {
+        &CALENDAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let (Some((name, args)), Some(receiver)) = (ast::call(node), ast::receiver(node)) else {
+            return;
+        };
+        if !matches!(name.text(), "getTime" | "getTimeInMillis")
+            || !ast::arguments(&args).is_empty()
+        {
+            return;
+        }
+        let made_here = makes_calendar(ctx, &receiver)
+            || ast::unparenthesized(&receiver).kind() == NAME_EXPR
+                && ctx
+                    .types()
+                    .referenced(&receiver)
+                    .filter(|variable| !variable.is_field)
+                    .and_then(|variable| variable.node)
+                    .is_some_and(|variable| {
+                        variable.kind() == VARIABLE_DECLARATOR
+                            && is_untouched_calendar(ctx, &variable)
+                    });
+        if made_here {
+            let better = match name.text() {
+                "getTime" => "new Date()",
+                _ => "System.currentTimeMillis()",
+            };
+            out.push(Diagnostic::new(
+                &CALENDAR_META,
+                node.text_range(),
+                format!("a `Calendar` is a lot to make for the current time; `{better}` will do"),
             ));
         }
     }

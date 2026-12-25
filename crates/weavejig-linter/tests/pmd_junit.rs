@@ -152,3 +152,43 @@ class OldTest {
     assert_eq!(lines("wrong-test-annotation", text), [5, 6]);
     assert_eq!(lines("junit-use-expected", text), [7]);
 }
+
+#[test]
+fn lifecycle_methods_need_annotations() {
+    let text = "\
+import org.junit.jupiter.api.*;
+class C {
+  @Test void test() {}
+  void setUp() {}
+  void setUp(TestInfo info) {}
+  @AfterEach void tearDown() {}
+}
+class Helper {
+  void setUp() {}
+  void tearDown() {}
+}
+";
+    assert_eq!(lines("unit-test-should-use-before-annotation", text), [4]);
+    assert_eq!(lines("unit-test-should-use-after-annotation", text), []);
+}
+
+#[test]
+fn test_case_methods_are_found_by_name() {
+    let text = "\
+import junit.framework.TestCase;
+class C extends TestCase {
+  protected void setup() {}
+  protected void tearDown() {}
+  public static void suite() {}
+}
+class D extends TestCase {
+  static void suite() {}
+}
+class E {
+  void setup() {}
+  void suite() {}
+}
+";
+    assert_eq!(lines("junit-spelling", text), [3]);
+    assert_eq!(lines("junit-static-suite", text), [8]);
+}

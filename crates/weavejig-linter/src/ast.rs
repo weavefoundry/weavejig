@@ -5,7 +5,7 @@
 //! shapes names, so that rules do not each index into children.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use weavejig_syntax::{
@@ -41,6 +41,17 @@ pub(crate) fn modifier(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToke
 
 pub(crate) fn has_modifier(node: &SyntaxNode, kind: SyntaxKind) -> bool {
     modifier(node, kind).is_some()
+}
+
+/// The `sealed` of a declaration; in `non-sealed`, the word follows a `-`.
+pub(crate) fn sealed_modifier(node: &SyntaxNode) -> Option<SyntaxToken> {
+    tokens(&modifiers(node)?).find(|token| {
+        token.kind() == IDENT
+            && token.text() == "sealed"
+            && token
+                .prev_token()
+                .is_none_or(|before| before.kind() != MINUS)
+    })
 }
 
 /// The annotations of a declaration, parameter or variable.
@@ -336,6 +347,54 @@ pub(crate) fn import(node: &SyntaxNode) -> Option<Import> {
         name: compact(&child_node(node, NAME)?),
         is_wildcard: tokens(node).any(|token| token.kind() == STAR),
     })
+}
+
+/// The fields a class declares: their declarators, and a record's
+/// components.
+pub(crate) fn fields(class: &SyntaxNode) -> Vec<SyntaxNode> {
+    let components = match class.kind() {
+        RECORD_DECL => params(class),
+        _ => Vec::new(),
+    };
+    members(class)
+        .iter()
+        .filter(|member| member.kind() == FIELD_DECL)
+        .flat_map(SyntaxNode::children)
+        .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+        .chain(components)
+        .collect()
+}
+
+/// The properties that the fields of a class hold, in lower case: `size`
+/// for a field called `size`, `_size` or `m_size`.
+pub(crate) fn properties(class: &SyntaxNode) -> HashSet<String> {
+    let property = |field: &SyntaxNode| {
+        let name = name_text(field);
+        let plain = ["m_", "_"]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix));
+        plain.unwrap_or(&name).to_lowercase()
+    };
+    fields(class).iter().map(property).collect()
+}
+
+/// Whether a method is the getter or setter of one of the `properties` of
+/// its class, going by its name: `getSize()`, `isEmpty()` and
+/// `setSize(…)`, or plainly `size()`.
+pub(crate) fn is_property_accessor(method: &SyntaxNode, properties: &HashSet<String>) -> bool {
+    let returned = declared_type(method).map_or("void".to_string(), |ty| compact(&ty));
+    let prefixes: &[&str] = match params(method).len() {
+        0 if returned == "boolean" => &["get", "is"],
+        0 if returned != "void" => &["get"],
+        1 if returned == "void" => &["set"],
+        _ => return false,
+    };
+    let name = name_text(method);
+    let property = prefixes
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .filter(|rest| rest.starts_with(|first: char| !first.is_lowercase()));
+    properties.contains(&property.unwrap_or(&name).to_lowercase())
 }
 
 /// The imports of a compilation unit.
