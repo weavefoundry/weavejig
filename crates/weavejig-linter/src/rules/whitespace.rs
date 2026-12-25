@@ -7,8 +7,8 @@
 //! (`plus-assign`, `literal-if`, `generic-start`).
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, next_significant_token,
-    prev_significant_token, significant_children,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize,
+    next_significant_token, prev_significant_token, significant_children,
 };
 
 use crate::layout::{
@@ -978,8 +978,12 @@ impl Rule for WhitespaceBeforeEmptyBody {
         &EMPTY_BODY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK, CLASS_BODY, SWITCH_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), BLOCK | CLASS_BODY | SWITCH_BLOCK) || !is_empty(node) {
+        if !is_empty(node) {
             return;
         }
         let Some(open) = weavejig_syntax::child_token(node, L_BRACE) else {

@@ -1,7 +1,7 @@
 //! Which declarations have to have a Javadoc comment, and what no comment
 //! should say, as PMD has it.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize};
 
 use super::annotation_style::choice;
 use crate::options::{OptionDefault, OptionSpec};
@@ -165,6 +165,17 @@ fn method_requirement(ctx: &Context<'_>, method: &SyntaxNode) -> Option<&'static
 impl Rule for CommentRequired {
     fn meta(&self) -> &'static RuleMeta {
         &REQUIRED_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

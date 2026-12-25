@@ -1,6 +1,6 @@
 //! `new ArrayList<>()`: type arguments that do not have to be written.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::types::{Type, Types, whole_value};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
@@ -77,8 +77,12 @@ impl Rule for UseDiamondOperator {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR || child_node(node, TYPE_ARGS).is_some() {
+        if child_node(node, TYPE_ARGS).is_some() {
             return;
         }
         let Some(written) = ast::declared_type(node) else {

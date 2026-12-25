@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
@@ -207,10 +207,11 @@ impl Rule for UselessParentheses {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PAREN_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PAREN_EXPR {
-            return;
-        }
         let Some(parent) = node.parent() else {
             return;
         };

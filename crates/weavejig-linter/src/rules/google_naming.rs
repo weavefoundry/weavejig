@@ -1,7 +1,7 @@
 //! Naming rules of the Google Java Style Guide that a regular expression
 //! cannot say: where underscores and runs of capitals may be.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
@@ -113,9 +113,12 @@ impl Rule for GoogleMethodName {
         &METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::has_annotation(node, "Override")
+        if ast::has_annotation(node, "Override")
             || ast::owner(node).is_some_and(|owner| owner.kind() == ANNOTATION_TYPE_DECL)
         {
             return;
@@ -176,9 +179,12 @@ impl Rule for GoogleNonConstantFieldName {
         &FIELD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL
-            || ast::has_modifier(node, STATIC_KW)
+        if ast::has_modifier(node, STATIC_KW)
             || ast::owner(node).is_some_and(|owner| ast::is_interface(&owner))
         {
             return;

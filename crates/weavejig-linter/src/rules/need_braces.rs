@@ -49,6 +49,10 @@ impl Rule for NeedBraces {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let children: Vec<SyntaxNode> = node.children().collect();
         match node.kind() {

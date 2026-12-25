@@ -4,10 +4,23 @@
 //! children, its modifiers a `MODIFIERS` node. These functions give those
 //! shapes names, so that rules do not each index into children.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use weavejig_syntax::{
     NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
     significant_children,
 };
+
+/// The kinds of node that declare a type.
+pub(crate) const TYPE_DECLS: &[SyntaxKind] = &[
+    CLASS_DECL,
+    INTERFACE_DECL,
+    ENUM_DECL,
+    RECORD_DECL,
+    ANNOTATION_TYPE_DECL,
+];
 
 /// The direct child tokens of `node` that are not whitespace or comments.
 pub(crate) fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
@@ -322,10 +335,69 @@ pub(crate) fn imports(root: &SyntaxNode) -> Vec<(SyntaxNode, Import)> {
 
 /// The name of the file's package; empty for the unnamed package.
 pub(crate) fn package_name(root: &SyntaxNode) -> String {
-    child_node(root, PACKAGE_DECL)
-        .and_then(|package| child_node(&package, NAME))
-        .map(|name| compact(&name))
-        .unwrap_or_default()
+    names(root).package.clone()
+}
+
+/// What a file declares and imports, for the lookups of names that rules
+/// make over and over.
+pub(crate) struct Names {
+    pub(crate) package: String,
+    pub(crate) imports: Vec<Import>,
+    types: HashMap<String, Vec<SyntaxNode>>,
+}
+
+impl Names {
+    /// The types the file declares under a simple name, nested ones included.
+    pub(crate) fn types(&self, simple: &str) -> &[SyntaxNode] {
+        self.types.get(simple).map_or(&[], Vec::as_slice)
+    }
+
+    /// The class a simple name was imported as, unless with a `*`.
+    pub(crate) fn imported(&self, simple: &str) -> Option<&str> {
+        self.imports
+            .iter()
+            .find(|import| !import.is_static && import.simple_name() == Some(simple))
+            .map(|import| import.name.as_str())
+    }
+}
+
+thread_local! {
+    /// The names of the file asked about last: rules ask about one file at
+    /// a time.
+    static NAMES: RefCell<Option<(SyntaxNode, Rc<Names>)>> = const { RefCell::new(None) };
+}
+
+/// The names in the tree under `root`.
+pub(crate) fn names(root: &SyntaxNode) -> Rc<Names> {
+    let known = NAMES.with_borrow(|names| {
+        names
+            .as_ref()
+            .filter(|(of, _)| of == root)
+            .map(|(_, names)| Rc::clone(names))
+    });
+    known.unwrap_or_else(|| {
+        let mut types: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+        for node in root.descendants() {
+            if node.kind().is_type_decl() {
+                types.entry(name_text(&node)).or_default().push(node);
+            }
+        }
+        let names = Rc::new(Names {
+            package: child_node(root, PACKAGE_DECL)
+                .and_then(|package| child_node(&package, NAME))
+                .map(|name| compact(&name))
+                .unwrap_or_default(),
+            imports: root.children().filter_map(|child| import(&child)).collect(),
+            types,
+        });
+        NAMES.replace(Some((root.clone(), Rc::clone(&names))));
+        names
+    })
+}
+
+/// Lets go of the tree that [`names`] was asked about last.
+pub(crate) fn forget_names() {
+    NAMES.take();
 }
 
 /// How widely a declaration can be seen, widest first. This is Checkstyle's

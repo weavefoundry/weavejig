@@ -1,6 +1,6 @@
 //! Arrays made for methods that would make them.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node};
 
 use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta, ast};
@@ -52,10 +52,11 @@ impl Rule for UnnecessaryVarargsArrayCreation {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ARG_LIST]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ARG_LIST {
-            return;
-        }
         let Some(argument) = node.children().last() else {
             return;
         };

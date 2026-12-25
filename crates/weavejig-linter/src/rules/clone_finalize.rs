@@ -1,7 +1,7 @@
 //! PMD's rules about `clone` and `finalize`: the two methods of `Object`
 //! with conventions the compiler does not check.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
@@ -64,6 +64,10 @@ impl Rule for FinalizeDoesNotCallSuperFinalize {
         &SUPER_FINALIZE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_finalizer(node) {
             return;
@@ -104,11 +108,12 @@ impl Rule for FinalizeOverloaded {
         &FINALIZE_OVERLOADED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == METHOD_DECL
-            && ast::name_text(node) == "finalize"
-            && !ast::params(node).is_empty()
-        {
+        if ast::name_text(node) == "finalize" && !ast::params(node).is_empty() {
             out.push(Diagnostic::new(
                 &FINALIZE_OVERLOADED_META,
                 name_range(node),
@@ -132,6 +137,10 @@ static ONLY_SUPER_META: RuleMeta = RuleMeta::new(
 impl Rule for FinalizeOnlyCallsSuperFinalize {
     fn meta(&self) -> &'static RuleMeta {
         &ONLY_SUPER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -169,6 +178,10 @@ impl Rule for FinalizeShouldBeProtected {
         &FINALIZE_PROTECTED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if is_finalizer(node) && !ast::has_modifier(node, PROTECTED_KW) {
             out.push(Diagnostic::new(
@@ -192,6 +205,10 @@ static EMPTY_FINALIZER_META: RuleMeta =
 impl Rule for EmptyFinalizer {
     fn meta(&self) -> &'static RuleMeta {
         &EMPTY_FINALIZER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -222,6 +239,10 @@ static CALLING_FINALIZE_META: RuleMeta = RuleMeta::new(
 impl Rule for AvoidCallingFinalize {
     fn meta(&self) -> &'static RuleMeta {
         &CALLING_FINALIZE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -277,11 +298,8 @@ fn may_be_cloneable(ty: &SyntaxNode, depth: usize) -> bool {
         return true;
     }
     let root = ty.ancestors().last().unwrap_or_else(|| ty.clone());
-    let declared = |name: &str| -> Vec<SyntaxNode> {
-        root.descendants()
-            .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == name)
-            .collect()
-    };
+    let names = ast::names(&root);
+    let declared = |name: &str| names.types(name);
     let unknown_superclass = ty.kind() == CLASS_DECL
         && classes::superclass(ty)
             .is_some_and(|parent| declared(classes::simple_name(&parent)).is_empty());
@@ -328,6 +346,10 @@ impl Rule for CloneMethodMustImplementCloneable {
         &CLONEABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_clone(node) || only_refuses(node) {
             return;
@@ -366,6 +388,10 @@ impl Rule for CloneMethodReturnTypeMustMatchClassName {
         &CLONE_RETURN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !is_clone(node) {
             return;
@@ -400,6 +426,10 @@ impl Rule for CloneMethodMustBePublic {
         &CLONE_PUBLIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if is_clone(node)
             && !ast::has_modifier(node, PUBLIC_KW)
@@ -429,6 +459,10 @@ static PROPER_CLONE_META: RuleMeta = RuleMeta::new(
 impl Rule for ProperCloneImplementation {
     fn meta(&self) -> &'static RuleMeta {
         &PROPER_CLONE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

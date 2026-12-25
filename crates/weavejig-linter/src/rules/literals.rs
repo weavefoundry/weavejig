@@ -1,7 +1,7 @@
 //! Rules about literals: values written into the code that should not be,
 //! or that do not mean what they seem to.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
@@ -250,6 +250,10 @@ fn first_range(node: &SyntaxNode) -> weavejig_syntax::TextRange {
 impl Rule for AvoidDecimalLiteralsInBigDecimalConstructor {
     fn meta(&self) -> &'static RuleMeta {
         &BIG_DECIMAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

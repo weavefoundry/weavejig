@@ -1,7 +1,7 @@
 //! Rules about exceptions: which to throw, which to catch, and what a
 //! `catch` should do with what it caught.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
@@ -566,11 +566,12 @@ enum Class {
 /// class the file declares or a JDK exception its imports bring in.
 fn class_named(root: &SyntaxNode, written: &str) -> Option<Class> {
     if !written.contains('.')
-        && let Some(decl) = root
-            .descendants()
-            .find(|node| node.kind() == CLASS_DECL && ast::name_text(node) == written)
+        && let Some(decl) = ast::names(root)
+            .types(written)
+            .iter()
+            .find(|node| node.kind() == CLASS_DECL)
     {
-        return Some(Class::Declared(decl));
+        return Some(Class::Declared(decl.clone()));
     }
     let simple = classes::simple_name(written);
     JDK_EXCEPTIONS
@@ -662,10 +663,11 @@ impl Rule for AvoidCatchingGenericException {
         &CATCH_GENERIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         for ty in caught_types(node) {
             let written = scope::type_text(&ty);
             let generic = ctx
@@ -719,10 +721,11 @@ impl Rule for AvoidThrowingRawExceptionTypes {
         &THROW_RAW_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROW_STMT {
-            return;
-        }
         let Some(expr) = thrown(node) else {
             return;
         };
@@ -804,10 +807,11 @@ impl Rule for AvoidThrowingNullPointerException {
         &THROW_NPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROW_STMT {
-            return;
-        }
         let Some(expr) = thrown(node) else {
             return;
         };
@@ -870,6 +874,10 @@ fn declared_exceptions(clause: &SyntaxNode) -> Vec<SyntaxNode> {
 impl Rule for SignatureDeclareThrowsException {
     fn meta(&self) -> &'static RuleMeta {
         &THROWS_EXCEPTION_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROWS_CLAUSE]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1038,10 +1046,11 @@ impl Rule for IdenticalCatchBranches {
         &IDENTICAL_CATCH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let clauses = catch_clauses(node);
         let shapes: Vec<_> = clauses.iter().map(branch_shape).collect();
         for (index, clause) in clauses.iter().enumerate() {
@@ -1118,6 +1127,10 @@ impl Rule for DoNotExtendJavaLangError {
         &EXTEND_ERROR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_extends(
             node,
@@ -1133,6 +1146,10 @@ impl Rule for DoNotExtendJavaLangError {
 impl Rule for DoNotExtendJavaLangThrowable {
     fn meta(&self) -> &'static RuleMeta {
         &EXTEND_THROWABLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1169,10 +1186,11 @@ impl Rule for AvoidInstanceofChecksInCatchClause {
         &INSTANCEOF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INSTANCEOF_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != INSTANCEOF_EXPR {
-            return;
-        }
         let Some(tested) = node
             .children()
             .next()
@@ -1223,6 +1241,10 @@ impl Rule for AvoidPrintStackTrace {
         &PRINT_STACK_TRACE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, args)) = ast::call(node) else {
             return;
@@ -1265,10 +1287,11 @@ impl Rule for AvoidThrowingNewInstanceOfSameException {
         &THROW_SAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         let types = caught_types(node);
         let (Some(throw), Some(name), [caught]) = (
             only_statement(node).filter(|statement| statement.kind() == THROW_STMT),
@@ -1318,10 +1341,12 @@ impl Rule for DoNotThrowExceptionInFinally {
         &THROW_IN_FINALLY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FINALLY_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FINALLY_CLAUSE
-            || !node.descendants().any(|inner| inner.kind() == THROW_STMT)
-        {
+        if !node.descendants().any(|inner| inner.kind() == THROW_STMT) {
             return;
         }
         let range = child_token(node, FINALLY_KW).map_or(node.text_range(), |kw| kw.text_range());
@@ -1349,8 +1374,12 @@ impl Rule for ReturnFromFinallyBlock {
         &RETURN_IN_FINALLY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == RETURN_STMT && flows_within(node, FINALLY_CLAUSE) {
+        if flows_within(node, FINALLY_CLAUSE) {
             out.push(Diagnostic::new(
                 &RETURN_IN_FINALLY_META,
                 node.text_range(),
@@ -1392,10 +1421,11 @@ impl Rule for AvoidRethrowingException {
         &RETHROW_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         if !only_rethrows(node) {
             return;
         }

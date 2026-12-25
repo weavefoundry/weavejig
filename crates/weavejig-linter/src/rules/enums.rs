@@ -1,6 +1,6 @@
 //! Enums: how to compare them and how to switch over them.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token};
 
 use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -20,6 +20,10 @@ static COMPARISON_META: RuleMeta = RuleMeta::new(
 impl Rule for EnumComparison {
     fn meta(&self) -> &'static RuleMeta {
         &COMPARISON_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -136,10 +140,11 @@ impl Rule for ExhaustiveSwitchHasDefault {
         &HAS_DEFAULT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SWITCH_STMT, SWITCH_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), SWITCH_STMT | SWITCH_EXPR) {
-            return;
-        }
         let labels = labels(node);
         let is_default = |label: &SyntaxNode| child_token(label, DEFAULT_KW).is_some();
         if !labels.iter().any(is_default) {

@@ -346,7 +346,7 @@ impl Rule for SummaryJavadoc {
         let forbidden = ctx.options.regex("forbidden-summary-fragments");
         let period = ctx.options.str("period");
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }

@@ -51799,8 +51799,6 @@ pmd/ExhaustiveSwitches.java:9:74: google-right-curly
 pmd/ExhaustiveSwitches.java:9:74: one-statement-per-line
 pmd/ExhaustiveSwitches.java:9:76: empty-line-separator
 pmd/ExhaustiveSwitches.java:9:76: missing-ctor
-pmd/ExhaustiveSwitches.java:9:86: whitespace-around
-pmd/ExhaustiveSwitches.java:9:86: whitespace-around
 pmd/ExhaustiveSwitches.java:9:100: comment-default-access-modifier
 pmd/ExhaustiveSwitches.java:9:100: comment-required
 pmd/ExhaustiveSwitches.java:9:100: short-class-name
@@ -53617,8 +53615,6 @@ pmd/FunctionalInterfaces.java:42:108: google-right-curly
 pmd/FunctionalInterfaces.java:42:110: google-right-curly
 pmd/FunctionalInterfaces.java:43:1: empty-line-separator
 pmd/FunctionalInterfaces.java:43:1: one-top-level-class
-pmd/FunctionalInterfaces.java:43:4: whitespace-around
-pmd/FunctionalInterfaces.java:43:4: whitespace-around
 pmd/FunctionalInterfaces.java:43:22: comment-required
 pmd/FunctionalInterfaces.java:43:22: implicit-functional-interface
 pmd/FunctionalInterfaces.java:43:22: short-class-name
@@ -59111,8 +59107,6 @@ pmd/ModifierOrder.java:23:3: empty-line-separator
 pmd/ModifierOrder.java:23:3: indentation
 pmd/ModifierOrder.java:23:3: missing-ctor
 pmd/ModifierOrder.java:23:3: modifier-order-pmd
-pmd/ModifierOrder.java:23:6: whitespace-around
-pmd/ModifierOrder.java:23:6: whitespace-around
 pmd/ModifierOrder.java:23:14: modifier-order
 pmd/ModifierOrder.java:23:27: comment-default-access-modifier
 pmd/ModifierOrder.java:23:27: comment-required
@@ -59420,8 +59414,6 @@ pmd/ModifierOrder2.java:11:23: short-class-name
 pmd/ModifierOrder2.java:11:38: google-right-curly
 pmd/ModifierOrder2.java:11:40: empty-line-separator
 pmd/ModifierOrder2.java:11:40: missing-ctor
-pmd/ModifierOrder2.java:11:50: whitespace-around
-pmd/ModifierOrder2.java:11:50: whitespace-around
 pmd/ModifierOrder2.java:11:64: comment-default-access-modifier
 pmd/ModifierOrder2.java:11:64: comment-required
 pmd/ModifierOrder2.java:11:64: short-class-name
@@ -59521,8 +59513,6 @@ pmd/ModifierOrder2.java:20:3: abstract-class-name
 pmd/ModifierOrder2.java:20:3: empty-line-separator
 pmd/ModifierOrder2.java:20:3: indentation
 pmd/ModifierOrder2.java:20:3: modifier-order-pmd
-pmd/ModifierOrder2.java:20:6: whitespace-around
-pmd/ModifierOrder2.java:20:6: whitespace-around
 pmd/ModifierOrder2.java:20:14: modifier-order
 pmd/ModifierOrder2.java:20:29: at-least-one-constructor
 pmd/ModifierOrder2.java:20:29: comment-default-access-modifier
@@ -84920,8 +84910,6 @@ takeover/SealedTypes.java:13:26: whitespace-around
 takeover/SealedTypes.java:14:1: empty-line-separator
 takeover/SealedTypes.java:14:1: missing-ctor
 takeover/SealedTypes.java:14:1: one-top-level-class
-takeover/SealedTypes.java:14:4: whitespace-around
-takeover/SealedTypes.java:14:4: whitespace-around
 takeover/SealedTypes.java:14:18: at-least-one-constructor
 takeover/SealedTypes.java:14:18: comment-required
 takeover/SealedTypes.java:14:18: short-class-name

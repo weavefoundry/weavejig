@@ -6,7 +6,7 @@
 //! a construct needs line breaks or indentation.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use weavejig_syntax::{
     NodeOrToken, SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextSize,
@@ -16,8 +16,9 @@ use weavejig_syntax::{
 use crate::FormatOptions;
 use crate::comments::{Comment, Comments, TokenTrivia};
 use crate::doc::{
-    Doc, Tag, comment_indent, comment_indent_unless, comment_line, concat, fill_break, group,
-    group_if, indent, indent_if, next_line_if_fits, space, tagged_group, tagged_group_if, text,
+    Doc, Lambda, Tag, align, comment_indent, comment_indent_unless, comment_line, concat,
+    fill_break, group, group_if, indent, indent_if, lambda, space, tagged_group, tagged_group_if,
+    text,
 };
 use crate::imports::{ImportKind, import_name, is_import};
 use crate::spacing::space_between;
@@ -35,12 +36,25 @@ pub(crate) struct Formatter<'a> {
     /// Set while printing an opening brace whose comments are laid out apart
     /// from it.
     skip_after_brace: Cell<bool>,
-    /// Argument lists, by start offset, whose only argument is not laid out
-    /// the special way a lone lambda usually is.
-    plain_lists: RefCell<HashSet<TextSize>>,
+    /// Where argument lists are, by start offset, if a lambda that is the only
+    /// argument is not laid out there the way it usually is.
+    lambda_places: RefCell<HashMap<TextSize, LambdaPlace>>,
     /// The offset at which each line of the source starts.
     line_starts: Vec<TextSize>,
     source: String,
+}
+
+/// A place where a lambda that is the only argument of a call is laid out in
+/// a way of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum LambdaPlace {
+    /// In the head of a chain that goes on after it. A block lambda is an
+    /// ordinary argument there: `new Thread(() -> {` is not left hanging
+    /// before `.start()`.
+    InChain,
+    /// At the start of a condition, `if (f(() -> {`, where every lambda is an
+    /// ordinary argument.
+    InCondition,
 }
 
 /// Annotations that google-java-format keeps next to the type they annotate
@@ -143,7 +157,7 @@ fn comment_doc(comment: &Comment, trailing: bool) -> Doc {
             docs.push(text(line.get(shared..).unwrap_or(line.trim_start())));
         }
     }
-    concat(docs)
+    Doc::BlockComment(comment.text.clone(), Box::new(align(concat(docs))))
 }
 
 /// The name in `/* name= */` or `/* name...= */`, however it is spaced.
@@ -183,7 +197,7 @@ impl<'a> Formatter<'a> {
             type_annotations,
             next_tag: Cell::new(0),
             skip_after_brace: Cell::new(false),
-            plain_lists: RefCell::new(HashSet::new()),
+            lambda_places: RefCell::new(HashMap::new()),
         }
     }
 
@@ -233,6 +247,13 @@ impl<'a> Formatter<'a> {
     fn token(&self, token: &SyntaxToken) -> Doc {
         let token_text = |token: &SyntaxToken| match token.kind() {
             TEXT_BLOCK => Doc::TextBlock(token.text().to_string()),
+            // `0 .x` does not mean anything, but it is not `0. x` either.
+            INT_LITERAL
+                if weavejig_syntax::next_significant_token(token)
+                    .is_some_and(|next| next.kind() == DOT) =>
+            {
+                text(format!("{} ", token.text()))
+            }
             _ => text(token.text()),
         };
         let Some(trivia) = self.trivia(token) else {
@@ -240,17 +261,6 @@ impl<'a> Formatter<'a> {
         };
         let mut docs = Vec::new();
         if self.skip_leading.get() != Some(token.text_range().start()) {
-            // `null /* why */)`: a comment after code on its line is set
-            // off from it, except right after an opening bracket.
-            let same_line = trivia
-                .leading
-                .first()
-                .is_some_and(|comment| comment.newlines_before == 0);
-            let after_open = weavejig_syntax::prev_significant_token(token)
-                .is_none_or(|previous| is_open_bracket(&previous));
-            if same_line && !after_open {
-                docs.push(space());
-            }
             self.leading_comments_spaced(trivia, Some(token.kind()), true, &mut docs);
         }
         if trivia.leading.is_empty() && trivia.newlines_before >= 2 {
@@ -265,7 +275,16 @@ impl<'a> Formatter<'a> {
         }
         for comment in &trivia.trailing {
             docs.push(space());
-            docs.push(comment_doc(comment, true));
+            let doc = comment_doc(comment, true);
+            // One at the end of a statement or a method's header is not part
+            // of what may be broken there.
+            let ends_header = token.kind() == R_PAREN
+                && token.parent().is_some_and(|list| list.kind() == PARAM_LIST);
+            docs.push(if token.kind() == SEMI || ends_header {
+                group(doc)
+            } else {
+                doc
+            });
             if comment.is_line {
                 docs.push(Doc::CommentBreak);
             }
@@ -328,25 +347,31 @@ impl<'a> Formatter<'a> {
         };
         for (i, comment) in trivia.leading.iter().enumerate() {
             if comment.newlines_before > 0 {
-                let blank = (i > 0 || keep_blank) && comment.newlines_before >= 2;
-                if blank {
-                    docs.push(Doc::BlankLine);
+                let mut lines = Vec::new();
+                if (i > 0 || keep_blank) && comment.newlines_before >= 2 {
+                    lines.push(Doc::BlankLine);
                 }
-                docs.push(line());
+                lines.push(line());
+                if comment.before_code {
+                    docs.extend(lines.into_iter().map(|line| Doc::IfBroken(Box::new(line))));
+                } else {
+                    docs.extend(lines);
+                }
             }
             docs.push(comment_doc(comment, false));
             let next = trivia.leading.get(i + 1);
             let newlines_after = next.map_or(trivia.newlines_before, |c| c.newlines_before);
-            if next.is_some() {
-                if newlines_after == 0 {
-                    docs.push(if keep_blank { space() } else { line() });
+            if let Some(next) = next {
+                // Two on one line inside an expression touch: `/* a *//* b */`.
+                if newlines_after == 0 && (next.is_line || !keep_blank) {
+                    docs.push(line());
                 }
             } else if newlines_after >= 2 && !(comment.is_javadoc() && before.is_some()) {
                 docs.push(Doc::BlankLine);
                 docs.push(line());
             } else if newlines_after >= 1 || comment.is_line || comment.is_javadoc() {
                 docs.push(line());
-            } else if comment.newlines_before > 0 || !matches!(before, Some(COMMA | SEMI)) {
+            } else {
                 docs.push(space());
             }
         }
@@ -358,11 +383,19 @@ impl<'a> Formatter<'a> {
         let Some(trivia) = self.trivia(close).filter(|t| !t.leading.is_empty()) else {
             return;
         };
-        docs.push(if trivia.blank_line_before() {
+        let line = if trivia.blank_line_before() {
             Doc::BlankLine
         } else {
             Doc::HardLine
-        });
+        };
+        // `/* ... */ }` may stay on the line of the `{`.
+        docs.push(
+            if trivia.leading.iter().all(|comment| comment.before_code) {
+                Doc::IfBroken(Box::new(line))
+            } else {
+                line
+            },
+        );
         self.leading_comments(trivia, None, docs);
     }
 
@@ -524,6 +557,12 @@ impl<'a> Formatter<'a> {
             CASE_LABEL => self.case_label(node, self.tag()),
             IF_STMT => self.if_stmt(node),
             WHILE_STMT => self.loop_stmt(node),
+            SWITCH_STMT | SWITCH_EXPR => {
+                let elements: Vec<SyntaxElement> = significant_children(node).collect();
+                self.note_condition(&elements);
+                Some(self.spaced(&elements))
+            }
+            SYNCHRONIZED_STMT => self.synchronized_stmt(node),
             DO_STMT => self.do_stmt(node),
             FOR_STMT => self.for_stmt(node),
             FOREACH_STMT => self.foreach_stmt(node),
@@ -619,7 +658,15 @@ impl<'a> Formatter<'a> {
             })
             .collect();
         entries.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        entries.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+        // One that comes with a comment stays, or the comment would be lost.
+        let has_comment = |import: &SyntaxNode| {
+            import
+                .descendants_with_tokens()
+                .filter_map(|element| element.into_token())
+                .filter_map(|token| self.trivia(&token))
+                .any(|trivia| !trivia.leading.is_empty() || !trivia.trailing.is_empty())
+        };
+        entries.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1 && !has_comment(a.2));
 
         let mut previous_kind = None;
         for (kind, _, import) in entries {
@@ -1681,6 +1728,7 @@ impl<'a> Formatter<'a> {
             return None;
         }
         let then = &elements[4];
+        self.note_condition(&elements[..4]);
         let mut docs = vec![self.spaced(&elements[..4]), self.body(then)];
         if let (Some(else_keyword), Some(otherwise)) = (elements.get(5), elements.get(6)) {
             docs.push(if then.kind() == BLOCK {
@@ -1697,6 +1745,23 @@ impl<'a> Formatter<'a> {
             }
         }
         Some(concat(docs))
+    }
+
+    /// Notes the call that the condition of an `if`, `while` or `switch`
+    /// starts with, for [`LambdaPlace::InCondition`].
+    fn note_condition(&self, header: &[SyntaxElement]) {
+        let condition = header.iter().find_map(|el| el.as_node().cloned());
+        let first_call = std::iter::successors(condition, |node| {
+            node.first_child().filter(|_| node.kind() != LAMBDA_EXPR)
+        })
+        .take_while(|node| node.kind() != ARG_LIST)
+        .filter_map(|node| child_node(&node, ARG_LIST))
+        .last();
+        if let Some(arguments) = first_call {
+            self.lambda_places
+                .borrow_mut()
+                .insert(arguments.text_range().start(), LambdaPlace::InCondition);
+        }
     }
 
     /// `for (init; condition; update)`: the three parts wrap one per line.
@@ -1771,7 +1836,29 @@ impl<'a> Formatter<'a> {
         let elements: Vec<SyntaxElement> = significant_children(node).collect();
         let (body, header) = elements.split_last()?;
         body.as_node()?;
+        self.note_condition(header);
         Some(concat(vec![self.spaced(header), self.body(body)]))
+    }
+
+    /// `synchronized (lock) { .. }`: a lock that does not fit has a line of
+    /// its own.
+    fn synchronized_stmt(&self, node: &SyntaxNode) -> Option<Doc> {
+        let elements: Vec<SyntaxElement> = significant_children(node).collect();
+        let [keyword, open, lock, close, body] = elements.as_slice() else {
+            return None;
+        };
+        Some(concat(vec![
+            self.element(keyword),
+            space(),
+            self.element(open),
+            group(indent(
+                self.continuation_indent(),
+                concat(vec![Doc::SoftLine, self.element(lock)]),
+            )),
+            self.element(close),
+            space(),
+            self.element(body),
+        ]))
     }
 
     /// `do body while (condition);`: after a body that is not a block,
@@ -1854,6 +1941,11 @@ impl<'a> Formatter<'a> {
                 NodeOrToken::Node(resource)
                     if several && (!first || self.has_leading_comments(resource)) =>
                 {
+                    // The break counts as the space it stands for: a
+                    // resource that ends in the last column is too long.
+                    if !first {
+                        inner.push(space());
+                    }
                     inner.push(Doc::HardLine);
                 }
                 _ => {}
@@ -2136,10 +2228,8 @@ impl<'a> Formatter<'a> {
         let head = head.max(after_body);
         let (head, rest) = links.split_at(head);
 
-        // In the head of a chain that goes on, a block lambda is an ordinary
-        // argument: `new Thread(() -> {` is not left hanging before `.start()`.
         if !rest.is_empty() {
-            let mut plain = self.plain_lists.borrow_mut();
+            let mut places = self.lambda_places.borrow_mut();
             for element in base_parts
                 .iter()
                 .cloned()
@@ -2147,7 +2237,9 @@ impl<'a> Formatter<'a> {
                 .chain(head.iter().flat_map(|link| link.parts.iter().cloned()))
             {
                 if element.kind() == ARG_LIST {
-                    plain.insert(element.text_range().start());
+                    places
+                        .entry(element.text_range().start())
+                        .or_insert(LambdaPlace::InChain);
                 }
             }
         }
@@ -2211,15 +2303,6 @@ impl<'a> Formatter<'a> {
             );
         }
 
-        // `f(x).length` may wrap before its dot; `a.length` may not.
-        if let [link] = links.as_slice()
-            && base_kind == NAME_EXPR
-            && !is_class_name(base.node.to_string().trim())
-            && link.is_plain_name()
-            && link.name().is_some_and(|name| !is_class_name(&name))
-        {
-            return self.continued(concat(vec![base_doc, self.link(link)]));
-        }
         // Unless the chain has such a head, there is no line break to take
         // after `this` or a short name.
         let glued = names == 1
@@ -2321,7 +2404,9 @@ impl<'a> Formatter<'a> {
                     None => usize::from(width(&names[0]) <= 4),
                 }
             }
-            // `this.x`, but not `Outer.this.x`.
+            // `this.x` in `this.x.y`, but not in `Outer.this.x.y`. On its own
+            // it may wrap.
+            THIS_EXPR | SUPER_EXPR if links.len() == 1 && links[0].is_plain_name() => 0,
             THIS_EXPR | SUPER_EXPR => usize::from(significant_children(base).count() == 1),
             _ => 0,
         };
@@ -2390,7 +2475,7 @@ impl<'a> Formatter<'a> {
         let own_line = |part: &SyntaxElement| {
             first_of(part)
                 .and_then(|first| self.trivia(&first))
-                .is_some_and(|trivia| trivia.leading.iter().any(|c| c.newlines_before > 0))
+                .is_some_and(|trivia| trivia.leading.iter().any(Comment::starts_line))
         };
         self.ends_in_line_comment(&link.parts[0]) || link.parts.get(1).is_some_and(own_line)
     }
@@ -2832,12 +2917,12 @@ impl<'a> Formatter<'a> {
             && !self.lambda_head_commented(only)
         {
             let block = is_block_lambda(only);
-            let plain = self
-                .plain_lists
+            let place = self
+                .lambda_places
                 .borrow()
-                .contains(&node.text_range().start());
+                .get(&node.text_range().start())
+                .copied();
             if !block {
-                let lambda = self.node(only);
                 // A comment after the lambda puts the `)` on a line of its
                 // own, and then the lambda is an ordinary argument.
                 let commented = last_token(only)
@@ -2849,19 +2934,23 @@ impl<'a> Formatter<'a> {
                 if commented {
                     return Some(wrapped(&|| self.comma_separated(items)));
                 }
-                // `f(() -> value)`, or the lambda on the next line if it
-                // fits there, or `f(() ->` with the value below.
-                return Some(concat(vec![
-                    self.element(open),
-                    next_line_if_fits(continuation, lambda),
-                    self.element(close),
-                ]));
             }
-            if !plain {
+            // `f(() -> value)`, or the lambda on the next line if it fits
+            // there, or `f(() ->` with the value below.
+            if place.is_none_or(|place| place == LambdaPlace::InChain && !block) {
+                let parts: Vec<SyntaxElement> = significant_children(only).collect();
+                let head = self.spaced(&parts[..parts.len() - 1]).flat_width();
+                // The `{` of a block belongs to the head.
+                let head = if block { head + " {".len() } else { head };
+                // `f(/* name= */ x -> ..`: the comment stays with the `(`,
+                // even if it is on the next line in the source.
+                let (comments, value) =
+                    self.with_first_comments_apart(items, || self.element(&items[0]));
+                let value = concat(vec![group(concat(comments)), value]);
+                let from_line = place.is_none();
                 return Some(concat(vec![
                     self.element(open),
-                    Doc::UnusedBreak,
-                    self.node(only),
+                    lambda(continuation, Lambda { head, from_line }, value),
                     self.element(close),
                 ]));
             }
@@ -2914,13 +3003,17 @@ impl<'a> Formatter<'a> {
         Some(wrapped(&|| self.comma_separated(items)))
     }
 
-    /// Whether a trailing `//` comment ends a line of a lambda before its
-    /// body, or comes right after it. Then the lambda, as the only argument
+    /// Whether a comment has a line to itself in front of a lambda, or a `//`
+    /// comment ends a line of it before its body or comes right after it. Then the lambda, as the only argument
     /// of a call, does not start on the line of the call.
     fn lambda_head_commented(&self, lambda: &SyntaxNode) -> bool {
         let elements: Vec<SyntaxElement> = significant_children(lambda).collect();
         let head = elements.len().saturating_sub(1);
-        self.is_commented(&elements[..head])
+        let own_line = first_token(lambda)
+            .and_then(|first| self.trivia(&first))
+            .is_some_and(|trivia| trivia.leading.iter().any(Comment::starts_line));
+        own_line
+            || self.is_commented(&elements[..head])
             || self.ends_in_line_comment(&NodeOrToken::Node(lambda.clone()))
     }
 
@@ -3092,11 +3185,6 @@ impl<'a> Formatter<'a> {
             return concat(docs);
         }
         for (i, item) in items.iter().enumerate() {
-            let commented =
-                |token: &SyntaxToken| self.trivia(token).is_some_and(|t| !t.leading.is_empty());
-            if i > 0 && item.as_token().is_some_and(commented) {
-                docs.push(space());
-            }
             docs.push(self.element(item));
             if item.kind() == COMMA && i + 1 < items.len() {
                 docs.push(Doc::Line);
@@ -3257,7 +3345,7 @@ impl<'a> Formatter<'a> {
             .any(|(i, token)| {
                 self.trivia(&token).is_some_and(|trivia| {
                     trivia.trailing.iter().any(|comment| comment.is_line)
-                        || (i > 0 && trivia.leading.iter().any(|c| c.newlines_before > 0))
+                        || (i > 0 && trivia.leading.iter().any(Comment::starts_line))
                 })
             })
     }

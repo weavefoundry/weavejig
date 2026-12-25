@@ -1,11 +1,11 @@
 //! What tests assert with, as PMD has it.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use super::junit::{extends_test_case, has_annotation_of, is_test, is_test_case_method};
-use crate::ast::Import;
 use crate::types::Types;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
@@ -55,10 +55,11 @@ impl Rule for AssertStatementInTest {
         &ASSERT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ASSERT_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ASSERT_STMT {
-            return;
-        }
         // What a lambda or another class does, the test may never see.
         let method = node
             .ancestors()
@@ -99,7 +100,7 @@ const ASSERTIONS: [(&str, bool); 5] = [
 /// Where the assertions that a file calls come from.
 struct Origins<'a> {
     root: &'a SyntaxNode,
-    imports: Vec<Import>,
+    names: Rc<ast::Names>,
     /// The names of the methods the file declares.
     declared: HashSet<String>,
     /// What each written name of a class refers to.
@@ -111,7 +112,7 @@ impl Origins<'_> {
         let methods = root.descendants().filter(|node| node.kind() == METHOD_DECL);
         Origins {
             root,
-            imports: ast::imports(root).into_iter().map(|(_, i)| i).collect(),
+            names: ast::names(root),
             declared: methods.map(|method| ast::name_text(&method)).collect(),
             classes: HashMap::new(),
         }
@@ -142,7 +143,7 @@ impl Origins<'_> {
             return Some(ASSERTIONS[1]);
         }
         ASSERTIONS.into_iter().find(|(class, _)| {
-            self.imports.iter().any(|import| {
+            self.names.imports.iter().any(|import| {
                 import.is_static
                     && import.qualifier() == *class
                     && import.simple_name().is_none_or(|member| member == name)

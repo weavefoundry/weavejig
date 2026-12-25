@@ -1,6 +1,6 @@
 //! Rules about calls of the method that a method overrides.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -56,6 +56,10 @@ impl Rule for SuperFinalize {
         &SUPER_FINALIZE
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_calls_super(&SUPER_FINALIZE, "finalize", node, out);
     }
@@ -73,6 +77,10 @@ impl Rule for SuperClone {
         &SUPER_CLONE
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_calls_super(&SUPER_CLONE, "clone", node, out);
     }
@@ -88,6 +96,10 @@ static NO_FINALIZER: RuleMeta =
 impl Rule for NoFinalizer {
     fn meta(&self) -> &'static RuleMeta {
         &NO_FINALIZER
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -115,6 +127,10 @@ static NO_CLONE: RuleMeta = RuleMeta::new("no-clone", "classes should not define
 impl Rule for NoClone {
     fn meta(&self) -> &'static RuleMeta {
         &NO_CLONE
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -150,9 +166,6 @@ fn check_super_at(
     ctx: &Context<'_>,
     out: &mut Vec<Diagnostic>,
 ) {
-    if method.kind() != METHOD_DECL {
-        return;
-    }
     let (Some(name), Some(body)) = (ast::name(method), ast::body(method)) else {
         return;
     };
@@ -212,6 +225,10 @@ impl Rule for CallSuperFirst {
         &SUPER_FIRST
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let names = [
             "onConfigurationChanged",
@@ -241,6 +258,10 @@ static SUPER_LAST: RuleMeta = RuleMeta::new(
 impl Rule for CallSuperLast {
     fn meta(&self) -> &'static RuleMeta {
         &SUPER_LAST
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

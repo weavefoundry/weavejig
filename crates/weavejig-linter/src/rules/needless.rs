@@ -1,7 +1,7 @@
 //! Code that says what would be so without it: a class that extends
 //! `Object`, a method that only calls the one it overrides.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, first_token};
 
 use super::jdk_usage::{declared_here, supertypes};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
@@ -21,10 +21,11 @@ impl Rule for ExtendsObject {
         &EXTENDS_OBJECT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL {
-            return;
-        }
         let extended =
             child_node(node, EXTENDS_CLAUSE).and_then(|clause| ast::declared_type(&clause));
         if let Some(ty) = extended
@@ -58,10 +59,11 @@ impl Rule for ForLoopShouldBeWhileLoop {
         &FOR_LOOP_SHOULD_BE_WHILE_LOOP_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FOR_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FOR_STMT {
-            return;
-        }
         // What stands between the parentheses, by the `;` before it.
         let mut section = 0;
         let mut parts = [0; 3];
@@ -100,6 +102,10 @@ static UNNECESSARY_CONVERSION_TEMPORARY_META: RuleMeta = RuleMeta::new(
 impl Rule for UnnecessaryConversionTemporary {
     fn meta(&self) -> &'static RuleMeta {
         &UNNECESSARY_CONVERSION_TEMPORARY_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -336,8 +342,12 @@ impl Rule for UselessOverridingMethod {
         &USELESS_OVERRIDING_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || child_node(node, TYPE_PARAMS).is_some() {
+        if child_node(node, TYPE_PARAMS).is_some() {
             return;
         }
         // A method made `final` or `synchronized` has a reason to be
@@ -448,10 +458,11 @@ impl Rule for IdenticalConditionalBranches {
         &IDENTICAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT, CONDITIONAL_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), IF_STMT | CONDITIONAL_EXPR) {
-            return;
-        }
         let mut branches = node.children().skip(1);
         let (Some(then), Some(otherwise)) = (branches.next(), branches.next()) else {
             return;

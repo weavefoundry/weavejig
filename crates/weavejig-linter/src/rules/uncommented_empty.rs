@@ -1,6 +1,6 @@
 //! Empty bodies that do not say why they are empty.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token};
 
 use crate::ast;
 use crate::{Context, Diagnostic, Rule, RuleMeta};
@@ -31,10 +31,11 @@ impl Rule for UncommentedEmptyMethodBody {
         &METHOD
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         if let Some(open) = silent_empty_body(node).and_then(|body| child_token(&body, L_BRACE)) {
             out.push(Diagnostic::new(
                 &METHOD,
@@ -69,9 +70,12 @@ impl Rule for UncommentedEmptyConstructor {
         &CONSTRUCTOR
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONSTRUCTOR_DECL
-            || ast::has_modifier(node, PRIVATE_KW)
+        if ast::has_modifier(node, PRIVATE_KW)
             || child_node(node, PARAM_LIST).is_none()
             || node
                 .ancestors()

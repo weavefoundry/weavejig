@@ -108,7 +108,7 @@ pub fn run(args: FormatArgs, loaded: &Loaded) -> Result<u8> {
     let results: Vec<Result<Formatted>> = files
         .par_iter()
         .map(|path| {
-            let file = path.display().to_string();
+            let file = files::name(path);
             super::guarded(&file, || format_file(path, &file, &args, &formatter))
         })
         .collect();
@@ -116,7 +116,7 @@ pub fn run(args: FormatArgs, loaded: &Loaded) -> Result<u8> {
     let mut report = FormatReport::default();
     let mut diffs = String::new();
     for (path, result) in files.iter().zip(results) {
-        let file = path.display().to_string();
+        let file = files::name(path);
         match result {
             Ok(Formatted::Unchanged) => report.summary.unchanged += 1,
             Ok(Formatted::Changed(diff)) => {
@@ -206,7 +206,7 @@ fn summary(report: &FormatReport, dry_run: bool) -> String {
 fn format_stdin(args: &FormatArgs, formatter: &Formatter<'_>, exclude: &Exclude) -> Result<u8> {
     let text = super::read_stdin()?;
     let path = args.stdin_filename.as_deref();
-    let file = path.map_or(STDIN.to_string(), |path| path.display().to_string());
+    let file = path.map_or(STDIN.to_string(), files::name);
     let formatted = if path.is_some_and(|path| exclude.matches(path)) {
         text.clone()
     } else {

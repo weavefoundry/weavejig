@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -25,10 +25,11 @@ impl Rule for AvoidNestedBlocks {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BLOCK {
-            return;
-        }
         let Some(parent) = node.parent() else {
             return;
         };
