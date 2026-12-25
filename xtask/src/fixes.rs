@@ -3,6 +3,11 @@
 //! A corpus is compiled without the libraries it needs, so `javac` finds
 //! plenty of errors to begin with. What counts is that it finds no others
 //! in the fixed code.
+//!
+//! Code that compiles may still do something else than before. So where
+//! there are no errors at all, the class files are compared, too. That some
+//! differ is only reported: a few fixes are meant to change them, such as
+//! that of `equals-avoid-null`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -36,7 +41,12 @@ fn source_root(source: &SourceFile) -> Option<PathBuf> {
 
 /// The errors `javac` finds in `files`, which are in `dir`, without the
 /// numbers of their lines, and how often it finds each.
-fn errors(jdk: &Jdk, dir: &Path, files: &[PathBuf]) -> Result<HashMap<String, usize>> {
+fn errors(
+    jdk: &Jdk,
+    dir: &Path,
+    files: &[PathBuf],
+    class_path: Option<&str>,
+) -> Result<HashMap<String, usize>> {
     let list = dir.join("files");
     let quoted: Vec<String> = files
         .iter()
@@ -51,7 +61,8 @@ fn errors(jdk: &Jdk, dir: &Path, files: &[PathBuf]) -> Result<HashMap<String, us
         let output = Command::new(&jdk.java)
             .args(["-Xmx3g", "-m", "jdk.compiler/com.sun.tools.javac.Main"])
             .arg(format!("-XDshould-stop.ifError={depth}"))
-            .args(["-proc:none", "-nowarn", "-implicit:none"])
+            .args(["-proc:none", "-nowarn", "-implicit:none", "-g:none"])
+            .args(class_path.iter().flat_map(|path| ["-cp", *path]))
             .args(["-encoding", "UTF-8", "-Xmaxerrs", "1000000"])
             .arg("-d")
             .arg(dir.join("classes"))
@@ -89,12 +100,49 @@ fn errors(jdk: &Jdk, dir: &Path, files: &[PathBuf]) -> Result<HashMap<String, us
     Ok(errors)
 }
 
+/// The class files under `dir`, by their paths in it.
+fn classes(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(next) = dirs.pop() {
+        for entry in std::fs::read_dir(next)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                found.insert(path.strip_prefix(dir)?.to_path_buf(), std::fs::read(&path)?);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The classes that are not the same in the two directories.
+fn changed_classes(before: &Path, after: &Path) -> Result<Vec<PathBuf>> {
+    let (mut before, after) = (classes(before)?, classes(after)?);
+    let mut changed = Vec::new();
+    for (path, bytes) in after {
+        if before.remove(&path) != Some(bytes) {
+            changed.push(path);
+        }
+    }
+    changed.extend(before.into_keys());
+    Ok(changed)
+}
+
 /// Fixes `sources` with `rules`, compiles them before and after, and lists up
-/// to `show` errors that are new. Returns whether there are none.
+/// to `show` errors that are new. Returns whether there are none. Without
+/// any errors, lists as many of the classes that come out different.
 ///
 /// The files of each source directory are compiled together, since several
 /// modules of a codebase may declare the same class.
-pub fn check(sources: &[SourceFile], rules: &RuleSet, jdk: &Jdk, show: usize) -> Result<bool> {
+pub fn check(
+    sources: &[SourceFile],
+    rules: &RuleSet,
+    jdk: &Jdk,
+    class_path: Option<&str>,
+    show: usize,
+) -> Result<bool> {
     let mut roots: BTreeMap<PathBuf, Vec<&SourceFile>> = BTreeMap::new();
     for source in sources {
         if let Some(root) = source_root(source) {
@@ -126,8 +174,19 @@ pub fn check(sources: &[SourceFile], rules: &RuleSet, jdk: &Jdk, show: usize) ->
             changed += usize::from(*fixed != source.text);
             written.push(path);
         }
-        let before = errors(jdk, &dirs[0], &written)?;
-        let after = errors(jdk, &dirs[1], &written)?;
+        let before = errors(jdk, &dirs[0], &written, class_path)?;
+        let after = errors(jdk, &dirs[1], &written, class_path)?;
+        if before.is_empty() && after.is_empty() {
+            let [before, after] = dirs.each_ref().map(|dir| dir.join("classes"));
+            let differ = changed_classes(&before, &after)?;
+            if !differ.is_empty() {
+                println!("{}: {} classes differ", root.display(), differ.len());
+                for class in differ.iter().take(show) {
+                    println!("  {}", class.display());
+                }
+            }
+            continue;
+        }
         let mut new: Vec<&String> = after
             .iter()
             .filter(|(error, count)| before.get(*error).is_none_or(|earlier| earlier < count))

@@ -22,7 +22,7 @@ cargo xtask robustness
 
 The last checks what must hold for any input: nothing panics, formatting settles, and fixes come to an end and leave valid Java, each rule's alone and all together. It uses the smoke corpus, and copies of its files with a token changed or comments put in at random; `--set dev --every 20` takes one file in twenty of the development corpus. Copies that fail are kept in `.weavejig/robustness`.
 
-That fixed code also compiles is for `cargo xtask fixes`, which takes a JDK and the development corpus: it runs `javac` on every source directory before and after all fixes, and lists the errors that are new. `--rule use-diamond-operator` applies the fixes of one rule only.
+That fixed code also compiles is for `cargo xtask fixes`, which takes a JDK and the development corpus: it runs `javac` on every source directory before and after all fixes, and lists the errors that are new. `--rule use-diamond-operator` applies the fixes of one rule only. A directory that compiles without errors, which may take the libraries given with `--class-path`, also has its class files compared: a fix that is not meant to change what the code does should leave them the same.
 
 To see what each pass of fixing does to a file:
 
