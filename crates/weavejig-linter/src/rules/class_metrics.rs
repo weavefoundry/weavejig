@@ -12,8 +12,9 @@ use crate::options::{OptionDefault, OptionSpec};
 use crate::types::{Type, Types, is_var};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
-/// The measure the three rules' limits are made of: how much is "few", and
-/// from where the methods of a class are complex together, or very much so.
+/// What the limits of the first two rules are made of: how much is "few",
+/// and from where the methods of a class are complex together, or very much
+/// so.
 const FEW: usize = 5;
 const HIGH_COMPLEXITY: u64 = 31;
 const VERY_HIGH_COMPLEXITY: u64 = 47;
@@ -64,11 +65,6 @@ fn is_class_around(expr: &SyntaxNode, class: Option<&SyntaxNode>) -> bool {
     around.is_some() && around.as_ref() == class
 }
 
-/// Whether an expression is `this`, `super` or `Outer.this`.
-fn names_this(expr: &SyntaxNode, keyword: SyntaxKind) -> bool {
-    expr.kind() == keyword
-}
-
 /// Whether a field access or method call reaches for the data of another
 /// class: a field that is not its own, or a getter or setter.
 fn is_foreign_access(types: &Types, node: &SyntaxNode) -> bool {
@@ -76,7 +72,7 @@ fn is_foreign_access(types: &Types, node: &SyntaxNode) -> bool {
         return false;
     };
     let receiver = ast::unparenthesized(&receiver);
-    if names_this(&receiver, THIS_EXPR) {
+    if receiver.kind() == THIS_EXPR {
         return false;
     }
     if node.kind() == METHOD_CALL {
@@ -95,7 +91,7 @@ fn is_foreign_access(types: &Types, node: &SyntaxNode) -> bool {
                     .is_none_or(|call| call.method.returns != Type::Primitive("void"))
         });
     }
-    if names_this(&receiver, SUPER_EXPR) || types.class_named(&receiver).is_some() {
+    if receiver.kind() == SUPER_EXPR || types.class_named(&receiver).is_some() {
         return false;
     }
     let Some(field) = types.referenced(node) else {
