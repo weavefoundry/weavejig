@@ -267,3 +267,114 @@ int in = 1; b(); b(); if (x) { b(); b(in); }",
         [4, 7, 9]
     );
 }
+
+#[test]
+fn require_this() {
+    let text = "class C {
+  int a; final int b = 1; static int c;
+  C(int a) { a = a + 1; }
+  void m(int a) { a += 1; }
+  void n(int a) { a = 1; }
+  void o(int a) { a += 1; this.a = a; }
+  int p(int a) { a += 1; return a; }
+  static void q(int a) { a += 1; }
+  void r(int b, int c) { b += 1; c += 1; }
+}
+";
+    assert_eq!(lines("require-this", text), [3, 4]);
+}
+
+#[test]
+fn require_this_everywhere() {
+    let all = [("validate-only-overlapping", RawValue::Bool(false))];
+    let text = "class C {
+  int a; final int b = 1; static int c;
+  void m() { a = b + c; n(); s(); inherited(); x.a = 1; }
+  void n() { for (int a : c) { a++; } foo(a -> a, C::n); if (o instanceof D(var a)) { b(a); } }
+  static void s() { int a = 1; new C().n(); }
+  void n(int x) { new Object() { void m() { a = 1; } }; }
+}
+";
+    assert_eq!(lines_with("require-this", &all, text), [3, 3, 3, 6]);
+    let fields = [
+        ("validate-only-overlapping", RawValue::Bool(false)),
+        ("check-methods", RawValue::Bool(false)),
+    ];
+    assert_eq!(lines_with("require-this", &fields, text), [3, 3, 6]);
+    // `this.b` is no constant, which `b` is, and may have to be.
+    let fixed = fix_all(text, &rules_with("require-this", &all)).text;
+    let line = fixed.lines().nth(2).unwrap();
+    assert_eq!(
+        line,
+        "  void m() { this.a = b + c; this.n(); s(); inherited(); x.a = 1; }"
+    );
+}
+
+#[test]
+fn redundant_this() {
+    let text = "class C {
+  int a, b;
+  C(int a) {
+    this.a = a;
+    this.b = 1;
+    foo();
+    this.b = 2;
+  }
+  void m() { this.a = 1; this.n(); }
+  void n() { int a = 1; foo(); foo(this.a); }
+}
+";
+    assert_eq!(lines("redundant-this", text), [7, 9]);
+    let strict = [("allow-adjacent-to-required-this", RawValue::Bool(false))];
+    assert_eq!(lines_with("redundant-this", &strict, text), [5, 7, 9]);
+    let methods = [("check-methods", RawValue::Bool(true))];
+    assert_eq!(lines_with("redundant-this", &methods, text), [7, 9, 9]);
+}
+
+#[test]
+fn redundant_this_is_only_removed_where_the_name_stays_the_same() {
+    let fields = "class C {
+  int a = this.b;
+  final int b;
+  C() { this.b = 1; run(() -> this.b); }
+  void m() { (this).b = 1; this . a = 1; this./* a */a = 1; }
+  void n() { for (var x : this.xs) { this.a = this.b; } foo(); run(a -> this.a); }
+}
+";
+    let fixed = fixed("redundant-this", fields);
+    assert_eq!(
+        fixed,
+        "class C {
+  int a = this.b;
+  final int b;
+  C() { b = 1; run(() -> this.b); }
+  void m() { (this).b = 1; this . a = 1; /* a */a = 1; }
+  void n() { for (var x : xs) { a = b; } foo(); run(a -> this.a); }
+}
+"
+    );
+}
+
+#[test]
+fn unused_private_field_checkstyle() {
+    let text = "class C {
+  private int a;
+  private int b;
+  private int c;
+  private int d, e;
+  private static final long serialVersionUID = 1;
+  @java.io.Serial private int f;
+  int g;
+  void m(int c, Object x, C y) { b = 1; c = 2; x.d = 1; y.e = 1; }
+}
+";
+    let rule = "unused-private-field-checkstyle";
+    assert_eq!(lines(rule, text), [2, 4, 5]);
+    let pattern = [("ignored-field-pattern", RawValue::Str("^[ac]$".into()))];
+    assert_eq!(lines_with(rule, &pattern, text), [5, 6]);
+    let annotations = [(
+        "ignore-annotation-canonical-names",
+        RawValue::List(Vec::new()),
+    )];
+    assert_eq!(lines_with(rule, &annotations, text), [2, 4, 5, 7]);
+}

@@ -610,6 +610,8 @@ pub const CHECKSTYLE: &[Variant] = &[
             "VARIABLE_DEF,PATTERN_VARIABLE_DEF,LITERAL_CATCH,LAMBDA",
         )],
     ),
+    ("RedundantThis", &[("allowAdjacentToRequiredThis", "false")]),
+    ("RedundantThis", &[("checkMethods", "true")]),
     ("RegexpSingleline", &[("format", "\\s+$")]),
     (
         "RegexpSingleline",
@@ -642,6 +644,21 @@ pub const CHECKSTYLE: &[Variant] = &[
             ("ignoreCase", "true"),
             ("minimum", "1"),
             ("maximum", "100"),
+        ],
+    ),
+    ("RequireThis", &[("validateOnlyOverlapping", "false")]),
+    (
+        "RequireThis",
+        &[
+            ("validateOnlyOverlapping", "false"),
+            ("checkFields", "false"),
+        ],
+    ),
+    (
+        "RequireThis",
+        &[
+            ("validateOnlyOverlapping", "false"),
+            ("checkMethods", "false"),
         ],
     ),
     ("ReturnCount", &[("max", "1")]),
@@ -739,6 +756,11 @@ pub const CHECKSTYLE: &[Variant] = &[
         )],
     ),
     ("UnusedImports", &[("processJavadoc", "false")]),
+    ("UnusedPrivateField", &[("ignoredFieldPattern", "a")]),
+    (
+        "UnusedPrivateField",
+        &[("ignoreAnnotationCanonicalNames", "Override")],
+    ),
     (
         "VariableDeclarationUsageDistance",
         &[("allowedDistance", "1")],

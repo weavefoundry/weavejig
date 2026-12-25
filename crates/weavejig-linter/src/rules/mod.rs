@@ -91,6 +91,7 @@ mod padding;
 mod parameter_number;
 mod patterns;
 mod permits_clause;
+mod private_fields;
 mod record_accessors;
 mod redundant_import;
 mod redundant_modifier;
@@ -108,6 +109,7 @@ mod summary_javadoc;
 mod super_calls;
 mod switch_style;
 mod text_block_format;
+mod this_usage;
 mod todo_comment;
 mod trailing_comment;
 mod uncommented_empty;
@@ -421,6 +423,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &explicit_initialization::RedundantFieldInitializer,
     &redundant_import::RedundantImport,
     &redundant_modifier::RedundantModifier,
+    &this_usage::RedundantThis,
     &regexp::Regexp,
     &regexp::RegexpHeader,
     &regexp::RegexpMultiline,
@@ -432,6 +435,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::ReplaceJavaUtilDate,
     &jdk_usage::ReplaceJavaUtilVector,
     &javadoc_tags::RequireEmptyLineBeforeBlockTagGroup,
+    &this_usage::RequireThis,
     &sizes::ReturnCount,
     &operators::ReturnEmptyCollectionRatherThanNull,
     &exceptions::ReturnFromFinallyBlock,
@@ -510,6 +514,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unused::UnusedLocalVariable,
     &risky_calls::UnusedNullCheckInEquals,
     &unused::UnusedPrivateField,
+    &private_fields::UnusedPrivateFieldCheckstyle,
     &unused::UnusedPrivateMethod,
     &unnamed_resource::UnusedTryResourceShouldBeUnnamed,
     &upper_ell::UpperEll,

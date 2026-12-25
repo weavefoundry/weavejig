@@ -296,6 +296,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`redundant-field-initializer`](#redundant-field-initializer) | PMD RedundantFieldInitializer |  | yes |
 | [`redundant-import`](#redundant-import) | Checkstyle RedundantImport | yes | yes |
 | [`redundant-modifier`](#redundant-modifier) | Checkstyle RedundantModifier | yes | yes |
+| [`redundant-this`](#redundant-this) | Checkstyle RedundantThis |  | yes |
 | [`regexp`](#regexp) | Checkstyle Regexp |  |  |
 | [`regexp-header`](#regexp-header) | Checkstyle RegexpHeader | yes |  |
 | [`regexp-multiline`](#regexp-multiline) | Checkstyle RegexpMultiline | yes |  |
@@ -307,6 +308,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`replace-java-util-date`](#replace-java-util-date) | PMD ReplaceJavaUtilDate |  |  |
 | [`replace-java-util-vector`](#replace-java-util-vector) | PMD ReplaceJavaUtilVector |  |  |
 | [`require-empty-line-before-block-tag-group`](#require-empty-line-before-block-tag-group) | Checkstyle RequireEmptyLineBeforeBlockTagGroup |  | yes |
+| [`require-this`](#require-this) | Checkstyle RequireThis |  | yes |
 | [`return-count`](#return-count) | Checkstyle ReturnCount |  |  |
 | [`return-empty-collection-rather-than-null`](#return-empty-collection-rather-than-null) | PMD ReturnEmptyCollectionRatherThanNull |  |  |
 | [`return-from-finally-block`](#return-from-finally-block) | PMD ReturnFromFinallyBlock |  |  |
@@ -385,6 +387,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unused-local-variable`](#unused-local-variable) | Checkstyle UnusedLocalVariable, once configured, PMD UnusedLocalVariable |  |  |
 | [`unused-null-check-in-equals`](#unused-null-check-in-equals) | PMD UnusedNullCheckInEquals |  |  |
 | [`unused-private-field`](#unused-private-field) | PMD UnusedPrivateField |  |  |
+| [`unused-private-field-checkstyle`](#unused-private-field-checkstyle) | Checkstyle UnusedPrivateField |  |  |
 | [`unused-private-method`](#unused-private-method) | PMD UnusedPrivateMethod |  |  |
 | [`unused-try-resource-should-be-unnamed`](#unused-try-resource-should-be-unnamed) | Checkstyle UnusedTryResourceShouldBeUnnamed |  |  |
 | [`upper-ell`](#upper-ell) | Checkstyle UpperEll | yes | yes |
@@ -2394,6 +2397,15 @@ Modifiers that the language already implies should be removed.
 | `jdk-version` | `22` | the version of Java the code is written for: `strictfp` is redundant from 17, `final` on an unnamed variable from 22 |
 | `tokens` | `["method", "variable", "annotation-field", "interface", "constructor", "class", "enum", "resource", "annotation", "record", "pattern-variable", "catch", "lambda"]` | the kinds of declaration whose modifiers are checked; `catch` and `lambda` are their unnamed parameters |
 
+### redundant-this
+
+`this.` should only be written where a variable hides the field.
+
+| Option | Default | |
+|---|---|---|
+| `allow-adjacent-to-required-this` | `true` | allow a `this.` that is not needed in the same statement as one that is, and in the statements right before and after it |
+| `check-methods` | `false` | whether to look at calls of methods as well |
+
 ### regexp
 
 Files should have, or not have, the configured pattern.
@@ -2485,6 +2497,16 @@ Use `ArrayList` or `ArrayDeque`, not `Vector` or `Stack`.
 ### require-empty-line-before-block-tag-group
 
 The first Javadoc block tag should come after an empty line.
+
+### require-this
+
+Assignments that a variable catches in place of a field need `this.`.
+
+| Option | Default | |
+|---|---|---|
+| `check-fields` | `true` | whether to look at fields |
+| `check-methods` | `true` | whether to look at calls of methods; they are only reported with `validate-only-overlapping` off |
+| `validate-only-overlapping` | `true` | report only assignments to a variable that has the name of a field; if off, every use of a field or a method without `this.` |
 
 ### return-count
 
@@ -2975,6 +2997,15 @@ Private fields should be used.
 |---|---|---|
 | `ignored-field-names` | `["serialVersionUID", "serialPersistentFields"]` | names of fields that are used without being read |
 | `report-for-annotations` | `[]` | annotations, by qualified name, that do not excuse a field or the fields of a class |
+
+### unused-private-field-checkstyle
+
+Private fields should be read or written somewhere.
+
+| Option | Default | |
+|---|---|---|
+| `ignore-annotation-canonical-names` | `["java.io.Serial"]` | annotations, by qualified name, of fields that are used some other way |
+| `ignored-field-pattern` | `"^serialVersionUID$"` | fields with a matching name are not reported |
 
 ### unused-private-method
 
