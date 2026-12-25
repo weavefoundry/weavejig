@@ -18,6 +18,7 @@ mod boolean_returns;
 mod braces;
 mod class_design;
 mod clone_finalize;
+mod collections;
 mod comments_indentation;
 mod comparisons;
 mod complexity;
@@ -26,9 +27,11 @@ mod declaration_order;
 mod declarations_extra;
 mod default_comes_last;
 mod design_for_extension;
+mod diamond;
 mod empty_block;
 mod empty_catch_block;
 mod empty_statement;
+mod enums;
 mod equals_avoid_null;
 mod equals_hash_code;
 mod exceptions;
@@ -38,6 +41,7 @@ mod file_length;
 mod file_tab_character;
 mod final_class;
 mod final_parameters;
+mod functional_interfaces;
 mod google_naming;
 mod hidden_field;
 mod hide_utility_class_constructor;
@@ -87,6 +91,7 @@ mod outer_type_filename;
 mod package_declaration;
 mod padding;
 mod parameter_number;
+mod platform_defaults;
 mod redundant_import;
 mod redundant_modifier;
 mod regexp;
@@ -143,6 +148,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &jdk_usage::AvoidAccessibilityAlteration,
     &loops::AvoidArrayLoops,
     &loops::AvoidBranchingStatementAsLastInLoop,
+    &jdk_usage::AvoidCalendarDateCreation,
     &clone_finalize::AvoidCallingFinalize,
     &exceptions::AvoidCatchingGenericException,
     &literals::AvoidDecimalLiteralsInBigDecimalConstructor,
@@ -235,6 +241,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &blank_lines::EmptyLineSeparator,
     &class_design::EmptyMethodInAbstractClassShouldBeAbstract,
     &empty_statement::EmptyStatement,
+    &enums::EnumComparison,
     &equals_avoid_null::EqualsAvoidNull,
     &equals_hash_code::EqualsHashCode,
     &operators::EqualsNull,
@@ -242,6 +249,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &parameter_number::ExcessiveParameterList,
     &metrics::ExcessivePublicCount,
     &sizes::ExecutableStatementCount,
+    &enums::ExhaustiveSwitchHasDefault,
     &explicit_initialization::ExplicitInitialization,
     &needless::ExtendsObject,
     &fall_through::FallThrough,
@@ -273,6 +281,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &hide_utility_class_constructor::HideUtilityClassConstructor,
     &operators::IdempotentOperations,
     &exceptions::IdenticalCatchBranches,
+    &needless::IdenticalConditionalBranches,
     &statements_extra::IllegalCatch,
     &naming::IllegalIdentifierName,
     &illegal_import::IllegalImport,
@@ -281,6 +290,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &statements_extra::IllegalToken,
     &illegal_token_text::IllegalTokenText,
     &illegal_type::IllegalType,
+    &functional_interfaces::ImplicitFunctionalInterface,
     &import_control::ImportControl,
     &import_order::ImportOrder,
     &indentation::Indentation,
@@ -419,6 +429,8 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &regexp::RegexpOnFilename,
     &regexp_singleline::RegexpSingleline,
     &regexp_singleline::RegexpSinglelineJava,
+    &platform_defaults::RelianceOnDefaultCharset,
+    &collections::ReplaceEnumerationWithIterator,
     &jdk_usage::ReplaceHashtableWithMap,
     &jdk_usage::ReplaceJavaUtilCalendar,
     &jdk_usage::ReplaceJavaUtilDate,
@@ -446,6 +458,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &whitespace::SingleSpaceSeparator,
     &class_design::SingletonClassReturningNewInstance,
     &naming::STATIC_VARIABLE_NAME,
+    &strings::StringBufferInstantiationWithChar,
     &strings::StringInstantiation,
     &string_literal_equality::StringLiteralEquality,
     &strings::StringToString,
@@ -483,6 +496,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unnecessary::UnnecessaryAnnotationValueElement,
     &loops::UnnecessaryBlock,
     &junit::UnnecessaryBooleanAssertion,
+    &strings::UnnecessaryCaseChange,
     &class_design::UnnecessaryConstructor,
     &needless::UnnecessaryConversionTemporary,
     &unnecessary_qualifier::UnnecessaryFullyQualifiedName,
@@ -506,9 +520,13 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &unused::UnusedPrivateMethod,
     &upper_ell::UpperEll,
     &loops::UseArraysAsList,
+    &collections::UseCollectionIsEmpty,
     &jdk_usage::UseConcurrentHashMap,
+    &diamond::UseDiamondOperator,
+    &collections::UseEnumCollections,
     &strings::UseEqualsToCompareStrings,
     &strings::UseIndexOfChar,
+    &platform_defaults::UseLocaleWithCaseConversions,
     &jdk_usage::UseNotifyAllInsteadOfNotify,
     &jdk_usage::UseProperClassLoader,
     &jdk_usage::UseShortArrayInitializer,

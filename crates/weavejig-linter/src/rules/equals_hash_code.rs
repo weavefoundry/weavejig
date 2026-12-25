@@ -1,7 +1,6 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, first_token};
 
-use super::jdk_usage::{is_a, supertypes};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
 /// Equal objects must have equal hash codes, so a class that overrides
 /// `equals` or `hashCode` must override both.
@@ -166,16 +165,6 @@ static COMPARABLE_META: RuleMeta = RuleMeta::new(
 .pmd("errorprone", "OverrideBothEqualsAndHashCodeOnComparable")
 .opt_in();
 
-/// `Comparable`, and the interfaces of the JDK that extend it.
-const COMPARABLES: [&str; 6] = [
-    "java.lang.Comparable",
-    "java.lang.ProcessHandle",
-    "java.nio.file.Path",
-    "java.util.concurrent.Delayed",
-    "java.util.concurrent.RunnableScheduledFuture",
-    "java.util.concurrent.ScheduledFuture",
-];
-
 impl Rule for OverrideBothEqualsAndHashCodeOnComparable {
     fn meta(&self) -> &'static RuleMeta {
         &COMPARABLE_META
@@ -193,14 +182,8 @@ impl Rule for OverrideBothEqualsAndHashCodeOnComparable {
         }) else {
             return;
         };
-        let supertypes = match classes::instantiated(node) {
-            Some(ty) => vec![scope::type_text(&ty)],
-            None => supertypes(node),
-        };
-        if !supertypes
-            .iter()
-            .any(|supertype| is_a(ctx, supertype, &[&COMPARABLES]))
-        {
+        let types = ctx.types();
+        if !types.is_a(&types.declared_by(node), "java.lang.Comparable") {
             return;
         }
         let equals = members

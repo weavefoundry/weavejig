@@ -10,6 +10,7 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::Type;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- What type an expression has ---------------------------------------------
@@ -1113,7 +1114,7 @@ fn asks_whether_empty(operator: &str, number: u32) -> bool {
 }
 
 /// A comparison's operator as it reads with its operands swapped.
-fn mirrored(operator: &str) -> &str {
+pub(super) fn mirrored(operator: &str) -> &str {
     match operator {
         "<" => ">",
         ">" => "<",
@@ -1816,6 +1817,82 @@ impl Rule for InsufficientStringBufferDeclaration {
             if let Some(sized) = &sized {
                 sized.check(out);
             }
+        }
+    }
+}
+
+/// `new StringBuilder('a')` is empty: the character is taken for a number,
+/// the 97 characters to make room for.
+pub(crate) struct StringBufferInstantiationWithChar;
+
+static WITH_CHAR_META: RuleMeta = RuleMeta::new(
+    "string-buffer-instantiation-with-char",
+    "a `StringBuilder` made with a `char` does not start with it",
+)
+.pmd("errorprone", "StringBufferInstantiationWithChar")
+.opt_in();
+
+impl Rule for StringBufferInstantiationWithChar {
+    fn meta(&self) -> &'static RuleMeta {
+        &WITH_CHAR_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let [argument] = &new_arguments(node)[..] else {
+            return;
+        };
+        let types = ctx.types();
+        let is_builder = ast::declared_type(node)
+            .map(|ty| types.written(&ty))
+            .is_some_and(|ty| {
+                ty.is_class("java.lang.StringBuilder") || ty.is_class("java.lang.StringBuffer")
+            });
+        if is_builder && types.of(argument) == Type::Primitive("char") {
+            out.push(Diagnostic::new(
+                &WITH_CHAR_META,
+                node.text_range(),
+                "the `char` is taken for a capacity; pass a string to start with",
+            ));
+        }
+    }
+}
+
+/// `equalsIgnoreCase` compares without making a copy in lower case first,
+/// and does not depend on the language of the machine.
+pub(crate) struct UnnecessaryCaseChange;
+
+static CASE_CHANGE_META: RuleMeta = RuleMeta::new(
+    "unnecessary-case-change",
+    "compare with `equalsIgnoreCase`, not by changing the case first",
+)
+.pmd("errorprone", "UnnecessaryCaseChange")
+.opt_in();
+
+impl Rule for UnnecessaryCaseChange {
+    fn meta(&self) -> &'static RuleMeta {
+        &CASE_CHANGE_META
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(comparison) = call(node) else {
+            return;
+        };
+        let ([argument], "equals" | "equalsIgnoreCase") =
+            (&comparison.args[..], comparison.name.as_str())
+        else {
+            return;
+        };
+        let changes_case = |expr: &SyntaxNode| {
+            call(&ast::unparenthesized(expr)).is_some_and(|call| {
+                matches!(call.name.as_str(), "toLowerCase" | "toUpperCase") && call.args.is_empty()
+            })
+        };
+        if changes_case(argument) || comparison.receiver.as_ref().is_some_and(changes_case) {
+            out.push(Diagnostic::new(
+                &CASE_CHANGE_META,
+                node.text_range(),
+                "`equalsIgnoreCase` compares without changing the case first",
+            ));
         }
     }
 }

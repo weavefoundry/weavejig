@@ -27,6 +27,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`avoid-accessibility-alteration`](#avoid-accessibility-alteration) | PMD AvoidAccessibilityAlteration |  |  |
 | [`avoid-array-loops`](#avoid-array-loops) | PMD AvoidArrayLoops |  |  |
 | [`avoid-branching-statement-as-last-in-loop`](#avoid-branching-statement-as-last-in-loop) | PMD AvoidBranchingStatementAsLastInLoop |  |  |
+| [`avoid-calendar-date-creation`](#avoid-calendar-date-creation) | PMD AvoidCalendarDateCreation |  |  |
 | [`avoid-calling-finalize`](#avoid-calling-finalize) | PMD AvoidCallingFinalize |  |  |
 | [`avoid-catching-generic-exception`](#avoid-catching-generic-exception) | PMD AvoidCatchingGenericException |  |  |
 | [`avoid-decimal-literals-in-big-decimal-constructor`](#avoid-decimal-literals-in-big-decimal-constructor) | PMD AvoidDecimalLiteralsInBigDecimalConstructor |  |  |
@@ -119,6 +120,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`empty-line-separator`](#empty-line-separator) | Checkstyle EmptyLineSeparator |  | yes |
 | [`empty-method-in-abstract-class-should-be-abstract`](#empty-method-in-abstract-class-should-be-abstract) | PMD EmptyMethodInAbstractClassShouldBeAbstract |  |  |
 | [`empty-statement`](#empty-statement) | Checkstyle EmptyStatement | yes | yes |
+| [`enum-comparison`](#enum-comparison) | PMD EnumComparison |  |  |
 | [`equals-avoid-null`](#equals-avoid-null) | Checkstyle EqualsAvoidNull |  | yes |
 | [`equals-hash-code`](#equals-hash-code) | Checkstyle EqualsHashCode | yes |  |
 | [`equals-null`](#equals-null) | PMD EqualsNull |  |  |
@@ -126,6 +128,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`excessive-parameter-list`](#excessive-parameter-list) | PMD ExcessiveParameterList |  |  |
 | [`excessive-public-count`](#excessive-public-count) | PMD ExcessivePublicCount |  |  |
 | [`executable-statement-count`](#executable-statement-count) | Checkstyle ExecutableStatementCount |  |  |
+| [`exhaustive-switch-has-default`](#exhaustive-switch-has-default) | PMD ExhaustiveSwitchHasDefault |  |  |
 | [`explicit-initialization`](#explicit-initialization) | Checkstyle ExplicitInitialization | yes | yes |
 | [`extends-object`](#extends-object) | PMD ExtendsObject |  |  |
 | [`fall-through`](#fall-through) | Checkstyle FallThrough, PMD ImplicitSwitchFallThrough | yes |  |
@@ -157,6 +160,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`hide-utility-class-constructor`](#hide-utility-class-constructor) | Checkstyle HideUtilityClassConstructor | yes |  |
 | [`idempotent-operations`](#idempotent-operations) | PMD IdempotentOperations |  |  |
 | [`identical-catch-branches`](#identical-catch-branches) | PMD IdenticalCatchBranches |  |  |
+| [`identical-conditional-branches`](#identical-conditional-branches) | PMD IdenticalConditionalBranches |  |  |
 | [`illegal-catch`](#illegal-catch) | Checkstyle IllegalCatch |  |  |
 | [`illegal-identifier-name`](#illegal-identifier-name) | Checkstyle IllegalIdentifierName |  |  |
 | [`illegal-import`](#illegal-import) | Checkstyle IllegalImport | yes |  |
@@ -165,6 +169,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`illegal-token`](#illegal-token) | Checkstyle IllegalToken |  |  |
 | [`illegal-token-text`](#illegal-token-text) | Checkstyle IllegalTokenText |  |  |
 | [`illegal-type`](#illegal-type) | Checkstyle IllegalType |  |  |
+| [`implicit-functional-interface`](#implicit-functional-interface) | PMD ImplicitFunctionalInterface |  |  |
 | [`import-control`](#import-control) | Checkstyle ImportControl, once configured |  |  |
 | [`import-order`](#import-order) | Checkstyle ImportOrder |  | yes |
 | [`indentation`](#indentation) | Checkstyle Indentation |  | yes |
@@ -303,6 +308,8 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`regexp-on-filename`](#regexp-on-filename) | Checkstyle RegexpOnFilename |  |  |
 | [`regexp-singleline`](#regexp-singleline) | Checkstyle RegexpSingleline | yes |  |
 | [`regexp-singleline-java`](#regexp-singleline-java) | Checkstyle RegexpSinglelineJava | yes |  |
+| [`reliance-on-default-charset`](#reliance-on-default-charset) | PMD RelianceOnDefaultCharset |  |  |
+| [`replace-enumeration-with-iterator`](#replace-enumeration-with-iterator) | PMD ReplaceEnumerationWithIterator |  |  |
 | [`replace-hashtable-with-map`](#replace-hashtable-with-map) | PMD ReplaceHashtableWithMap |  |  |
 | [`replace-java-util-calendar`](#replace-java-util-calendar) | PMD ReplaceJavaUtilCalendar |  |  |
 | [`replace-java-util-date`](#replace-java-util-date) | PMD ReplaceJavaUtilDate |  |  |
@@ -330,6 +337,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`single-space-separator`](#single-space-separator) | Checkstyle SingleSpaceSeparator |  | yes |
 | [`singleton-class-returning-new-instance`](#singleton-class-returning-new-instance) | PMD SingletonClassReturningNewInstance |  |  |
 | [`static-variable-name`](#static-variable-name) | Checkstyle StaticVariableName | yes |  |
+| [`string-buffer-instantiation-with-char`](#string-buffer-instantiation-with-char) | PMD StringBufferInstantiationWithChar |  |  |
 | [`string-instantiation`](#string-instantiation) | PMD StringInstantiation |  |  |
 | [`string-literal-equality`](#string-literal-equality) | Checkstyle StringLiteralEquality | yes |  |
 | [`string-to-string`](#string-to-string) | PMD StringToString |  |  |
@@ -367,6 +375,7 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unnecessary-annotation-value-element`](#unnecessary-annotation-value-element) | PMD UnnecessaryAnnotationValueElement |  |  |
 | [`unnecessary-block`](#unnecessary-block) | PMD UnnecessaryBlock |  |  |
 | [`unnecessary-boolean-assertion`](#unnecessary-boolean-assertion) | PMD UnnecessaryBooleanAssertion |  |  |
+| [`unnecessary-case-change`](#unnecessary-case-change) | PMD UnnecessaryCaseChange |  |  |
 | [`unnecessary-constructor`](#unnecessary-constructor) | PMD UnnecessaryConstructor |  |  |
 | [`unnecessary-conversion-temporary`](#unnecessary-conversion-temporary) | PMD UnnecessaryConversionTemporary |  |  |
 | [`unnecessary-fully-qualified-name`](#unnecessary-fully-qualified-name) | PMD UnnecessaryFullyQualifiedName |  |  |
@@ -390,9 +399,13 @@ Twenty-seven rules are about layout, for a project that keeps a style of its own
 | [`unused-private-method`](#unused-private-method) | PMD UnusedPrivateMethod |  |  |
 | [`upper-ell`](#upper-ell) | Checkstyle UpperEll, PMD LongLiteralEndingWithLowercaseL | yes | yes |
 | [`use-arrays-as-list`](#use-arrays-as-list) | PMD UseArraysAsList |  |  |
+| [`use-collection-is-empty`](#use-collection-is-empty) | PMD UseCollectionIsEmpty |  | yes |
 | [`use-concurrent-hash-map`](#use-concurrent-hash-map) | PMD UseConcurrentHashMap |  |  |
+| [`use-diamond-operator`](#use-diamond-operator) | PMD UseDiamondOperator |  | yes |
+| [`use-enum-collections`](#use-enum-collections) | PMD UseEnumCollections |  |  |
 | [`use-equals-to-compare-strings`](#use-equals-to-compare-strings) | PMD UseEqualsToCompareStrings |  |  |
 | [`use-index-of-char`](#use-index-of-char) | PMD UseIndexOfChar |  |  |
+| [`use-locale-with-case-conversions`](#use-locale-with-case-conversions) | PMD UseLocaleWithCaseConversions |  |  |
 | [`use-notify-all-instead-of-notify`](#use-notify-all-instead-of-notify) | PMD UseNotifyAllInsteadOfNotify |  |  |
 | [`use-proper-class-loader`](#use-proper-class-loader) | PMD UseProperClassLoader |  |  |
 | [`use-short-array-initializer`](#use-short-array-initializer) | PMD UseShortArrayInitializer |  |  |
@@ -553,6 +566,10 @@ A loop body should not end in `break`, `continue` or `return`.
 | `check-break-loop-types` | `["for", "do", "while"]` | the loops in which a last `break` is reported: `for`, `do`, `while` |
 | `check-continue-loop-types` | `["for", "do", "while"]` | the loops in which a last `continue` is reported: `for`, `do`, `while` |
 | `check-return-loop-types` | `["for", "do", "while"]` | the loops in which a last `return` is reported: `for`, `do`, `while` |
+
+### avoid-calendar-date-creation
+
+A `Calendar` should not be made only to ask for the current time.
 
 ### avoid-calling-finalize
 
@@ -1136,6 +1153,10 @@ An empty method of an abstract class should be abstract.
 
 Empty statements (a lone `;`) should be removed.
 
+### enum-comparison
+
+Compare enum constants with `==`, not `equals`.
+
 ### equals-avoid-null
 
 String literals should be on the left side of `equals`.
@@ -1184,6 +1205,10 @@ Methods should not have too many statements.
 |---|---|---|
 | `max` | `30` | the most statements a method, constructor, initializer or lambda may have |
 | `tokens` | `["constructor", "method", "instance-init", "static-init", "compact-constructor", "lambda"]` | what to check: `constructor`, `method`, `instance-init`, `static-init`, `compact-constructor`, `lambda` |
+
+### exhaustive-switch-has-default
+
+A `switch` that covers every case should have no `default`.
 
 ### explicit-initialization
 
@@ -1383,6 +1408,10 @@ A variable should not be assigned to itself.
 
 `catch` clauses that do the same should be one multi-catch.
 
+### identical-conditional-branches
+
+The branches of an `if` or `?:` should not be the same.
+
 ### illegal-catch
 
 The broadest exception types should not be caught.
@@ -1460,6 +1489,10 @@ Declarations should not use particular classes as types.
 | `validate-abstract-class-names` | `false` | whether classes named as abstract classes are, by `illegal-abstract-class-name-format`, are reported too |
 | `illegal-abstract-class-name-format` | `"^(.*[.])?Abstract.*$"` | what the name of an abstract class looks like |
 | `legal-abstract-class-names` | `[]` | abstract classes that may be used as types all the same |
+
+### implicit-functional-interface
+
+An interface with one abstract method should be annotated `@FunctionalInterface`.
 
 ### import-control
 
@@ -2473,6 +2506,14 @@ Lines of code should not match the configured pattern.
 | `minimum` | `0` | how many lines of a file must match, at least |
 | `ignore-comments` | `false` | whether a match inside a comment does not count |
 
+### reliance-on-default-charset
+
+Text should be read and written with a character set that is named.
+
+### replace-enumeration-with-iterator
+
+Implement `Iterator` in place of `Enumeration`.
+
 ### replace-hashtable-with-map
 
 Use a `Map`, not `Hashtable`.
@@ -2630,6 +2671,10 @@ Static fields that are not constants should be named in camel case.
 | `apply-to-protected` | `true` | whether protected ones are checked |
 | `apply-to-package` | `true` | whether ones without an access modifier are checked |
 | `apply-to-private` | `true` | whether private ones are checked |
+
+### string-buffer-instantiation-with-char
+
+A `StringBuilder` made with a `char` does not start with it.
 
 ### string-instantiation
 
@@ -2861,6 +2906,10 @@ A nested block should be needed for the scope of what it declares.
 
 An assertion should not assert a boolean literal.
 
+### unnecessary-case-change
+
+Compare with `equalsIgnoreCase`, not by changing the case first.
+
 ### unnecessary-constructor
 
 A constructor identical to the default one should be left out.
@@ -3007,9 +3056,21 @@ Long literals should use an upper-case `L` suffix.
 
 Use `Arrays.asList`, not a loop, to make a list of an array.
 
+### use-collection-is-empty
+
+Ask a collection whether it is empty with `isEmpty()`, not `size()`.
+
 ### use-concurrent-hash-map
 
 A `Map` that threads share should be a `ConcurrentHashMap`.
+
+### use-diamond-operator
+
+Type arguments of `new` that can be inferred should be left out with `<>`.
+
+### use-enum-collections
+
+Sets and maps of enum constants should be an `EnumSet` or `EnumMap`.
 
 ### use-equals-to-compare-strings
 
@@ -3018,6 +3079,10 @@ Strings should be compared with `equals`, not `==` or `!=`.
 ### use-index-of-char
 
 `indexOf` should be given a `char` when looking for one character.
+
+### use-locale-with-case-conversions
+
+`toLowerCase()` and `toUpperCase()` should be given a `Locale`.
 
 ### use-notify-all-instead-of-notify
 

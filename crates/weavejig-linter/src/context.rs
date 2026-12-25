@@ -42,6 +42,7 @@ pub(crate) struct Facts {
     javadocs: OnceCell<Vec<(SyntaxToken, Option<SyntaxNode>)>>,
     types: OnceCell<HashMap<String, SyntaxNode>>,
     indent: OnceCell<String>,
+    types_of: OnceCell<crate::types::Types>,
 }
 
 /// The file being checked, and the options of the rule checking it.
@@ -138,6 +139,13 @@ impl<'a> Context<'a> {
                 types
             })
             .get(simple)
+    }
+
+    /// The types of the file's expressions.
+    pub(crate) fn types(&self) -> &'a crate::types::Types {
+        self.facts
+            .types_of
+            .get_or_init(|| crate::types::Types::new(self.root))
     }
 
     /// The Javadoc comments that document a declaration.

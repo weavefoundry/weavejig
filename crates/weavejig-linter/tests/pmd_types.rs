@@ -1,0 +1,171 @@
+//! Behaviour of the rules that mirror PMD's and go by the types of
+//! expressions, where it depends on an option or is easy to get wrong.
+
+use weavejig_linter::{RawValue, RuleSet, apply_fixes, lint};
+use weavejig_syntax::LineIndex;
+
+fn rules(rule: &str, options: &[(&str, RawValue)]) -> RuleSet {
+    let mut rules = RuleSet::from_selection(Some(&[rule.to_string()]), &[]).unwrap();
+    for (option, value) in options {
+        rules.set_option(rule, option, value.clone()).unwrap();
+    }
+    rules
+}
+
+/// Lints `text` with one rule and returns the 1-based lines it reports.
+fn lines(rule: &str, text: &str) -> Vec<u32> {
+    let index = LineIndex::new(text);
+    lint(text, &rules(rule, &[]))
+        .iter()
+        .map(|d| {
+            assert_eq!(d.rule, rule);
+            index.line_col(text, d.range.start()).line
+        })
+        .collect()
+}
+
+/// What `text` is once all that one rule reports is fixed.
+fn fixed(rule: &str, text: &str) -> String {
+    apply_fixes(text, &lint(text, &rules(rule, &[]))).0
+}
+
+#[test]
+fn sizes_of_collections() {
+    let text = "\
+import java.util.*;
+class C {
+  boolean a(List<String> l) { return l.size() == 0; }
+  boolean b(Map<String, String> m) { return 0 < m.size(); }
+  boolean c(Set<String> s) { return s.size() > 1; }
+  boolean d(BitSet s) { return s.size() == 0; }
+  boolean isEmpty(List<String> l) { return l.size() < 1; }
+}
+";
+    let rule = "use-collection-is-empty";
+    assert_eq!(lines(rule, text), [3, 4, 7]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("return l.isEmpty(); }"), "{fixed}");
+    assert!(fixed.contains("return !m.isEmpty(); }"), "{fixed}");
+    // It may be what `isEmpty()` calls.
+    assert!(fixed.contains("return l.size() < 1; }"), "{fixed}");
+}
+
+#[test]
+fn diamonds() {
+    let text = "\
+import java.util.*;
+class C<T> {
+  List<String> a = new ArrayList<String>();
+  List<T> b = new ArrayList();
+  Object c = new ArrayList<String>();
+  Iterable<? extends Number> d = new ArrayList<Integer>();
+  int e = new ArrayList<String>().size();
+  void f() { var f = new ArrayList<String>(); }
+  Comparator<T> g = new Comparator<T>() {
+    public int compare(T a, T b) { return 0; }
+  };
+  List<String> h() { return new LinkedList<String>(a); }
+  List<Object> i = new ArrayList(a);
+}
+";
+    let rule = "use-diamond-operator";
+    assert_eq!(lines(rule, text), [3, 4, 5, 6, 9, 12, 13]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("a = new ArrayList<>();"), "{fixed}");
+    assert!(fixed.contains("b = new ArrayList<>();"), "{fixed}");
+    assert!(fixed.contains("return new LinkedList<>(a);"), "{fixed}");
+    // Another type, or one that only newer versions of Java infer.
+    assert!(fixed.contains("c = new ArrayList<String>();"), "{fixed}");
+    assert!(fixed.contains("d = new ArrayList<Integer>();"), "{fixed}");
+    assert!(fixed.contains("g = new Comparator<T>() {"), "{fixed}");
+    assert!(fixed.contains("i = new ArrayList(a);"), "{fixed}");
+}
+
+#[test]
+fn default_character_sets() {
+    let text = "\
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+class C {
+  byte[] a(String s) { return s.getBytes(); }
+  byte[] b(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+  Reader c(InputStream in) { return new InputStreamReader(in); }
+  Reader d(InputStream in) { return new InputStreamReader(in, \"UTF-8\"); }
+  Writer e(Writer out) { return new PrintWriter(out); }
+  Writer f(OutputStream out) { return new PrintWriter(out); }
+  String g(byte[] bytes) { return new String(bytes); }
+  String h(char[] chars) { return new String(chars); }
+}
+";
+    assert_eq!(lines("reliance-on-default-charset", text), [4, 6, 9, 10]);
+}
+
+#[test]
+fn enums_and_switches() {
+    let text = "\
+class C {
+  enum E { A, B }
+  sealed interface S permits X, Y {}
+  record X() implements S {}
+  record Y() implements S {}
+  boolean a(E e) { return e.equals(E.A); }
+  boolean b(String e) { return e.equals(\"A\"); }
+  int c(E e) {
+    return switch (e) { case A -> 1; case B -> 2; default -> 3; };
+  }
+  int d(E e) {
+    return switch (e) { case A -> 1; default -> 3; };
+  }
+  int e(S s) {
+    return switch (s) { case X x -> 1; case Y y -> 2; default -> 3; };
+  }
+  int f(S s) {
+    return switch (s) { case X x when a(null) -> 1; case Y y -> 2; default -> 3; };
+  }
+}
+";
+    assert_eq!(lines("enum-comparison", text), [6]);
+    // A guard may say no.
+    assert_eq!(lines("exhaustive-switch-has-default", text), [9, 15]);
+}
+
+#[test]
+fn interfaces_for_lambdas() {
+    let text = "\
+interface A { void a(); default void b() {} }
+interface B { void a(); void b(); }
+interface C extends B { default void a() {} }
+interface D { boolean equals(Object other); int compare(int a, int b); }
+@FunctionalInterface interface E { void a(); }
+interface F { <T> void a(T t); }
+interface G extends F { <U> void a(U u); }
+";
+    let rule = "implicit-functional-interface";
+    assert_eq!(lines(rule, text), [1, 3, 4, 6, 7]);
+}
+
+#[test]
+fn calendars_for_the_time() {
+    let text = "\
+import java.util.*;
+class C {
+  Date a() { return Calendar.getInstance().getTime(); }
+  Date b() { Calendar c = Calendar.getInstance(); return c.getTime(); }
+  Date c() { Calendar c = Calendar.getInstance(); c.add(1, 1); return c.getTime(); }
+}
+";
+    assert_eq!(lines("avoid-calendar-date-creation", text), [3, 4]);
+}
+
+#[test]
+fn branches_that_are_the_same() {
+    let text = "\
+class C {
+  int a(boolean x) { if (x) { return 1; } else return 1; }
+  int b(boolean x) { if (x) { return 1; } else { return 2; } }
+  int c(boolean x) { return x ? 1 : 1; }
+  int d(boolean x) { if (x) { return 1; } return 1; }
+}
+";
+    assert_eq!(lines("identical-conditional-branches", text), [2, 4]);
+}
