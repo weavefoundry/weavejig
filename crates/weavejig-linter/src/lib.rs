@@ -23,6 +23,7 @@ mod pattern;
 mod rules;
 mod ruleset;
 mod scope;
+mod selector;
 mod suppress;
 mod types;
 mod usages;
@@ -36,7 +37,8 @@ pub use crate::context::{Context, Source};
 pub use crate::fix::{FixOutcome, apply_fixes, fix_all};
 pub use crate::options::{OptionDefault, OptionError, OptionSpec, Options, RawValue};
 pub use crate::pattern::{Flags, Pattern};
-pub use crate::ruleset::{ALL_RULES, RuleSet, Selection, SelectionError, Settings};
+pub use crate::ruleset::{RuleSet, Selection, SelectionError, Settings};
+pub use crate::selector::{is_group, is_selector, mirrors, selects, suggestion};
 pub use crate::suppress::{CommentFilter, Covers, Marks, SuppressionNames};
 
 /// Checkstyle's checks about layout: indentation, whitespace, and where

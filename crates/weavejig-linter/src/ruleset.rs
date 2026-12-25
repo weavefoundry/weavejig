@@ -3,17 +3,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::selector::{is_selector, selects, suggestion};
 use crate::suppress::{CommentFilter, SuppressionNames};
 use crate::{OptionError, Options, RawValue, Rule, RuleMeta, Severity, all_rules};
 
-/// In a selection, stands for every rule.
-pub const ALL_RULES: &str = "all";
-
-/// How configuration chooses rules.
+/// How configuration chooses rules: by id, or by the name of a group, as
+/// [`selects`] knows them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
     /// The rules to run. `None` is the default set: every rule that is not
-    /// opt-in. [`ALL_RULES`] stands for every rule.
+    /// opt-in.
     pub select: Option<Vec<String>>,
     /// Rules to run as well as those of `select`.
     pub extend_select: Vec<String>,
@@ -30,7 +29,13 @@ pub enum SelectionError {
 impl std::fmt::Display for SelectionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SelectionError::UnknownRule(id) => write!(f, "unknown lint rule `{id}`"),
+            SelectionError::UnknownRule(id) => {
+                write!(f, "unknown lint rule `{id}`")?;
+                match suggestion(id) {
+                    Some(meant) => write!(f, "; did you mean `{meant}`?"),
+                    None => Ok(()),
+                }
+            }
             SelectionError::Option(error) => error.fmt(f),
         }
     }
@@ -178,14 +183,11 @@ impl RuleSet {
             .flatten()
             .chain(&selection.extend_select)
             .chain(&selection.ignore);
-        if let Some(unknown) = named
-            .filter(|id| id.as_str() != ALL_RULES)
-            .find(|id| find(id).is_none())
-        {
+        if let Some(unknown) = named.into_iter().find(|name| !is_selector(name)) {
             return Err(SelectionError::UnknownRule(unknown.clone()));
         }
         let listed =
-            |ids: &[String], meta: &RuleMeta| ids.iter().any(|id| id == meta.id || id == ALL_RULES);
+            |names: &[String], meta: &RuleMeta| names.iter().any(|name| selects(name, meta));
         let rules = all_rules()
             .iter()
             .copied()
@@ -304,9 +306,7 @@ impl RuleSet {
                 .iter()
                 .filter(|entry| {
                     !ids.iter().any(|id| {
-                        id == entry.rule.meta().id
-                            || id == ALL_RULES
-                            || entry.settings.id.as_ref() == Some(id)
+                        selects(id, entry.rule.meta()) || entry.settings.id.as_ref() == Some(id)
                     })
                 })
                 .cloned()

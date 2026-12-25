@@ -3,13 +3,14 @@
 use anyhow::{Result, bail};
 use clap::{Args, ValueEnum};
 use weavejig::reference;
-use weavejig_linter::{OptionDefault, RuleMeta, all_rules};
+use weavejig_linter::{OptionDefault, RuleMeta, all_rules, is_group, mirrors, selects, suggestion};
 
 use super::EXIT_OK;
 
 #[derive(Args)]
 pub struct RulesArgs {
-    /// Describe these rules, named by their id or by the Checkstyle check or PMD rule they mirror
+    /// Describe these rules, named by their id or by the Checkstyle check or PMD rule they mirror;
+    /// or list a group, such as `pmd:errorprone`
     #[arg(value_name = "RULE")]
     rules: Vec<String>,
 
@@ -27,13 +28,22 @@ pub fn run(args: RulesArgs) -> Result<u8> {
     let mut metas: Vec<&RuleMeta> = Vec::new();
     for name in &args.rules {
         let found = metas.len();
-        metas.extend(all_rules().iter().map(|r| r.meta()).filter(|m| is(m, name)));
+        metas.extend(
+            all_rules()
+                .iter()
+                .map(|r| r.meta())
+                .filter(|m| selects(name, m) || mirrors(name, m)),
+        );
         if metas.len() == found {
-            bail!("no rule is called or mirrors `{name}`; `weavejig rules` lists them all");
+            let hint = match suggestion(name) {
+                Some(meant) => format!("did you mean `{meant}`?"),
+                None => "`weavejig rules` lists them all".to_string(),
+            };
+            bail!("no rule is called or mirrors `{name}`; {hint}");
         }
     }
-    let describe = !metas.is_empty();
-    if !describe {
+    let describe = args.rules.iter().any(|name| !is_group(name));
+    if metas.is_empty() {
         metas = all_rules().iter().map(|rule| rule.meta()).collect();
     }
     super::print(&match args.output_format {
@@ -48,14 +58,6 @@ pub fn run(args: RulesArgs) -> Result<u8> {
         OutputFormat::Text => list(&metas),
     })?;
     Ok(EXIT_OK)
-}
-
-fn is(meta: &RuleMeta, name: &str) -> bool {
-    // Checkstyle's checks go by their names with and without `Check`.
-    let check = name.strip_suffix("Check").unwrap_or(name);
-    meta.id == name
-        || meta.checkstyle_check() == Some(check)
-        || meta.pmd.is_some_and(|rule| rule.name == name)
 }
 
 fn list(metas: &[&RuleMeta]) -> String {

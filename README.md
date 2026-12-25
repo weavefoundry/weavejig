@@ -65,6 +65,7 @@ weavejig format --check             # exit 1 if anything would change
 weavejig format --diff              # show what would change
 weavejig format --lines 10:20 A.java # only these lines
 weavejig rules                      # list the lint rules
+weavejig rules pmd:errorprone       # those that mirror one of PMD's categories
 weavejig rules magic-number         # describe one, by its id or by Checkstyle's or PMD's name for it
 weavejig migrate checkstyle.xml     # print a weavejig.toml that does what a Checkstyle configuration does
 weavejig server                     # run as a language server
@@ -120,7 +121,7 @@ exclude = ["**/generated/**"]
 style = "google" # or "aosp"
 
 [lint]
-extend-select = ["magic-number"]
+extend-select = ["magic-number", "pmd:errorprone"]
 ignore = ["avoid-star-import"]
 
 [lint.per-file-ignores]

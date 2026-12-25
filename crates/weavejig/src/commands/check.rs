@@ -29,8 +29,9 @@ pub struct CheckArgs {
     #[arg(long, value_enum, default_value = "text", value_name = "FORMAT")]
     output_format: OutputFormat,
 
-    /// Run only these rules (comma-separated; `all` for every rule),
-    /// overriding the configuration
+    /// Run only these rules (comma-separated), overriding the configuration.
+    /// `all` stands for every rule, `checkstyle` and `pmd` for those that
+    /// mirror one, `pmd:errorprone` for those of a category
     #[arg(long, value_delimiter = ',', value_name = "RULES")]
     select: Vec<String>,
 

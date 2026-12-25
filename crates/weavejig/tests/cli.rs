@@ -420,6 +420,40 @@ fn file_names_reach_the_rules() {
 }
 
 #[test]
+fn rules_are_selected_by_group() {
+    let source =
+        "class A {\n  boolean b(String s) { return s.equals(null); }\n  int c = 12345;\n}\n";
+    let config = "[lint]\nselect = [\"pmd:errorprone\", \"magic-number\"]\n\n[lint.per-file-ignores]\n\"test/**\" = [\"pmd\"]\n";
+    let dir = project(
+        "rule_groups",
+        &[
+            ("weavejig.toml", config),
+            ("A.java", source),
+            ("test/A.java", source),
+        ],
+    );
+    let found = |path: &str| {
+        let output = weavejig(&dir, &["check", path]);
+        let text = stdout(&output);
+        (
+            text.contains(": equals-null: "),
+            text.contains(": magic-number: "),
+        )
+    };
+    assert_eq!(found("A.java"), (true, true));
+    assert_eq!(found("test/A.java"), (false, true));
+
+    let listed = stdout(&weavejig(&dir, &["rules", "pmd:errorprone"]));
+    assert!(listed.contains("\nequals-null "), "{listed}");
+    assert!(!listed.contains("\nmagic-number "), "{listed}");
+
+    let output = weavejig(&dir, &["check", "--select", "MagicNumber"]);
+    assert_eq!(output.status.code(), Some(2));
+    let error = stderr(&output);
+    assert!(error.contains("did you mean `magic-number`?"), "{error}");
+}
+
+#[test]
 fn rules_list_says_what_can_be_configured() {
     let dir = project("rules_list", &[]);
     let output = weavejig(&dir, &["rules", "--output-format", "json"]);
