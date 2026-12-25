@@ -226,7 +226,16 @@ fn closing_tag(text: &str, name: &str) -> Option<std::ops::Range<usize>> {
     let mut depth = 0usize;
     let mut at = 0;
     loop {
-        at += text[at..].find('<')?;
+        at += text[at..].find(['<', '{'])?;
+        // What an inline tag holds is text.
+        if text[at..].starts_with('{') {
+            at += if text[at..].starts_with("{@") {
+                matching_brace(&text[at..])?
+            } else {
+                1
+            };
+            continue;
+        }
         let rest = &text[at + 1..];
         let (closing, rest) = match rest.strip_prefix('/') {
             Some(rest) => (true, rest),
@@ -890,7 +899,7 @@ impl Writer {
                 self.request(Gap::BlankLine);
                 self.write(&format!("{open}{{@code"), indent);
                 let mut lines: Vec<&str> = code.split('\n').collect();
-                if *ends_with_code && lines.last() == Some(&"") {
+                if lines.last() == Some(&"") {
                     lines.pop();
                 }
                 let is_blank = |line: &str| line.trim_matches(is_space).is_empty();
