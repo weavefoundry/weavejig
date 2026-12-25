@@ -247,6 +247,13 @@ impl<'a> Formatter<'a> {
     fn token(&self, token: &SyntaxToken) -> Doc {
         let token_text = |token: &SyntaxToken| match token.kind() {
             TEXT_BLOCK => Doc::TextBlock(token.text().to_string()),
+            // `0 .x` does not mean anything, but it is not `0. x` either.
+            INT_LITERAL
+                if weavejig_syntax::next_significant_token(token)
+                    .is_some_and(|next| next.kind() == DOT) =>
+            {
+                text(format!("{} ", token.text()))
+            }
             _ => text(token.text()),
         };
         let Some(trivia) = self.trivia(token) else {
