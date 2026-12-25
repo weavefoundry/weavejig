@@ -74,6 +74,8 @@ struct Plan {
     /// Checks of files that are not Java.
     other_files: BTreeSet<String>,
     no_rule: BTreeSet<String>,
+    /// Checks that ask Checkstyle's own syntax tree.
+    tree_queries: BTreeSet<String>,
     /// The PMD rules converted so far, each with the options it was given.
     pmd: Vec<(String, Instance)>,
     /// Rules of PMD that cannot be had without the types of the program.
@@ -312,6 +314,9 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, read: ReadFile<'_>, plan
         )),
         _ if CHECKSTYLE_OTHER_FILE_CHECKS.contains(&name.as_str()) => {
             plan.other_files.insert(name);
+        }
+        "DescendantToken" | "MatchXpath" => {
+            plan.tree_queries.insert(name);
         }
         _ => match rule_for_check(&name) {
             Some(meta) => check(module, meta, path, read, plan),
@@ -1689,6 +1694,13 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         let missing: Vec<&str> = plan.no_rule.iter().map(String::as_str).collect();
         notes.push(format!("no rule yet for: {}", missing.join(", ")));
     }
+    if !plan.tree_queries.is_empty() {
+        let queries: Vec<&str> = plan.tree_queries.iter().map(String::as_str).collect();
+        notes.push(format!(
+            "no rule for, since they are about the syntax tree Checkstyle makes, which WeaveJig does not have: {}",
+            queries.join(", ")
+        ));
+    }
     if !plan.needs_types.is_empty() {
         let missing: Vec<&str> = plan.needs_types.iter().map(String::as_str).collect();
         notes.push(format!(
@@ -1703,6 +1715,7 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         without_rule: plan
             .no_rule
             .into_iter()
+            .chain(plan.tree_queries)
             .chain(plan.needs_types)
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -1866,7 +1879,8 @@ rules = ['noFormat']
 "#;
         assert_eq!(migration.toml, expected);
         let notes = migration.notes.join("\n");
-        assert!(notes.contains("no rule yet for: JavadocStyle, MatchXpath"));
+        assert!(notes.contains("no rule yet for: JavadocStyle"));
+        assert!(notes.contains("which WeaveJig does not have: MatchXpath"));
         assert_eq!(migration.without_rule, ["JavadocStyle", "MatchXpath"]);
         assert!(notes.contains("`SuppressionXpathFilter` has no counterpart"));
         assert!(notes.contains("`UpperEll` has severity `ignore`"));
