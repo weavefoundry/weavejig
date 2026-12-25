@@ -18,6 +18,7 @@ mod blank_lines;
 mod boolean_returns;
 mod braces;
 mod class_design;
+mod class_metrics;
 mod clone_finalize;
 mod collections;
 mod comments_indentation;
@@ -228,11 +229,13 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &naming::CONSTANT_NAME,
     &class_design::ConstantsInInterface,
     &member_grouping::ConstructorsDeclarationGrouping,
+    &class_metrics::CouplingBetweenObjects,
     &covariant_equals::CovariantEquals,
     &import_order::CustomImportOrder,
     &metrics::CyclomaticComplexity,
     &metrics::CyclomaticComplexityPmd,
     &unnecessary::DanglingJavadoc,
+    &class_metrics::DataClass,
     &declaration_order::DeclarationOrder,
     &default_comes_last::DefaultComesLast,
     &design_for_extension::DesignForExtension,
@@ -284,6 +287,7 @@ pub(crate) static ALL: &[&dyn Rule] = &[
     &loops::ForLoopVariableCount,
     &naming_conventions::FormalParameterNamingConventions,
     &whitespace::GenericWhitespace,
+    &class_metrics::GodClass,
     &google_naming::GoogleMethodName,
     &google_naming::GoogleNonConstantFieldName,
     &braces::GoogleRightCurly,

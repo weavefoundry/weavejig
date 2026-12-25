@@ -326,6 +326,51 @@ pub(crate) fn import(node: &SyntaxNode) -> Option<Import> {
     })
 }
 
+/// The fields a class declares: their declarators, and a record's
+/// components.
+pub(crate) fn fields(class: &SyntaxNode) -> Vec<SyntaxNode> {
+    let components = match class.kind() {
+        RECORD_DECL => params(class),
+        _ => Vec::new(),
+    };
+    members(class)
+        .iter()
+        .filter(|member| member.kind() == FIELD_DECL)
+        .flat_map(SyntaxNode::children)
+        .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+        .chain(components)
+        .collect()
+}
+
+/// Whether a method is the getter or setter of a field of its class, going
+/// by their names: `getSize()`, `isEmpty()` and `setSize(…)`, or plainly
+/// `size()`. The field may be called `_size` or `m_size`, too.
+pub(crate) fn is_field_accessor(method: &SyntaxNode) -> bool {
+    let returned = declared_type(method).map_or("void".to_string(), |ty| compact(&ty));
+    let prefixes: &[&str] = match params(method).len() {
+        0 if returned == "boolean" => &["get", "is"],
+        0 if returned != "void" => &["get"],
+        1 if returned == "void" => &["set"],
+        _ => return false,
+    };
+    let Some(class) = owner(method) else {
+        return false;
+    };
+    let name = name_text(method);
+    let property = prefixes
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .filter(|rest| rest.starts_with(|first: char| !first.is_lowercase()));
+    let property = property.unwrap_or(&name).to_lowercase();
+    fields(&class).iter().any(|field| {
+        let field = name_text(field);
+        let plain = ["m_", "_"]
+            .iter()
+            .find_map(|prefix| field.strip_prefix(prefix));
+        property == plain.unwrap_or(&field).to_lowercase()
+    })
+}
+
 /// The imports of a compilation unit.
 pub(crate) fn imports(root: &SyntaxNode) -> Vec<(SyntaxNode, Import)> {
     root.children()
