@@ -2,7 +2,7 @@
 //! their logic.
 //!
 //! To add a rule: create a module with a unit struct implementing
-//! [`Rule`](crate::Rule) and a `static META`, then list it in [`ALL`].
+//! [`Rule`] and a `static META`, then list it in [`ALL`].
 
 mod accessors;
 mod annotated_visibility;

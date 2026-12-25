@@ -36,6 +36,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      - name: Documentation
+        if: runner.os == 'Linux'
+        run: cargo doc --workspace --no-deps --document-private-items --locked
+        env:
+          RUSTDOCFLAGS: -D warnings -A rustdoc::private_intra_doc_links
 
   msrv:
     name: Minimum supported Rust version
