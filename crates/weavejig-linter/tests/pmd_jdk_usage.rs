@@ -199,3 +199,84 @@ class C {
     assert_eq!(lines("replace-java-util-vector", text), [5]);
     assert_eq!(lines("replace-hashtable-with-map", text), [6, 6]);
 }
+
+#[test]
+fn stopping_the_jvm_is_for_main() {
+    let text = "\
+import static java.lang.System.exit;
+class C {
+  public static void main(String... args) {
+    exit(1);
+    Runnable r = () -> System.exit(2);
+  }
+
+  static void other(Runtime runtime) {
+    exit(1);
+    runtime.halt(1);
+    system.exit(1);
+  }
+
+  static int main(String args) {
+    System.exit(1);
+  }
+}
+";
+    assert_eq!(lines("do-not-terminate-vm", text), [9, 10, 15]);
+}
+
+#[test]
+fn methods_that_close_can_be_named() {
+    let text = "\
+import java.io.InputStream;
+class C {
+  void m(InputStream a, Unknown b, Runnable r) {
+    try {
+      a.read();
+    } finally {
+      IOUtils.shut(a);
+    }
+    try {
+      b.read();
+    } finally {
+      b.close();
+    }
+    try {
+      a.read();
+    } finally {
+      r = () -> a.close();
+    }
+    try {
+      a.read();
+    } finally {
+      if (a != null) a.close();
+    }
+  }
+}
+";
+    let rule = "use-try-with-resources";
+    assert_eq!(lines(rule, text), [19]);
+    let options = [(
+        "close-methods",
+        RawValue::List(vec!["shut".to_string(), "close".to_string()]),
+    )];
+    assert_eq!(lines_with(rule, &options, text), [4, 19]);
+}
+
+#[test]
+fn only_what_is_known_to_be_serializable_needs_a_version() {
+    let text = "\
+import java.io.Serializable;
+import java.util.ArrayList;
+import other.Exception;
+class A implements Serializable {}
+class B extends A {}
+class C extends Exception {}
+class D extends RuntimeException {}
+class E extends ArrayList<String> { static final long serialVersionUID = 1; }
+@SuppressWarnings(\"serial\") class F extends ArrayList<String> {}
+class G extends Unknown {}
+enum H implements Serializable { ONE }
+record I(int a) implements Serializable {}
+";
+    assert_eq!(lines("missing-serial-version-uid", text), [4, 5, 7]);
+}

@@ -46,6 +46,7 @@ pub(crate) struct Facts<'a> {
     parsed_javadocs: RefCell<HashMap<TextSize, Rc<Javadoc<'a>>>>,
     types: OnceCell<HashMap<String, SyntaxNode>>,
     indent: OnceCell<String>,
+    flow: OnceCell<crate::flow::Flow>,
 }
 
 /// The file being checked, and the options of the rule checking it.
@@ -152,6 +153,11 @@ impl<'a> Context<'a> {
                 types
             })
             .get(simple)
+    }
+
+    /// What becomes of the values given to the file's variables.
+    pub(crate) fn flow(&self) -> &'a crate::flow::Flow {
+        self.facts.flow.get_or_init(|| crate::flow::of(self.root))
     }
 
     /// The Javadoc comments that document a declaration.

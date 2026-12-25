@@ -200,3 +200,33 @@ class C {
 ";
     assert_eq!(lines(rule, text), [9, 11, 12, 13]);
 }
+
+/// PMD reports the last three too, though each passes the caught
+/// exception on.
+#[test]
+fn what_holds_the_caught_exception_preserves_it() {
+    let text = "\
+class C {
+  void m(RuntimeException given) {
+    try {
+      f();
+    } catch (Exception e) {
+      if (a) throw new IllegalStateException(e.getMessage());
+      if (b) throw given;
+      if (e instanceof RuntimeException re) throw re;
+      if (c) throw d ? new A(e) : new B(\"b\", e);
+      given.initCause(e);
+    }
+    try {
+      f();
+    } catch (Exception e) {
+      given.addSuppressed(e);
+      throw given;
+    }
+  }
+}
+";
+    // Where in the block the exception is given does not matter, as for
+    // PMD.
+    assert_eq!(lines("preserve-stack-trace", text), [6]);
+}

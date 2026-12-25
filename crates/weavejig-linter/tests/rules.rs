@@ -1332,3 +1332,33 @@ fn package_rules_use_the_directory() {
     assert_eq!(report("package-declaration", "A.java", "class A {}"), 1);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn unused_labels_are_removed_with_what_follows_them() {
+    let text = "\
+class C {
+  void m() {
+    a:
+    for (;;) {
+      b: while (f()) break;
+      c: /* why */ while (f()) break;
+      d: while (f()) break d;
+    }
+  }
+}
+";
+    assert_eq!(
+        fixed("unused-label", text),
+        "\
+class C {
+  void m() {
+    for (;;) {
+      while (f()) break;
+      c: /* why */ while (f()) break;
+      d: while (f()) break d;
+    }
+  }
+}
+"
+    );
+}
