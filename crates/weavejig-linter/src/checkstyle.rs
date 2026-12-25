@@ -183,6 +183,7 @@ const CHECKSTYLE_PACKAGES: &[(&str, &[&str])] = &[
             "JavadocTagContinuationIndentation",
             "JavadocThrowsOrder",
             "JavadocType",
+            "JavadocUtilizingTrailingSpace",
             "JavadocVariable",
             "MissingJavadocMethod",
             "MissingJavadocPackage",

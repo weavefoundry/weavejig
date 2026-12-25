@@ -416,6 +416,18 @@ pub const CHECKSTYLE: &[Variant] = &[
             ("authorFormat", "\\S"),
         ],
     ),
+    ("JavadocUtilizingTrailingSpace", &[("lineLimit", "100")]),
+    (
+        "JavadocUtilizingTrailingSpace",
+        &[("validateOnlyJoinableLines", "false")],
+    ),
+    (
+        "JavadocUtilizingTrailingSpace",
+        &[
+            ("ignoreTooShortPattern", "[.]$"),
+            ("ignorePattern", "\\{@link"),
+        ],
+    ),
     ("JavadocVariable", &[("accessModifiers", "public")]),
     ("JavadocVariable", &[("ignoreNamePattern", "^[a-z].*$")]),
     ("JavadocVariable", &[("tokens", "VARIABLE_DEF")]),
