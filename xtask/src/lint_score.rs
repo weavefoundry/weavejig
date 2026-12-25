@@ -53,8 +53,14 @@ pub struct Report {
 pub struct Settings<'a> {
     /// Reuse a reference tool's earlier output for the same checks and files.
     pub use_cache: bool,
-    /// List disagreements of this rule only.
+    /// Score this rule only.
     pub only_rule: Option<&'a str>,
+}
+
+impl Settings<'_> {
+    fn wants(&self, meta: &RuleMeta) -> bool {
+        self.only_rule.is_none_or(|only| only == meta.id)
+    }
 }
 
 // --- Caching ----------------------------------------------------------------
@@ -710,7 +716,10 @@ pub fn checkstyle(
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
-    let rule_for = mirrored(|meta| meta.checkstyle);
+    let rule_for = mirrored(|meta| meta.checkstyle.filter(|_| settings.wants(meta)));
+    if rule_for.is_empty() {
+        return Ok(Score::unavailable(PART, name, "has no such rule"));
+    }
     let mut checks: Vec<&str> = rule_for.keys().copied().collect();
     checks.sort_unstable();
     let report = match checkstyle_report(sources, &jar, &jdk, &name, &checks, settings)? {
@@ -914,7 +923,7 @@ pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>)
         .filter(|(check, _)| {
             rule_for_check
                 .get(check)
-                .is_some_and(|meta| settings.only_rule.is_none_or(|only| only == meta.id))
+                .is_some_and(|meta| settings.wants(meta))
         })
         .collect();
 
@@ -1787,13 +1796,13 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
-    let rule_for = mirrored(|meta| meta.pmd.map(|rule| rule.name));
+    let rule_for = mirrored(|meta| {
+        meta.pmd
+            .filter(|_| settings.wants(meta))
+            .map(|rule| rule.name)
+    });
     if rule_for.is_empty() {
-        return Ok(Score::unavailable(
-            PART,
-            name,
-            "no rule mirrors a PMD rule yet",
-        ));
+        return Ok(Score::unavailable(PART, name, "has no such rule"));
     }
     let mut rules: Vec<PmdRule> = rule_for.values().filter_map(|meta| meta.pmd).collect();
     rules.sort_unstable_by_key(|rule| (rule.category, rule.name));
