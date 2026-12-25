@@ -1026,7 +1026,7 @@ pub(crate) fn names_annotation(
     let (package, simple) = qualified.rsplit_once('.').unwrap_or_default();
     written == qualified
         || written == simple
-            && ast::imports(root).iter().any(|(_, import)| {
+            && ast::names(root).imports.iter().any(|import| {
                 !import.is_static
                     && if import.is_wildcard {
                         import.name == package

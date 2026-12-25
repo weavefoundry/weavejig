@@ -9,6 +9,7 @@
 mod calls;
 mod exprs;
 mod jdk;
+mod memo;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +25,7 @@ use weavejig_syntax::{
 };
 
 use crate::ast;
+use memo::{Memo, Open, Provisional};
 
 /// A type. Classes go by their full names: `java.util.Map.Entry`,
 /// `com.example.Outer.Inner`, or as the file writes it if nothing says where
@@ -348,11 +350,17 @@ pub(crate) struct Types {
     /// The type parameters of the file's classes and methods.
     params: HashMap<Rc<str>, SyntaxNode>,
     hierarchies: RefCell<HashMap<Type, Rc<Vec<Type>>>>,
-    exprs: RefCell<HashMap<Key, Type>>,
-    calls: RefCell<HashMap<(Key, bool), Option<Call>>>,
+    exprs: Memo<Key, Type>,
+    calls: Memo<(Key, bool), Option<Call>>,
+    /// The expressions and calls whose types are being looked for.
+    open: Open,
     scopes: RefCell<HashMap<Key, Names>>,
     /// The methods of each class; its constructors are called `new`.
     methods: RefCell<HashMap<Key, Names>>,
+    /// The methods of a type by name, with those it inherits.
+    inherited: RefCell<HashMap<(Type, String), Vec<Method>>>,
+    /// The field of a type by name, which may be one it inherits.
+    fields: RefCell<HashMap<(Type, String), Option<Variable>>>,
     names: RefCell<HashMap<(Key, String), Type>>,
     depth: Cell<usize>,
 }
@@ -399,10 +407,13 @@ impl Types {
             class_names,
             params,
             hierarchies: RefCell::default(),
-            exprs: RefCell::default(),
-            calls: RefCell::default(),
+            exprs: Memo::default(),
+            calls: Memo::default(),
+            open: Open::new(),
             scopes: RefCell::default(),
             methods: RefCell::default(),
+            inherited: RefCell::default(),
+            fields: RefCell::default(),
             names: RefCell::default(),
             depth: Cell::new(0),
         }
@@ -1012,6 +1023,16 @@ impl Types {
                 is_field: true,
             });
         }
+        let question = (ty.clone(), name.to_string());
+        if let Some(known) = self.fields.borrow().get(&question) {
+            return known.clone();
+        }
+        let found = self.find_field(ty, name);
+        self.fields.borrow_mut().insert(question, found.clone());
+        found
+    }
+
+    fn find_field(&self, ty: &Type, name: &str) -> Option<Variable> {
         self.hierarchy(ty).iter().find_map(|ty| {
             let class = ty.class_name()?;
             let (node, declared) = match self.classes.get(class) {

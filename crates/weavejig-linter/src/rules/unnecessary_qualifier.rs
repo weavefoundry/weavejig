@@ -108,10 +108,7 @@ fn has_members(node: &SyntaxNode) -> bool {
 /// Whether `ty` declares a method called `name`; an enum declares `values`
 /// without saying so. (It declares `valueOf` too, which PMD lets be.)
 fn declares_method(ty: &SyntaxNode, name: &str) -> bool {
-    ty.kind() == ENUM_DECL && name == "values"
-        || ast::members(ty)
-            .iter()
-            .any(|member| member.kind() == METHOD_DECL && ast::name_text(member) == name)
+    ty.kind() == ENUM_DECL && name == "values" || ast::names(&ast::root(ty)).has_method(ty, name)
 }
 
 /// The libraries PMD is built with, whose classes it knows as it knows

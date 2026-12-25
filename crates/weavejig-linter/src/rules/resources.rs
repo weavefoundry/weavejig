@@ -171,7 +171,7 @@ impl Checker<'_, '_> {
                 || types.is_class(&on, class)
                 || types.is_class(&on, &for_http)
                 || ast::receiver(call).is_none()
-                    && ast::imports(self.ctx.root).iter().any(|(_, import)| {
+                    && ast::names(self.ctx.root).imports.iter().any(|import| {
                         import.is_static
                             && import.name == if import.is_wildcard { class } else { &imported }
                     })

@@ -43,9 +43,9 @@ Early development, with no release yet. Scores are from `cargo xtask score --set
 
 | Part | Where it stands |
 |---|---|
-| Parser | Java 25. Agrees with `javac` on every file, and on all but 9 of 29,418 files after one token of each is dropped, doubled or replaced. |
-| Formatter | All but 11 of 29,361 files come out identical to google-java-format 2.0.0, and all but 23 after their whitespace is scrambled. Documentation comments in Markdown (`///`) are formatted too. |
-| Linter | Over 480 [rules](docs/rules.md), which mirror 223 of Checkstyle's 241 checks and 268 of PMD's 300 rules and take the same options. |
+| Parser | Java 25. Agrees with `javac` on all 29,419 files, and on all but 9 after one token of each is dropped, doubled or replaced. |
+| Formatter | All but 2 of 29,361 files come out identical to google-java-format 2.0.0, and the same after their whitespace is scrambled. Documentation comments in Markdown (`///`) are formatted too. |
+| Linter | Over 520 [rules](docs/rules.md), which mirror 236 of Checkstyle's 241 checks and 293 of PMD's 300 rules and take the same options. 99.99% of diagnostics match Checkstyle's, and 99.7% match PMD's. |
 | Command line | `check`, `format`, `rules`, `migrate`, and a language server; text, JSON, SARIF, GitHub and Checkstyle XML output. |
 
 ## Usage

@@ -227,3 +227,83 @@ t(switch (count) { case 1 -> 2; default -> { yield 3L; } });
         ]
     );
 }
+
+/// Asserts that every expression of a file has the same type whether the
+/// first or the last is asked for first.
+fn assert_any_order(name: &str, text: &str) {
+    let root = parse(text).syntax();
+    let exprs: Vec<SyntaxNode> = root
+        .descendants()
+        .filter(|node| {
+            matches!(
+                node.kind(),
+                METHOD_CALL
+                    | NEW_EXPR
+                    | NAME_EXPR
+                    | FIELD_ACCESS
+                    | BINARY_EXPR
+                    | CONDITIONAL_EXPR
+                    | SWITCH_EXPR
+                    | CAST_EXPR
+                    | LAMBDA_EXPR
+            )
+        })
+        .collect();
+    let ask = |expr: &SyntaxNode, types: &Types| {
+        let call = types.resolve(expr, true).map(|call| call.declared);
+        format!("{:?} {call:?}", types.of(expr))
+    };
+    let forwards = Types::new(&root);
+    let forwards: Vec<String> = exprs.iter().map(|expr| ask(expr, &forwards)).collect();
+    let backwards = Types::new(&root);
+    for (expr, first) in exprs.iter().zip(&forwards).rev() {
+        assert_eq!(&ask(expr, &backwards), first, "{name}: {expr}");
+    }
+}
+
+/// Rules ask for types in whatever order they come to them, so the answers
+/// must not depend on what was asked before.
+#[test]
+fn types_do_not_depend_on_the_order_of_questions() {
+    assert_any_order(
+        "lambdas",
+        "\
+import java.util.*;
+import java.util.stream.*;
+
+class Tasks {
+  record Task(long next, List<String> names) {}
+  final PriorityQueue<Task> tasks = new PriorityQueue<>(Comparator.comparing(t -> t.next()));
+  Map<Long, List<String>> m(List<Task> all) {
+    var byName = all.stream().collect(Collectors.groupingBy(t -> t.names().get(0)));
+    byName.forEach((name, some) -> some.forEach(t -> System.out.println(name + t.next())));
+    return all.stream()
+        .flatMap(t -> t.names().stream().map(name -> new AbstractMap.SimpleEntry<>(t.next(), name)))
+        .collect(Collectors.toMap(e -> e.getKey(), e -> new ArrayList<>(List.of(e.getValue())), (a, b) -> a));
+  }
+}
+",
+    );
+    let smoke = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/smoke");
+    let mut dirs = vec![std::path::PathBuf::from(smoke)];
+    let mut files = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "java")
+            {
+                files.push(path);
+            }
+        }
+    }
+    assert!(files.len() > 100);
+    files.sort();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_any_order(&file.display().to_string(), &text);
+    }
+}

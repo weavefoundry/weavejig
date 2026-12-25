@@ -87,12 +87,10 @@ pub(super) fn is_listed(written: &str, canonical: &[String], root: &SyntaxNode) 
     if written.contains('.') {
         return listed(written);
     }
-    let imported = ast::imports(root)
-        .into_iter()
-        .map(|(_, import)| import)
-        .find(|import| !import.is_static && import.simple_name() == Some(written));
+    let names = ast::names(root);
+    let imported = names.imported(written);
     match imported {
-        Some(import) => listed(&import.name),
+        Some(import) => listed(import),
         None => canonical.iter().any(|canonical| {
             let canonical = canonical.trim();
             canonical.rsplit('.').next().unwrap_or(canonical) == written

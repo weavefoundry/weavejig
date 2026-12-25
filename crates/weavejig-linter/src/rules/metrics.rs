@@ -1290,27 +1290,26 @@ fn coupled_classes(
         .iter()
         .filter_map(|pattern| regex::Regex::new(pattern).ok())
         .collect();
-    let imports = ast::imports(ctx.root);
+    let names = ast::names(ctx.root);
     // The full name of a class, where the file says it: as written, or
     // from its import.
     let full_name = |name: &str| -> String {
         if name.contains('.') {
             return name.to_string();
         }
-        imports
-            .iter()
-            .find(|(_, import)| !import.is_static && import.simple_name() == Some(name))
-            .map_or_else(
-                || name.to_string(),
-                |(_, import)| format!("{}.{name}", import.qualifier()),
-            )
+        names.imported(name).unwrap_or(name).to_string()
     };
     let own = ast::name_text(node);
     // The class's own name with the file's package before it is the class
     // itself as well, as Checkstyle has it.
     let own_in_package = format!("{}.{own}", ast::package_name(ctx.root));
     let mut classes = std::collections::BTreeSet::new();
+    // Most classes are named over and over.
+    let mut seen = std::collections::HashSet::new();
     let mut count = |name: String| {
+        if !seen.insert(name.clone()) {
+            return;
+        }
         let full = full_name(&name);
         let package = full.rsplit_once('.').map_or("", |(package, _)| package);
         let significant = !name.is_empty()

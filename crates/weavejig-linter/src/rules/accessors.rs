@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node};
 
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
 /// A private field or method that another class of the file uses.
 ///
@@ -102,7 +102,13 @@ fn used_elsewhere(ctx: &Context<'_>, constructors: bool) -> Vec<SyntaxNode> {
                 let found = is_candidate.then(|| types.resolve(node, true))??;
                 found.method.node
             }
-            NEW_EXPR if constructors => types.resolve(node, true)?.method.node,
+            NEW_EXPR if constructors => {
+                let ty = classes::type_name(&child_node(node, NAMED_TYPE)?);
+                if !names.contains(classes::simple_name(&ty)) {
+                    return None;
+                }
+                types.resolve(node, true)?.method.node
+            }
             _ => None,
         }
     };
