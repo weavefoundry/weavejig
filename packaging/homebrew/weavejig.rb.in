@@ -1,0 +1,45 @@
+# The weavejig formula of the weavefoundry/homebrew-tap tap. WeaveJig's release
+# workflow fills in packaging/homebrew/weavejig.rb.in and pushes the result to
+# the tap: edit that template, not the tap's copy.
+class Weavejig < Formula
+  desc "Fast, native linter and formatter for Java"
+  homepage "https://github.com/weavefoundry/weavejig"
+  version "@VERSION@"
+  license any_of: ["MIT", "Apache-2.0"]
+
+  on_macos do
+    on_arm do
+      url "https://github.com/weavefoundry/weavejig/releases/download/v@VERSION@/weavejig-aarch64-apple-darwin.tar.gz"
+      sha256 "@weavejig-aarch64-apple-darwin.tar.gz@"
+    end
+    on_intel do
+      url "https://github.com/weavefoundry/weavejig/releases/download/v@VERSION@/weavejig-x86_64-apple-darwin.tar.gz"
+      sha256 "@weavejig-x86_64-apple-darwin.tar.gz@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/weavefoundry/weavejig/releases/download/v@VERSION@/weavejig-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "@weavejig-aarch64-unknown-linux-musl.tar.gz@"
+    end
+    on_intel do
+      url "https://github.com/weavefoundry/weavejig/releases/download/v@VERSION@/weavejig-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "@weavejig-x86_64-unknown-linux-musl.tar.gz@"
+    end
+  end
+
+  def install
+    bin.install "weavejig"
+    # The notices of the libraries in the binary go with it.
+    doc.install "THIRD-PARTY-NOTICES.txt", "RUST-NOTICES.html"
+    generate_completions_from_executable(bin/"weavejig", "completions")
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/weavejig --version")
+    (testpath/"A.java").write "class A{int x;}\n"
+    system bin/"weavejig", "format", "A.java"
+    assert_equal "class A {\n  int x;\n}\n", (testpath/"A.java").read
+  end
+end

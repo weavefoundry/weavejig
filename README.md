@@ -39,7 +39,7 @@ And a third, takeover, for the codebases of the corpus that are checked with Che
 
 ## Status
 
-Early development, with no release yet. Scores are from `cargo xtask score --set dev`, over 15 codebases and about 29,400 files that are used during development.
+Early development. Scores are from `cargo xtask score --set dev`, over 15 codebases and about 29,400 files that are used during development.
 
 | Part | Where it stands |
 |---|---|
@@ -52,11 +52,23 @@ The 7 held-out codebases, about 9,700 files, score nearly the same: 9,734 of 9,7
 
 On four cores, Kafka's 6,156 files take 1.7 seconds to check with the default rules, 20 with all of them, and 5.5 to format.
 
-## Usage
+## Installation
+
+With [Homebrew](https://brew.sh), on macOS and Linux:
 
 ```bash
-cargo install --path crates/weavejig
+brew install weavefoundry/tap/weavejig
 ```
+
+Or download the binary for Linux, macOS or Windows from the [latest release](https://github.com/weavefoundry/weavejig/releases/latest).
+
+With Rust, from source:
+
+```bash
+cargo install --locked --git https://github.com/weavefoundry/weavejig weavejig
+```
+
+## Usage
 
 ```bash
 weavejig check                      # lint the current directory
@@ -103,14 +115,18 @@ vim.lsp.enable("weavejig")
 
 For [pre-commit](https://pre-commit.com), with `weavejig` on the `PATH`:
 
+<!-- x-release-please-start-version -->
+
 ```yaml
 repos:
   - repo: https://github.com/weavefoundry/weavejig
-    rev: main # better a tag or a commit
+    rev: v0.1.0
     hooks:
       - id: weavejig-format
       - id: weavejig-check
 ```
+
+<!-- x-release-please-end -->
 
 On GitHub Actions, `weavejig check --output-format github` puts each problem on the line of the pull request it is about.
 

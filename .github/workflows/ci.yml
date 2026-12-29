@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main may be in the middle of a release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -92,3 +93,13 @@ jobs:
       # not pass or fail the build.
       - name: Score the smoke corpus
         run: cargo xtask score --show 50
+
+  release:
+    name: Release
+    needs: [test, msrv, robustness, score]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/release.yml
+    secrets: inherit

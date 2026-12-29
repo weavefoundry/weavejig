@@ -1,10 +1,12 @@
 name: Release
 
-# Pushing a tag such as `v0.1.0` builds the binaries and drafts a release
-# with them. Publishing the draft is left to a person.
+# Called by ci.yml once every check has passed on main. release-please keeps a
+# pull request open with the next version and changelog. Merging it tags the
+# release and drafts it, and the jobs below build the binaries, attach them,
+# publish the draft and update the Homebrew tap. Every other push to main only
+# opens or updates that pull request.
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
 
 permissions:
   contents: read
@@ -13,22 +15,85 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  release-please:
+    name: Release Please
+    if: github.repository == 'weavefoundry/weavejig'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # release-please looks at main as it is now. If that is no longer the
+      # commit that was tested, the run for the newer one does the release.
+      - name: Check that main is still the tested commit
+        id: current
+        run: |
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main has moved on to $head, whose own CI run does the release."
+          fi
+      # GitHub starts no workflows for what GITHUB_TOKEN does, so CI would not
+      # run on the release pull request. RELEASE_TOKEN is an organization
+      # secret that may write contents and pull requests here.
+      - name: Update the release pull request, or tag a merged one
+        if: steps.current.outputs.ready == 'true'
+        id: please
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main
+      # When all jobs of a release's run are run again, release-please has
+      # nothing left to do, but the draft may still need its binaries.
+      - name: Select the tag to release
+        if: steps.current.outputs.ready == 'true'
+        id: target
+        env:
+          CREATED_TAG: ${{ steps.please.outputs.tag_name }}
+        run: |
+          tag=$CREATED_TAG
+          if [ -z "$tag" ]; then
+            tag=$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" \
+              --jq '.[] | select(.object.sha == env.GITHUB_SHA) | .ref | ltrimstr("refs/tags/")')
+            if [ -n "$tag" ] && [ "$(gh release view "$tag" --json isDraft --jq .isDraft)" != true ]; then
+              tag=
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build (${{ matrix.target }})
+    needs: release-please
+    if: needs.release-please.outputs.tag != ''
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       matrix:
+        # The macOS runner is arm64, and does not run the x86_64 binary.
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { os: macos-latest, target: x86_64-apple-darwin }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, native: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, native: true }
+          - { os: macos-latest, target: x86_64-apple-darwin, native: false }
+          - { os: macos-latest, target: aarch64-apple-darwin, native: true }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, native: true }
     defaults:
       run:
         shell: bash
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
@@ -36,16 +101,19 @@ jobs:
       - name: Install musl
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Check that the tag is the version
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 |
-            python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "weavejig"))')
-          test "v$version" = "$GITHUB_REF_NAME"
       - name: Build
         run: cargo build --release --locked --package weavejig --target ${{ matrix.target }}
+      - name: Check that the binary runs and has the tag's version
+        if: matrix.native
+        run: |
+          version=$(target/${{ matrix.target }}/release/weavejig --version)
+          echo "$version"
+          test "$version" = "weavejig ${TAG#v}"
+      # The names are without the version, so that
+      # releases/latest/download/<name> is always the newest release's.
       - name: Pack
         run: |
-          name=weavejig-$GITHUB_REF_NAME-${{ matrix.target }}
+          name=weavejig-${{ matrix.target }}
           mkdir "$name"
           cp README.md LICENSE-APACHE LICENSE-MIT "$name"
           cargo xtask notices --target ${{ matrix.target }} "$name"
@@ -63,21 +131,89 @@ jobs:
             weavejig-*.tar.gz
             weavejig-*.zip
           if-no-files-found: error
+          overwrite: true
 
-  draft:
-    name: Draft the release
-    needs: build
+  publish:
+    name: Publish
+    needs: [release-please, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v8
         with:
+          path: dist
           merge-multiple: true
-      - name: Checksums
-        run: sha256sum weavejig-* > SHA256SUMS
-      - name: Draft
+      - name: Checksums and the Homebrew formula
+        working-directory: dist
+        run: |
+          sha256sum weavejig-* | tee SHA256SUMS
+          sed "s/@VERSION@/${TAG#v}/g" ../packaging/homebrew/weavejig.rb.in > weavejig.rb
+          while read -r sum file; do
+            sed -i "s/@$file@/$sum/" weavejig.rb
+          done < SHA256SUMS
+          if grep -n @ weavejig.rb; then
+            echo "::error::The formula has placeholders that nothing filled in."
+            exit 1
+          fi
+      - name: Attach them to the draft
+        run: gh release upload "$TAG" dist/weavejig-* dist/SHA256SUMS dist/weavejig.rb --clobber
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false --latest
+
+  homebrew:
+    name: Homebrew tap
+    needs: [release-please, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag }}
+    steps:
+      # GITHUB_TOKEN cannot write to another repository. HOMEBREW_TAP_TOKEN is
+      # an organization secret that may push to weavefoundry/homebrew-tap.
+      - name: Push the formula
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes weavejig-* SHA256SUMS
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          # Running an old release's job again must not downgrade the formula.
+          latest=$(gh release view --json tagName --jq .tagName)
+          if [ "$latest" != "$TAG" ]; then
+            echo "::notice::$TAG is not the latest release, $latest is: the tap keeps its formula."
+            exit 0
+          fi
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set: copy weavejig.rb from the $TAG release to Formula/weavejig.rb in weavefoundry/homebrew-tap."
+            exit 0
+          fi
+          git clone "https://x-access-token:$TAP_TOKEN@github.com/weavefoundry/homebrew-tap.git" tap
+          cd tap
+          gh release download "$TAG" --pattern weavejig.rb --dir Formula --clobber
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/weavejig.rb
+          if git diff --cached --quiet; then
+            echo "The formula is up to date."
+            exit 0
+          fi
+          git commit -m "weavejig ${TAG#v}"
+          # The tap has every WeaveFoundry project's formula. A push that lost
+          # a race with another project's release goes on top of it.
+          for attempt in 1 2 3 4 5; do
+            if git push origin main; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+            git pull --rebase origin main
+          done
+          echo "::error::Could not push the formula to weavefoundry/homebrew-tap."
+          exit 1
