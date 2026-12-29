@@ -1,5 +1,7 @@
 //! The difference between two versions of a file, as edits of the first.
 
+use std::collections::HashMap;
+
 use similar::{DiffTag, TextDiff};
 use weavejig_linter::Edit;
 use weavejig_syntax::{TextRange, TextSize};
@@ -80,6 +82,47 @@ fn pairs(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     pairs
 }
 
+/// Lines without their whitespace, each with the hunks it is in, in order.
+/// Lines of nothing but punctuation, such as `}`, are left out: they are
+/// everywhere.
+type LinesOfHunks = HashMap<String, Vec<usize>>;
+
+fn visible_lines(text: &str) -> impl Iterator<Item = String> {
+    text.lines()
+        .filter(|line| line.contains(char::is_alphanumeric))
+        .map(|line| line.split_whitespace().collect())
+}
+
+/// How many of `hunks`, from the one at `start`, it takes for each line that
+/// is gone in one of them to be there again if it is in a later one, and the
+/// other way around.
+fn move_length(
+    hunks: &[Hunk],
+    start: usize,
+    (old, gone): (&str, &LinesOfHunks),
+    (new, added): (&str, &LinesOfHunks),
+) -> usize {
+    let mut end = start + 1;
+    let mut at = start;
+    while at < end {
+        let next = |line: String, others: &LinesOfHunks| {
+            let others = others.get(&line)?;
+            others
+                .get(others.partition_point(|other| *other < at))
+                .copied()
+        };
+        let hunk = &hunks[at];
+        let added = visible_lines(&old[hunk.old.clone()]).filter_map(|line| next(line, added));
+        let gone = visible_lines(&new[hunk.new.clone()]).filter_map(|line| next(line, gone));
+        end = added
+            .chain(gone)
+            .map(|other| other + 1)
+            .fold(end, usize::max);
+        at += 1;
+    }
+    end - start
+}
+
 fn edit(hunk: &Hunk, new: &str) -> Edit {
     let offset = |offset: usize| TextSize::new(offset as u32);
     Edit::replace(
@@ -99,6 +142,15 @@ pub fn between(old: &str, new: &str) -> Vec<Edit> {
 /// neither.
 pub fn layout_edits(old: &str, new: &str, lines: &[(u32, u32)]) -> Vec<Edit> {
     let hunks = hunks(old, new);
+    let (mut gone, mut added) = (LinesOfHunks::new(), LinesOfHunks::new());
+    for (i, hunk) in hunks.iter().enumerate() {
+        for line in visible_lines(&old[hunk.old.clone()]) {
+            gone.entry(line).or_default().push(i);
+        }
+        for line in visible_lines(&new[hunk.new.clone()]) {
+            added.entry(line).or_default().push(i);
+        }
+    }
     let mut edits = Vec::new();
     let mut rest = &hunks[..];
     while !rest.is_empty() {
@@ -110,7 +162,10 @@ pub fn layout_edits(old: &str, new: &str, lines: &[(u32, u32)]) -> Vec<Edit> {
                     &new[first.new.start..last.new.end],
                 )
             })
-            .unwrap_or(1);
+            .unwrap_or_else(|| {
+                let start = hunks.len() - rest.len();
+                move_length(&hunks, start, (old, &gone), (new, &added))
+            });
         let (moved, after) = rest.split_at(together);
         rest = after;
         let touched = moved.iter().any(|hunk| {
@@ -187,5 +242,33 @@ mod tests {
             "{imports}"
         );
         assert!(imports.ends_with("\nint x;\n\n\n\nint y;}\n"), "{imports}");
+    }
+
+    #[test]
+    fn what_moves_far_is_not_lost() {
+        let import = |i: usize| format!("import a.A{i:02};\n");
+        let swapped: String = (0..18)
+            .map(|i| import(2 * i + 1) + &import(2 * i))
+            .collect();
+        let sorted: String = (0..36).map(import).collect();
+        let old = format!("import z.Z;\n{swapped}\nclass A {{\nint x;\n}}\n");
+        let new = format!("{sorted}import z.Z;\n\nclass A {{\n  int x;\n}}\n");
+        assert!(hunks(&old, &new).len() > MOST_IN_A_MOVE);
+        let on = |line: u32| apply(&old, &layout_edits(&old, &new, &[(line, line)]));
+        assert_eq!(on(1), new.replace("  int x", "int x"));
+        assert_eq!(on(40), old.replace("int x", "  int x"));
+        // Something else that goes for good does not change that.
+        let old = old.replace("import a.A21;\n", "import a.A21;\nimport b.Unused;\n");
+        let on = |line: u32| apply(&old, &layout_edits(&old, &new, &[(line, line)]));
+        assert_eq!(on(1), new.replace("  int x", "int x"));
+        assert_eq!(on(41), old.replace("int x", "  int x"));
+    }
+
+    #[test]
+    fn what_goes_for_good_goes_alone() {
+        let old = "import b.Unused;\nclass A {\nint x;\nint y;\n}\n";
+        let new = "class A {\n  int x;\n  int y;\n}\n";
+        let edits = layout_edits(old, new, &[(1, 1)]);
+        assert_eq!(apply(old, &edits), "class A {\nint x;\nint y;\n}\n");
     }
 }
