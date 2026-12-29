@@ -2,7 +2,7 @@
 
 - **Commits:** one-line [Conventional Commits](https://www.conventionalcommits.org/), with no scope and under 60 characters (e.g. `feat: add one-statement-per-line rule`).
 - **Branches:** the same format, with `/` after the type (e.g. `feat/add-one-statement-per-line-rule`).
-- **PR titles:** the same format as commits, since PRs are typically squash merged using the title as the commit message.
+- **PR titles:** the same format as commits, since PRs are squash merged using the title as the commit message. CI checks it, because the types decide the [next version](#releases).
 
 Contributions are licensed as WeaveJig is, under [MIT or Apache-2.0](README.md#license).
 
@@ -70,4 +70,9 @@ A release passes on the license notices of the libraries in the binary, which `c
 
 ## Releases
 
-Set `version` in the root `Cargo.toml`, merge that, and push a tag `v` followed by the version. The release workflow then builds the binaries for Linux, macOS and Windows and drafts a release with them, for a maintainer to look over and publish.
+[release-please](https://github.com/googleapis/release-please) does the releases, from the commits on `main`. Once CI has passed there, it opens or updates a pull request with the next version and its part of `CHANGELOG.md`. Merging that pull request is the release: when CI has passed on the merge, the release workflow tags it, builds the binaries for Linux, macOS and Windows, publishes them as a GitHub release, and pushes the formula to [weavefoundry/homebrew-tap](https://github.com/weavefoundry/homebrew-tap).
+
+- **Version:** before 1.0, `feat` and anything breaking (`!`) raise the minor version, and `fix`, `perf` and `revert` the patch version. Other types make no release on their own, and are not in the changelog.
+- **By hand:** change neither the version nor `CHANGELOG.md`. The formula is made from `packaging/homebrew/weavejig.rb.in`.
+- **If a release stops partway:** run the failed jobs again. Until everything is built, the release is a draft that only maintainers see.
+- **Secrets:** both are the organization's. `RELEASE_TOKEN` writes contents and pull requests here; with GitHub's own token instead, CI would not run on the release pull request. `HOMEBREW_TAP_TOKEN` pushes to the tap; without it, the workflow only warns, and the formula has to be copied from the release.
