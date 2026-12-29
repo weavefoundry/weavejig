@@ -39,8 +39,9 @@ fn probe(java: PathBuf) -> Option<Jdk> {
 }
 
 /// Every JDK that can be found, in order of preference: `WEAVEJIG_JAVA_HOME`,
-/// `JAVA_HOME`, `java` on the `PATH`, and on macOS whatever
-/// `/usr/libexec/java_home` knows about.
+/// `JAVA_HOME`, `java` on the `PATH`, and then what is installed where the
+/// system keeps JDKs: what `/usr/libexec/java_home` knows about on macOS,
+/// `/usr/lib/jvm` on Linux.
 fn candidates() -> Vec<Jdk> {
     let mut paths = Vec::new();
     for variable in ["WEAVEJIG_JAVA_HOME", "JAVA_HOME"] {
@@ -59,6 +60,11 @@ fn candidates() -> Vec<Jdk> {
                 paths.push(PathBuf::from(home).join("bin").join("java"));
             }
         }
+    }
+    if let Ok(homes) = std::fs::read_dir("/usr/lib/jvm") {
+        let mut homes: Vec<PathBuf> = homes.flatten().map(|entry| entry.path()).collect();
+        homes.sort();
+        paths.extend(homes.into_iter().map(|home| home.join("bin").join("java")));
     }
     paths.into_iter().filter_map(probe).collect()
 }

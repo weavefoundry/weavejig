@@ -1,9 +1,10 @@
 //! Rules about how a class is put together: its constructors, its fields,
 //! what it leaves abstract and what it locks.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::Type;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
 /// Where a diagnostic about a declaration goes: its name.
@@ -83,10 +84,11 @@ impl Rule for CallSuperInConstructor {
         &CALL_SUPER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONSTRUCTOR_DECL {
-            return;
-        }
         let extends = ast::owner(node).is_some_and(|class| {
             class.kind() == CLASS_DECL && child_node(&class, EXTENDS_CLAUSE).is_some()
         });
@@ -118,10 +120,11 @@ impl Rule for AvoidFieldNameMatchingMethodName {
         &FIELD_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(owner) = ast::owner(node) else {
             return;
         };
@@ -160,6 +163,10 @@ impl Rule for AvoidSynchronizedStatement {
         &SYNC_STMT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[SYNCHRONIZED_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == SYNCHRONIZED_STMT {
             out.push(Diagnostic::new(
@@ -188,8 +195,12 @@ impl Rule for AvoidSynchronizedAtMethodLevel {
         &SYNC_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == METHOD_DECL && ast::has_modifier(node, SYNCHRONIZED_KW) {
+        if ast::has_modifier(node, SYNCHRONIZED_KW) {
             out.push(Diagnostic::new(
                 &SYNC_METHOD_META,
                 name_range(node),
@@ -217,8 +228,12 @@ impl Rule for AvoidUsingVolatile {
         &VOLATILE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == FIELD_DECL && ast::has_modifier(node, VOLATILE_KW) {
+        if ast::has_modifier(node, VOLATILE_KW) {
             out.push(Diagnostic::new(
                 &VOLATILE_META,
                 declarators(node)
@@ -281,9 +296,12 @@ impl Rule for EmptyMethodInAbstractClassShouldBeAbstract {
         &EMPTY_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::has_modifier(node, ABSTRACT_KW)
+        if ast::has_modifier(node, ABSTRACT_KW)
             || ast::has_modifier(node, FINAL_KW)
             || !ast::owner(node).is_some_and(|owner| is_abstract_class(&owner))
         {
@@ -316,6 +334,10 @@ static NO_ABSTRACT_METHOD_META: RuleMeta = RuleMeta::new(
 impl Rule for AbstractClassWithoutAbstractMethod {
     fn meta(&self) -> &'static RuleMeta {
         &NO_ABSTRACT_METHOD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -356,6 +378,10 @@ static NO_METHOD_META: RuleMeta = RuleMeta::new(
 impl Rule for AbstractClassWithoutAnyMethod {
     fn meta(&self) -> &'static RuleMeta {
         &NO_METHOD_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -413,20 +439,15 @@ const JAVA_LANG: [&str; 14] = [
 /// the file (which is returned), one imported by name, or one of the JDK's
 /// that the file can see.
 fn known_type(root: &SyntaxNode, name: &str) -> (bool, Vec<SyntaxNode>) {
-    let declared: Vec<SyntaxNode> = root
-        .descendants()
-        .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == name)
-        .collect();
+    let names = ast::names(root);
+    let declared = names.types(name);
     if !declared.is_empty() {
-        return (true, declared);
+        return (true, declared.to_vec());
     }
-    let imports = ast::imports(root);
-    let imported = imports
-        .iter()
-        .any(|(_, import)| !import.is_static && import.simple_name() == Some(name));
+    let imported = names.imported(name).is_some();
     let from_jdk = JAVA_LANG.contains(&name)
         || (name.starts_with(|c: char| c.is_ascii_uppercase())
-            && imports.iter().any(|(_, import)| {
+            && names.imports.iter().any(|import| {
                 !import.is_static
                     && import.is_wildcard
                     && (import.name.starts_with("java.") || import.name.starts_with("javax."))
@@ -457,9 +478,10 @@ fn is_static_name(site: &SyntaxNode, name: &str) -> bool {
     });
     let root = site.ancestors().last().unwrap_or_else(|| site.clone());
     in_enum
-        || ast::imports(&root)
+        || ast::names(&root)
+            .imports
             .iter()
-            .any(|(_, import)| import.is_static && import.simple_name() == Some(name))
+            .any(|import| import.is_static && import.simple_name() == Some(name))
 }
 
 /// Whether `expr` is a chain of names that starts at a type the file knows:
@@ -551,9 +573,12 @@ impl Rule for FinalFieldCouldBeStatic {
         &FINAL_STATIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL
-            || !ast::has_modifier(node, FINAL_KW)
+        if !ast::has_modifier(node, FINAL_KW)
             || ast::has_modifier(node, STATIC_KW)
             || ast::owner(node).is_none_or(|owner| ast::is_interface(&owner))
         {
@@ -619,10 +644,11 @@ impl Rule for UnnecessaryConstructor {
         &UNNECESSARY_CONSTRUCTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CONSTRUCTOR_DECL {
-            return;
-        }
         let Some(owner) = ast::owner(node) else {
             return;
         };
@@ -641,7 +667,7 @@ impl Rule for UnnecessaryConstructor {
             || child_node(node, THROWS_CLAUSE).is_some()
             || has_listed_annotation(node, ctx.options.list("ignored-annotations"))
             // A documented constructor is there to carry its documentation.
-            || ast::javadoc(node).is_some()
+            || ast::is_documented(node)
         {
             return;
         }
@@ -705,11 +731,14 @@ impl Rule for MissingStaticMethodInNonInstantiatableClass {
         &UNUSABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL
-            || !node
-                .parent()
-                .is_some_and(|parent| parent.kind() == COMPILATION_UNIT)
+        if !node
+            .parent()
+            .is_some_and(|parent| parent.kind() == COMPILATION_UNIT)
         {
             return;
         }
@@ -780,10 +809,11 @@ impl Rule for AvoidStringBufferField {
         &STRING_BUFFER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(ty) = ast::declared_type(node).filter(|ty| ty.kind() == NAMED_TYPE) else {
             return;
         };
@@ -820,10 +850,11 @@ impl Rule for AvoidMessageDigestField {
         &MESSAGE_DIGEST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let is_digest = ast::declared_type(node).is_some_and(|ty| {
             ty.kind() == NAMED_TYPE && classes::type_refers_to(&ty, "java.security.MessageDigest")
         });
@@ -852,10 +883,11 @@ impl Rule for AvoidFieldNameMatchingTypeName {
         &FIELD_TYPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(owner) =
             ast::owner(node).filter(|owner| matches!(owner.kind(), CLASS_DECL | INTERFACE_DECL))
         else {
@@ -904,11 +936,12 @@ impl Rule for NonStaticInitializer {
         &INITIALIZER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INITIALIZER_BLOCK]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == INITIALIZER_BLOCK
-            && !is_static_initializer(node)
-            && !in_anonymous_class(node)
-        {
+        if !is_static_initializer(node) && !in_anonymous_class(node) {
             out.push(Diagnostic::new(
                 &INITIALIZER_META,
                 name_range(node),
@@ -935,10 +968,11 @@ impl Rule for DoubleBraceInitialization {
         &DOUBLE_BRACE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != NEW_EXPR {
-            return;
-        }
         let members = ast::members(node);
         if let [only] = members.as_slice()
             && only.kind() == INITIALIZER_BLOCK
@@ -976,10 +1010,11 @@ impl Rule for ConstantsInInterface {
         &CONSTANTS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL {
-            return;
-        }
         let Some(owner) = ast::owner(node).filter(|owner| owner.kind() == INTERFACE_DECL) else {
             return;
         };
@@ -1014,6 +1049,19 @@ static PROTECTED_META: RuleMeta = RuleMeta::new(
 impl Rule for ProtectedMemberInFinalClass {
     fn meta(&self) -> &'static RuleMeta {
         &PROTECTED_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1059,8 +1107,12 @@ impl Rule for FinalParameterInAbstractMethod {
         &FINAL_PARAMETER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::body(node).is_some() {
+        if ast::body(node).is_some() {
             return;
         }
         let finals: Vec<String> = ast::params(node)
@@ -1101,10 +1153,11 @@ impl Rule for SingleMethodSingleton {
         &SINGLE_METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            return;
-        }
         let count = members_of(node, METHOD_DECL)
             .iter()
             .filter(|method| ast::name_text(method) == GET_INSTANCE)
@@ -1191,8 +1244,12 @@ impl Rule for SingletonClassReturningNewInstance {
         &NEW_INSTANCE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || ast::name_text(node) != GET_INSTANCE {
+        if ast::name_text(node) != GET_INSTANCE {
             return;
         }
         let fresh = own_code(node).any(|statement| {
@@ -1268,10 +1325,11 @@ impl Rule for NonThreadSafeSingleton {
         &THREAD_SAFE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[IF_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != IF_STMT {
-            return;
-        }
         let Some(method) = node
             .ancestors()
             .find(|ancestor| {
@@ -1367,6 +1425,10 @@ impl Rule for AtLeastOneConstructor {
         &ONE_CONSTRUCTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // A static class is skipped, and so is a class nested in an
         // interface, which is static without saying so.
@@ -1434,10 +1496,11 @@ impl Rule for FieldDeclarationsShouldBeAtStartOfClass {
         &FIELDS_FIRST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         let mut seen_other = false;
         for member in node.children() {
             match member.kind() {
@@ -1492,9 +1555,12 @@ impl Rule for MutableStaticState {
         &MUTABLE_STATIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == FIELD_DECL
-            && ast::has_modifier(node, STATIC_KW)
+        if ast::has_modifier(node, STATIC_KW)
             && !ast::has_modifier(node, FINAL_KW)
             && !ast::has_modifier(node, PRIVATE_KW)
             && !ast::owner(node).is_some_and(|owner| ast::is_interface(&owner))
@@ -1522,201 +1588,21 @@ static PUBLIC_MEMBER_META: RuleMeta = RuleMeta::new(
 .pmd("design", "PublicMemberInNonPublicType")
 .opt_in();
 
-/// The methods every class inherits as public from `Object`, by name and
-/// number of parameters.
-const OBJECT_METHODS: [(&str, usize); 3] = [("toString", 0), ("hashCode", 0), ("equals", 1)];
-
-/// The names of the types a class body's owner extends or implements, as
-/// written, without type arguments.
-fn supertypes(owner: &SyntaxNode) -> Vec<String> {
-    match owner.kind() {
-        NEW_EXPR => classes::instantiated(owner)
-            .map(|ty| vec![classes::type_name(&ty)])
-            .unwrap_or_default(),
-        ENUM_CONSTANT => owner
-            .ancestors()
-            .find(|ancestor| ancestor.kind() == ENUM_DECL)
-            .map(|parent| vec![ast::name_text(&parent)])
-            .unwrap_or_default(),
-        _ => owner
-            .children()
-            .filter(|child| matches!(child.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
-            .flat_map(|clause| {
-                clause
-                    .children()
-                    .filter(|child| child.kind() == NAMED_TYPE)
-                    .map(|ty| classes::type_name(&ty))
-                    .collect::<Vec<_>>()
-            })
-            .collect(),
-    }
-}
-
-/// Methods of the JDK's most implemented types, which are public: the
-/// type's name, then each method's name and number of parameters.
-const JDK_METHODS: [(&str, &[(&str, usize)]); 14] = [
-    ("java.lang.Runnable", &[("run", 0)]),
-    ("java.lang.Thread", &[("run", 0)]),
-    ("java.util.concurrent.Callable", &[("call", 0)]),
-    ("java.util.Comparator", &[("compare", 2)]),
-    ("java.lang.Comparable", &[("compareTo", 1)]),
-    ("java.lang.Iterable", &[("iterator", 0)]),
-    (
-        "java.util.Iterator",
-        &[("hasNext", 0), ("next", 0), ("remove", 0)],
-    ),
-    ("java.io.Closeable", &[("close", 0)]),
-    ("java.lang.AutoCloseable", &[("close", 0)]),
-    (
-        "java.io.InputStream",
-        &[
-            ("read", 0),
-            ("read", 1),
-            ("read", 3),
-            ("close", 0),
-            ("available", 0),
-        ],
-    ),
-    (
-        "java.io.OutputStream",
-        &[("write", 1), ("write", 3), ("flush", 0), ("close", 0)],
-    ),
-    (
-        "java.io.Reader",
-        &[("read", 0), ("read", 1), ("read", 3), ("close", 0)],
-    ),
-    (
-        "java.io.Writer",
-        &[("write", 1), ("write", 3), ("flush", 0), ("close", 0)],
-    ),
-    ("java.util.function.Supplier", &[("get", 0)]),
-];
-
-/// Methods that are protected where a class PMD knows declares them, so
-/// that a public one of that shape in a subclass was made public there.
-const PROTECTED_METHODS: [(&str, &[(&str, usize)]); 5] = [
-    (
-        "java.lang.ClassLoader",
-        &[
-            ("findClass", 1),
-            ("loadClass", 2),
-            ("findResource", 1),
-            ("findResources", 1),
-        ],
-    ),
-    // It makes `findResource` and `findResources` public itself.
-    (
-        "java.net.URLClassLoader",
-        &[("findClass", 1), ("loadClass", 2)],
-    ),
-    ("java.lang.ThreadLocal", &[("initialValue", 0)]),
-    ("java.util.LinkedHashMap", &[("removeEldestEntry", 1)]),
-    (
-        "com.google.common.util.concurrent.AbstractFuture",
-        &[("set", 1), ("setException", 1), ("setFuture", 1)],
-    ),
-];
-
-/// Whether a table of methods has `name` with `arity` parameters for the
-/// class written as `written`, going by the file's imports.
-fn listed(
-    table: &[(&str, &[(&str, usize)])],
-    root: &SyntaxNode,
-    written: &str,
-    name: &str,
-    arity: usize,
-) -> bool {
-    table.iter().any(|(class, methods)| {
-        methods.contains(&(name, arity))
-            && (classes::refers_to(root, written, class)
-                // A name that nothing imports is of the file's own package.
-                || class.rsplit_once('.').is_some_and(|(package, simple)| {
-                    written == simple && ast::package_name(root) == package
-                }))
-    })
-}
-
-/// Whether the method `name` with `arity` parameters that a type body's
-/// owner inherits is public: `None` where neither the file nor the JDK's
-/// best-known types say.
-fn inherited_is_public(owner: &SyntaxNode, name: &str, arity: usize, depth: usize) -> Option<bool> {
-    if depth > 6 {
-        return None;
-    }
-    let root = owner.ancestors().last().unwrap_or_else(|| owner.clone());
-    let mut found = None;
-    for parent in supertypes(owner) {
-        let simple = classes::simple_name(&parent);
-        if listed(&JDK_METHODS, &root, &parent, name, arity) {
-            return Some(true);
-        }
-        if listed(&PROTECTED_METHODS, &root, &parent, name, arity) {
-            found = Some(false);
-        }
-        // A type of the same name as the owner is one from elsewhere.
-        for ty in root.descendants().filter(|node| {
-            node.kind().is_type_decl() && ast::name_text(node) == simple && node != owner
-        }) {
-            let implicit = ast::is_interface(&ty);
-            let declared = members_of(&ty, METHOD_DECL)
-                .into_iter()
-                .find(|method| {
-                    ast::name_text(method) == name
-                        && ast::params(method).len() == arity
-                        && !ast::has_modifier(method, STATIC_KW)
-                })
-                .map(|method| implicit || ast::has_modifier(&method, PUBLIC_KW));
-            let component = ty.kind() == RECORD_DECL
-                && arity == 0
-                && ast::params(&ty)
-                    .iter()
-                    .any(|component| ast::name_text(component) == name);
-            match declared
-                .or(component.then_some(true))
-                .or_else(|| inherited_is_public(&ty, name, arity, depth + 1))
-            {
-                Some(true) => return Some(true),
-                Some(false) => found = Some(false),
-                None => {}
-            }
-        }
-    }
-    found
-}
-
 /// Whether a method is known to override a public one, which leaves it no
-/// choice but to be public: it has the shape of a public method of
-/// `Object` or of a supertype the file shows, or, where the file does not
-/// show what it overrides, it is marked `@Override`.
+/// choice but to be public. Where the file does not show what a method
+/// marked `@Override` overrides, it is taken to be public.
 fn overrides_public(ctx: &Context<'_>, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
-    if ast::has_modifier(method, STATIC_KW) {
-        return false;
-    }
-    let name = ast::name_text(method);
-    let arity = ast::params(method).len();
-    // `equals(Point)` overloads `equals(Object)` rather than overriding it.
-    let overrides_object = name != "equals"
-        || ast::params(method).first().is_some_and(|param| {
-            ast::declared_type(param).is_some_and(|ty| {
-                matches!(ast::compact(&ty).as_str(), "Object" | "java.lang.Object")
-            })
-        });
-    if OBJECT_METHODS.contains(&(name.as_str(), arity)) && overrides_object {
+    let types = ctx.types();
+    let overridden = types.overridden(method);
+    if overridden.iter().any(|method| method.is_public) {
         return true;
     }
-    if let Some(public) = inherited_is_public(owner, &name, arity, 0) {
-        return public;
-    }
-    // `clone` and `finalize` are protected in `Object`: overriding those
-    // is a choice to widen them. No class of the JDK widens `finalize`.
-    let extends_jdk = || {
-        classes::superclass(owner).is_some_and(|parent| super::needless::is_jdk_class(ctx, &parent))
-    };
-    let protected_in_object = arity == 0
-        && matches!(name.as_str(), "clone" | "finalize")
-        && (child_node(owner, EXTENDS_CLAUSE).is_none() || (name == "finalize" && extends_jdk()))
-        && owner.kind() != NEW_EXPR;
-    ast::has_annotation(method, "Override") && !protected_in_object
+    // `clone` and `finalize` of `Object` may have been widened already by a
+    // supertype the file does not show.
+    let is_choice = overridden.first().is_some_and(|method| {
+        &*method.owner != "java.lang.Object" || types.is_known_throughout(&types.declared_by(owner))
+    });
+    ast::has_annotation(method, "Override") && !is_choice
 }
 
 /// Whether the type that owns a member can be seen from outside its
@@ -1741,6 +1627,18 @@ fn is_public_type(owner: &SyntaxNode) -> bool {
 impl Rule for PublicMemberInNonPublicType {
     fn meta(&self) -> &'static RuleMeta {
         &PUBLIC_MEMBER_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            ANNOTATION_TYPE_DECL,
+        ]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1882,6 +1780,19 @@ impl Rule for CommentDefaultAccessModifier {
         &DEFAULT_ACCESS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            FIELD_DECL,
+            METHOD_DECL,
+            CONSTRUCTOR_DECL,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let is_type = node.kind().is_type_decl();
         if !(is_type || matches!(node.kind(), FIELD_DECL | METHOD_DECL | CONSTRUCTOR_DECL))
@@ -2000,6 +1911,17 @@ impl Rule for TypeNameMismatch {
         &TYPE_NAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[
+            CLASS_DECL,
+            INTERFACE_DECL,
+            ENUM_DECL,
+            RECORD_DECL,
+            ANNOTATION_TYPE_DECL,
+            PACKAGE_DECL,
+        ]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == PACKAGE_DECL {
             check_package(node, ctx, out);
@@ -2026,6 +1948,73 @@ impl Rule for TypeNameMismatch {
                 name_range(node),
                 format!("top-level type `{name}` should be in a file called `{name}.java`"),
             ));
+        }
+    }
+}
+
+/// A class has the interfaces of its superclass and of its other
+/// interfaces anyway.
+pub(crate) struct UnnecessaryInterfaceDeclaration;
+
+static INTERFACE_META: RuleMeta = RuleMeta::new(
+    "unnecessary-interface-declaration",
+    "a class should not name an interface that another of its supertypes has",
+)
+.pmd("codestyle", "UnnecessaryInterfaceDeclaration")
+.opt_in();
+
+impl Rule for UnnecessaryInterfaceDeclaration {
+    fn meta(&self) -> &'static RuleMeta {
+        &INTERFACE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        let supertypes: Vec<(SyntaxNode, Type)> = node
+            .children()
+            .filter(|clause| matches!(clause.kind(), EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE))
+            .flat_map(|clause| clause.children().collect::<Vec<_>>())
+            .filter(|ty| ast::is_type(ty.kind()))
+            .map(|node| {
+                let ty = types.written(&node);
+                (node, ty)
+            })
+            .collect();
+        for (index, (written, interface)) in supertypes.iter().enumerate() {
+            let is_superclass = node.kind() == CLASS_DECL
+                && written
+                    .parent()
+                    .is_some_and(|clause| clause.kind() == EXTENDS_CLAUSE);
+            let Some(name) = interface.class_name() else {
+                continue;
+            };
+            // Being serializable is worth saying again.
+            if is_superclass || name == "java.io.Serializable" {
+                continue;
+            }
+            let provider = supertypes.iter().enumerate().find(|(other, (_, ty))| {
+                *other != index
+                    && ty.class_name() != Some(name)
+                    && types.as_super(ty, name).is_some_and(|provided| {
+                        // The raw interface is less than what is there.
+                        interface.args().is_empty() || provided == *interface
+                    })
+            });
+            if let Some((_, (provider, _))) = provider {
+                out.push(Diagnostic::new(
+                    &INTERFACE_META,
+                    written.text_range(),
+                    format!(
+                        "`{}` is already provided by `{}`",
+                        scope::type_text(written),
+                        scope::type_text(provider)
+                    ),
+                ));
+            }
         }
     }
 }

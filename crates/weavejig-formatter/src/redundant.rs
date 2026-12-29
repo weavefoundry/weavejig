@@ -2,6 +2,7 @@
 //!
 //! - the `;` of an empty statement in a block or under a `case`, and of an
 //!   empty declaration in a class body or between top-level declarations;
+//! - the `;` of an enum that has nothing else;
 //! - the `()` of an annotation that is given no values: `@Override()`;
 //! - the parentheses around a single lambda parameter without a type:
 //!   `(x) -> x`.
@@ -23,6 +24,15 @@ pub(crate) fn tokens(root: &SyntaxNode) -> Vec<TextRange> {
             }
             EMPTY_DECL if matches!(parent, Some(CLASS_BODY | COMPILATION_UNIT)) => {
                 ranges.extend(only_token(&node, SEMI));
+            }
+            // `enum E { ; }`: there are no constants to end.
+            CLASS_BODY if parent == Some(ENUM_DECL) => {
+                let mut body = significant_children(&node).skip(1);
+                if let Some(semi) = body.next().filter(|semi| semi.kind() == SEMI)
+                    && body.all(|rest| matches!(rest.kind(), EMPTY_DECL | R_BRACE))
+                {
+                    ranges.push(semi.text_range());
+                }
             }
             ANNOTATION_ARGS => ranges.extend(brackets(&node, 0)),
             LAMBDA_PARAMS if is_bare_name(&node) => ranges.extend(brackets(&node, 1)),
@@ -100,6 +110,9 @@ mod tests {
         // So does the `;` that ends an enum's constants.
         assert_eq!(removed("enum E { A,; }"), Vec::<String>::new());
         assert_eq!(removed("enum E { A;; int x; }"), [";@11"]);
+        assert_eq!(removed("enum E { ; }"), [";@9"]);
+        assert_eq!(removed("enum E { ;; }"), [";@9", ";@10"]);
+        assert_eq!(removed("enum E { ; int x; }"), Vec::<String>::new());
     }
 
     #[test]

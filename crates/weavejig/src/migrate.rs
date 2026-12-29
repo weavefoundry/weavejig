@@ -23,10 +23,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use crate::files;
 use anyhow::{Context, Result, bail};
 use roxmltree::{Document, Node, ParsingOptions};
+
 use weavejig_linter::{
-    CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_NEAR_RULES,
+    CHECKSTYLE_LAYOUT_CHECKS, CHECKSTYLE_OTHER_FILE_CHECKS, OptionDefault, PMD_KEYWORD_RULES,
     PMD_TYPE_RULES, Pattern, RuleMeta, all_rules, checkstyle_class_name, layout_token,
 };
 
@@ -72,10 +74,14 @@ struct Plan {
     /// Checks of files that are not Java.
     other_files: BTreeSet<String>,
     no_rule: BTreeSet<String>,
+    /// Checks that ask Checkstyle's own syntax tree.
+    tree_queries: BTreeSet<String>,
     /// The PMD rules converted so far, each with the options it was given.
     pmd: Vec<(String, Instance)>,
     /// Rules of PMD that cannot be had without the types of the program.
     needs_types: BTreeSet<String>,
+    /// Checks with custom messages that their rules cannot take over.
+    own_words: BTreeSet<String>,
     notes: Vec<String>,
     /// The severity the modules being converted have unless they say
     /// otherwise: that of the `Checker` or `TreeWalker` around them.
@@ -190,12 +196,11 @@ fn expanded(value: &str, known: &[(String, String)]) -> String {
 /// directory of the configuration file. A value that names another takes
 /// the property's `default`, if it has one.
 fn properties(module: Node<'_, '_>, path: &Path, plan: &mut Plan) -> Vec<(String, String)> {
-    let config_loc = path
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .display()
-        .to_string();
+    let config_loc = files::name(
+        path.parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    );
     let mut found = Vec::new();
     for property in module
         .children()
@@ -311,6 +316,9 @@ fn checkstyle_module(module: Node<'_, '_>, path: &Path, read: ReadFile<'_>, plan
         )),
         _ if CHECKSTYLE_OTHER_FILE_CHECKS.contains(&name.as_str()) => {
             plan.other_files.insert(name);
+        }
+        "DescendantToken" | "MatchXpath" => {
+            plan.tree_queries.insert(name);
         }
         _ => match rule_for_check(&name) {
             Some(meta) => check(module, meta, path, read, plan),
@@ -448,7 +456,12 @@ const ALIASES: [(&str, &str, &str); 3] = [
 
 /// Options that are regular expressions which Checkstyle requires to match
 /// the whole of a name, where WeaveJig looks for a match anywhere.
-const WHOLE_MATCH: [(&str, &str); 3] = [
+const WHOLE_MATCH: [(&str, &str); 5] = [
+    ("unused-private-field-checkstyle", "ignored-field-pattern"),
+    (
+        "variable-declaration-usage-distance",
+        "ignore-variable-pattern",
+    ),
     ("javadoc-variable", "ignore-name-pattern"),
     ("mutable-exception", "extended-class-name-format"),
     ("missing-javadoc-method", "ignore-method-names-regex"),
@@ -490,15 +503,21 @@ fn token_name(rule: &str, option: &str, token: &str) -> Option<&'static str> {
         ("atclause-order", "target", "ENUM_CONSTANT_DEF") => "enum-constant",
         ("atclause-order", "target", "ANNOTATION_FIELD_DEF") => "annotation-element",
         ("atclause-order", "target", "PACKAGE_DEF") => "package",
-        ("illegal-token-text", "tokens", "STRING_LITERAL") => "string-literal",
-        ("illegal-token-text", "tokens", "CHAR_LITERAL") => "char-literal",
-        ("illegal-token-text", "tokens", "TEXT_BLOCK_CONTENT") => "text-block",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "STRING_LITERAL") => "string-literal",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "CHAR_LITERAL") => "char-literal",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "TEXT_BLOCK_CONTENT") => "text-block",
         ("illegal-token-text", "tokens", "NUM_INT") => "int-literal",
         ("illegal-token-text", "tokens", "NUM_LONG") => "long-literal",
         ("illegal-token-text", "tokens", "NUM_FLOAT") => "float-literal",
         ("illegal-token-text", "tokens", "NUM_DOUBLE") => "double-literal",
-        ("illegal-token-text", "tokens", "IDENT") => "identifier",
-        ("illegal-token-text", "tokens", "COMMENT_CONTENT") => "comment",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "IDENT") => "identifier",
+        ("illegal-token-text" | "illegal-symbol", "tokens", "COMMENT_CONTENT") => "comment",
+        ("annotation-on-same-line", "tokens", "TYPECAST") => "cast",
+        ("annotation-on-same-line", "tokens", "IMPLEMENTS_CLAUSE") => "implements",
+        ("annotation-on-same-line", "tokens", "LITERAL_NEW") => "new",
+        ("annotation-on-same-line", "tokens", "DOT") => "qualified-name",
+        ("annotation-on-same-line", "tokens", "LITERAL_THROWS") => "throws",
+        ("annotation-on-same-line", "tokens", "TYPE_ARGUMENT") => "type-argument",
         ("cyclomatic-complexity", "tokens", "LITERAL_WHILE") => "while",
         ("cyclomatic-complexity", "tokens", "LITERAL_DO") => "do",
         ("cyclomatic-complexity", "tokens", "LITERAL_FOR") => "for",
@@ -867,15 +886,30 @@ fn check(
             // A header is given as a file, or in a line with `\n` written
             // out for its line breaks. Either way the rule has its text.
             "headerFile" if matches!(check.as_str(), "Header" | "RegexpHeader") => {
-                let beside = path.parent().map(|dir| dir.join(&value));
-                let text = read(Path::new(&value)).or_else(|| beside.and_then(|path| read(&path)));
-                let Some(text) = text else {
+                let Some(text) = header_file(&value, path, read) else {
                     plan.note(format!(
                         "the header file `{value}` of `{check}` could not be read; the check was left out"
                     ));
                     return;
                 };
-                instance.push(("header", Value::Str(text.replace("\r\n", "\n"))));
+                instance.push(("header", Value::Str(text)));
+                continue;
+            }
+            // Checkstyle comes with a header that any file starts with.
+            "headerFiles" if value.ends_with("/checkstyle/any.header") => return,
+            "headerFiles" if check == "MultiFileRegexpHeader" => {
+                let mut headers = Vec::new();
+                for file in value.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                    let Some(text) = header_file(file, path, read) else {
+                        // Files that match this one would be reported.
+                        plan.note(format!(
+                            "the header file `{file}` of `{check}` could not be read; the check was left out"
+                        ));
+                        return;
+                    };
+                    headers.push(text);
+                }
+                instance.push(("headers", Value::List(headers)));
                 continue;
             }
             "header" if matches!(check.as_str(), "Header" | "RegexpHeader") => {
@@ -956,6 +990,7 @@ fn check(
                 // Names that Checkstyle writes as constants.
                 ("javadoc-content-location", "location")
                 | ("newline-at-end-of-file", "line-separator")
+                | ("line-ending", "line-ending")
                 | (_, "option")
                 | (
                     "annotation-use-style",
@@ -1042,10 +1077,9 @@ fn check(
         [message] if !own_message && !message.contains('{') => {
             instance.push(("message", Value::Str((*message).to_string())));
         }
-        _ => plan.note(format!(
-            "the custom messages of `{check}` were not converted: `{}` reports in its own words",
-            meta.id
-        )),
+        _ => {
+            plan.own_words.insert(check.to_string());
+        }
     }
     if let Some(id) = &id {
         instance.push(("id", Value::Str(id.clone())));
@@ -1059,6 +1093,13 @@ fn check(
     if let Some(id) = id {
         plan.ids.push((id, meta.id));
     }
+}
+
+/// The text of a file with a header, which is named as from the working
+/// directory or from the directory of the configuration at `path`.
+fn header_file(file: &str, path: &Path, read: ReadFile<'_>) -> Option<String> {
+    let text = read(Path::new(file)).or_else(|| read(&path.parent()?.join(file)))?;
+    Some(text.replace("\r\n", "\n"))
 }
 
 /// Reads the suppressions file a `SuppressionFilter` names.
@@ -1197,12 +1238,23 @@ fn pmd_ruleset(ruleset: Node<'_, '_>, plan: &mut Plan) {
     }
 }
 
-/// PMD rules under the names they had before PMD 7 renamed them, and the
-/// name each has now.
-const PMD_RENAMED: [(&str, &str); 12] = [
+/// PMD rules under the names they had before PMD renamed them, most in
+/// PMD 7, and the name each has now.
+const PMD_RENAMED: [(&str, &str); 18] = [
+    ("BadComparison", "ComparisonWithNaN"),
     (
         "DefaultLabelNotLastInSwitchStmt",
         "DefaultLabelNotLastInSwitch",
+    ),
+    ("DoNotCallSystemExit", "DoNotTerminateVM"),
+    ("InvalidSlf4jMessageFormat", "InvalidLogMessageFormat"),
+    (
+        "JUnit4TestShouldUseAfterAnnotation",
+        "UnitTestShouldUseAfterAnnotation",
+    ),
+    (
+        "JUnit4TestShouldUseBeforeAnnotation",
+        "UnitTestShouldUseBeforeAnnotation",
     ),
     (
         "JUnit4TestShouldUseTestAnnotation",
@@ -1235,6 +1287,10 @@ const PMD_RENAMED: [(&str, &str); 12] = [
         "TooFewBranchesForSwitch",
     ),
     ("UnnecessaryLocalBeforeReturn", "VariableCanBeInlined"),
+    (
+        "UnsynchronizedStaticDateFormatter",
+        "UnsynchronizedStaticFormatter",
+    ),
     ("UseUtilityClass", "InstantiableUtilityClass"),
 ];
 
@@ -1385,6 +1441,12 @@ fn pmd_select(
                     .map(|kind| kind.to_ascii_lowercase().replace(' ', "-"))
                     .collect(),
             )),
+            // One of a few words, which are in kebab case here.
+            ("ModifierOrder", "typeAnnotations")
+            | ("CommentRequired", _)
+            | ("LocalVariableDeclarationShouldBeAtStartOfBlock", "sortBy") => {
+                Some(Value::Str(kebab(value.trim())))
+            }
             _ => match spec.default {
                 OptionDefault::Bool(_) => match value.trim() {
                     "true" => Some(Value::Bool(true)),
@@ -1478,6 +1540,7 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         for meta in all_rules().iter().map(|rule| rule.meta()) {
             if let Some(pmd) = meta.pmd
                 && pmd.category == category
+                && !meta.old_java
                 && !excluded.contains(&pmd.name)
             {
                 // A rule the ruleset has already referred to keeps the
@@ -1502,28 +1565,19 @@ fn pmd_rule(rule: Node<'_, '_>, plan: &mut Plan) {
         .map_or(name, |(_, new)| *new);
     let properties = pmd_properties(rule);
     if let Some(meta) = rule_for_pmd(name) {
-        pmd_select(meta, name, &properties, plan);
+        if meta.old_java {
+            plan.note(format!(
+                "PMD's `{name}` is for old versions of Java and does nothing on current ones; `{}` was left out",
+                meta.id
+            ));
+        } else {
+            pmd_select(meta, name, &properties, plan);
+        }
         return;
     }
-    if let Some((_, near)) = PMD_NEAR_RULES.iter().find(|(pmd, _)| *pmd == name) {
-        for id in *near {
-            if let Some(meta) = all_rules()
-                .iter()
-                .map(|rule| rule.meta())
-                .find(|meta| meta.id == *id)
-            {
-                plan.rules.entry(meta.id).or_default();
-            }
-        }
-        let ids: Vec<String> = near.iter().map(|id| format!("`{id}`")).collect();
+    if PMD_KEYWORD_RULES.contains(&name) {
         plan.note(format!(
-            "PMD's `{name}` has no rule of its own; {} was selected instead, which is close but does not report exactly the same{}",
-            ids.join(" and "),
-            if properties.is_empty() {
-                ""
-            } else {
-                ", and its properties were not converted"
-            }
+            "PMD's `{name}` needs no rule: what it reports is a syntax error, which WeaveJig always reports"
         ));
         return;
     }
@@ -1573,10 +1627,7 @@ fn toml_value(value: &Value) -> String {
 }
 
 fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
-    let sources: Vec<String> = inputs
-        .iter()
-        .map(|(path, _)| path.display().to_string())
-        .collect();
+    let sources: Vec<String> = inputs.iter().map(|(path, _)| files::name(path)).collect();
     let mut toml = format!(
         "# Converted from {} by `weavejig migrate`.\n\n[lint]\nselect = [\n",
         sources.join(" and ")
@@ -1674,6 +1725,13 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         let missing: Vec<&str> = plan.no_rule.iter().map(String::as_str).collect();
         notes.push(format!("no rule yet for: {}", missing.join(", ")));
     }
+    if !plan.tree_queries.is_empty() {
+        let queries: Vec<&str> = plan.tree_queries.iter().map(String::as_str).collect();
+        notes.push(format!(
+            "no rule for, since they are about the syntax tree Checkstyle makes, which WeaveJig does not have: {}",
+            queries.join(", ")
+        ));
+    }
     if !plan.needs_types.is_empty() {
         let missing: Vec<&str> = plan.needs_types.iter().map(String::as_str).collect();
         notes.push(format!(
@@ -1682,12 +1740,20 @@ fn render(inputs: &[(PathBuf, String)], mut plan: Plan) -> Migration {
         ));
     }
     notes.append(&mut plan.notes);
+    if !plan.own_words.is_empty() {
+        let checks: Vec<&str> = plan.own_words.iter().map(String::as_str).collect();
+        notes.push(format!(
+            "custom messages with `{{0}}` in them, or several for one check, were not converted; these report in WeaveJig's words: {}",
+            checks.join(", ")
+        ));
+    }
     Migration {
         toml,
         notes,
         without_rule: plan
             .no_rule
             .into_iter()
+            .chain(plan.tree_queries)
             .chain(plan.needs_types)
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -1757,7 +1823,7 @@ mod tests {
     <module name="WhitespaceAround"/>
     <module name="Indentation"/>
     <module name="JavadocStyle"/>
-    <module name="RequireThis">
+    <module name="MatchXpath">
       <property name="severity" value="ignore"/>
     </module>
     <module name="UpperEll">
@@ -1851,8 +1917,9 @@ rules = ['noFormat']
 "#;
         assert_eq!(migration.toml, expected);
         let notes = migration.notes.join("\n");
-        assert!(notes.contains("no rule yet for: JavadocStyle, RequireThis"));
-        assert_eq!(migration.without_rule, ["JavadocStyle", "RequireThis"]);
+        assert!(notes.contains("no rule yet for: JavadocStyle"));
+        assert!(notes.contains("which WeaveJig does not have: MatchXpath"));
+        assert_eq!(migration.without_rule, ["JavadocStyle", "MatchXpath"]);
         assert!(notes.contains("`SuppressionXpathFilter` has no counterpart"));
         assert!(notes.contains("`UpperEll` has severity `ignore`"));
         assert!(notes.contains("for some lines only"));
@@ -2034,7 +2101,10 @@ rules = ['noFormat']
         let pmd = r#"<?xml version="1.0"?>
 <ruleset name="ours" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
   <rule ref="category/java/bestpractices.xml/AvoidUsingHardCodedIP"/>
-  <rule ref="category/java/codestyle.xml/ModifierOrder"/>
+  <rule ref="category/java/codestyle.xml/ModifierOrder">
+    <properties><property name="typeAnnotations" value="onType"/></properties>
+  </rule>
+  <rule ref="category/java/errorprone.xml/AvoidEnumAsIdentifier"/>
 </ruleset>
 "#;
         let migration = migrate(
@@ -2060,9 +2130,8 @@ rules = ['noFormat']
         };
         let ip = rule_for_pmd("AvoidUsingHardCodedIP").unwrap().id;
         assert_eq!(severity_of(ip), weavejig_linter::Severity::Error);
-        // A rule PMD's is near to, which has no options of its own.
         assert_eq!(
-            severity_of("modifier-order"),
+            severity_of("modifier-order-pmd"),
             weavejig_linter::Severity::Error
         );
         assert_eq!(severity_of("upper-ell"), weavejig_linter::Severity::Warning);
@@ -2178,6 +2247,35 @@ rules = ['noFormat']
     }
 
     #[test]
+    fn header_files_are_read() {
+        let config = |files: &str| {
+            format!(
+                r#"<module name="Checker"><module name="MultiFileRegexpHeader">
+                     <property name="headerFiles" value="{files}"/>
+                   </module></module>"#
+            )
+        };
+        let files = [("a.header", "^// A$\r\n"), ("b.header", "^// B$")];
+        let migration = run(&config("a.header, b.header"), &files);
+        assert!(
+            migration
+                .toml
+                .contains(r#"headers = ["^// A$\n", '^// B$']"#),
+            "{}",
+            migration.toml
+        );
+        let migration = run(&config("a.header, c.header"), &files);
+        assert!(!migration.toml.contains("header"), "{}", migration.toml);
+        assert!(
+            migration.notes[0].contains("`c.header`"),
+            "{:?}",
+            migration.notes
+        );
+        let any = "/com/puppycrawl/tools/checkstyle/any.header";
+        assert!(run(&config(any), &files).notes.is_empty());
+    }
+
+    #[test]
     fn a_missing_suppressions_file_is_noted() {
         let migration = run(CHECKSTYLE, &[]);
         assert!(!migration.toml.contains("lint.suppressions"));
@@ -2199,9 +2297,12 @@ rules = ['noFormat']
     <exclude name="ImplicitSwitchFallThrough"/>
   </rule>
   <rule ref="category/java/bestpractices.xml/NoSuchRule"/>
-  <rule ref="category/java/errorprone.xml/CloseResource"/>
+  <rule ref="category/java/design.xml/LawOfDemeter"/>
   <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
-  <rule ref="category/java/codestyle.xml/ModifierOrder"/>
+  <rule ref="category/java/codestyle.xml/ModifierOrder">
+    <properties><property name="typeAnnotations" value="onType"/></properties>
+  </rule>
+  <rule ref="category/java/errorprone.xml/AvoidEnumAsIdentifier"/>
   <rule ref="category/java/design.xml/UseUtilityClass"/>
   <rule ref="category/java/documentation.xml/UncommentedEmptyConstructor">
     <properties><property name="ignoreExplicitConstructorInvocation" value="true"/></properties>
@@ -2232,8 +2333,7 @@ rules = ['noFormat']
         // A rule under the name it had before PMD 7.
         assert!(toml.contains("  'instantiable-utility-class',\n"));
         assert!(toml.contains("  'unnecessary-import',\n"));
-        // A rule that stands in for one WeaveJig does not have.
-        assert!(toml.contains("  'modifier-order',\n"));
+        assert!(toml.contains("[lint.rules.modifier-order-pmd]\ntype-annotations = 'on-type'\n"));
         // Properties become options: by name, anchored where PMD matches
         // the whole name, and in WeaveJig's spelling of the values.
         assert!(toml.contains("[lint.rules.assignment-in-operand]\nallow-while = true\n"));
@@ -2249,8 +2349,8 @@ rules = ['noFormat']
         let notes = migration.notes.join("\n");
         assert!(notes.contains("no rule yet for: PMD NoSuchRule"));
         assert!(notes.contains("need the types of the whole program"));
-        assert!(notes.contains("PMD CloseResource"));
-        assert!(notes.contains("PMD's `ModifierOrder` has no rule of its own"));
+        assert!(notes.contains("PMD LawOfDemeter"));
+        assert!(notes.contains("PMD's `AvoidEnumAsIdentifier` needs no rule"));
         assert!(notes.contains("`rulesets/java/quickstart.xml` is not to a category"));
         assert!(notes.contains(
             "no option for the property `ignoreExplicitConstructorInvocation` of `UncommentedEmptyConstructor`"
@@ -2260,9 +2360,27 @@ rules = ['noFormat']
         );
         assert_eq!(
             migration.without_rule,
-            ["PMD CloseResource", "PMD NoSuchRule"]
+            ["PMD LawOfDemeter", "PMD NoSuchRule"]
         );
         Config::parse(&migration.toml).unwrap();
+    }
+
+    #[test]
+    fn pmd_rules_for_old_java_are_left_out() {
+        let xml = r#"<?xml version="1.0"?>
+<ruleset name="probe" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0">
+  <rule ref="category/java/bestpractices.xml"/>
+  <rule ref="category/java/bestpractices.xml/AccessorClassGeneration"/>
+</ruleset>
+"#;
+        let migration = migrate(&[(PathBuf::from("pmd.xml"), xml.to_string())], &|_| None).unwrap();
+        assert!(migration.toml.contains("'avoid-reassigning-parameters'"));
+        assert!(!migration.toml.contains("'accessor-"), "{}", migration.toml);
+        let notes = migration.notes.join("\n");
+        assert!(
+            notes.contains("`accessor-class-generation` was left out"),
+            "{notes}"
+        );
     }
 
     #[test]

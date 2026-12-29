@@ -78,6 +78,10 @@ impl Rule for UnnecessaryModifier {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let owner = ast::owner(node);
         let in_interface = owner.as_ref().is_some_and(ast::is_interface);

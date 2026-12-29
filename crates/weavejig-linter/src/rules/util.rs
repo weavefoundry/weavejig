@@ -1,8 +1,27 @@
 //! Helpers shared by rules that are about text and edits rather than syntax.
 
+use std::borrow::Cow;
+
 use weavejig_syntax::{TextRange, TextSize};
 
-use crate::{Context, Edit};
+use crate::{Context, Edit, Flags, Pattern};
+
+/// The pattern of the option `format`, which the option `ignore-case` makes
+/// blind to case; `None` if there is none.
+pub(crate) fn format_pattern<'a>(ctx: &Context<'a>) -> Option<Cow<'a, Pattern>> {
+    let format = ctx.options.regex("format")?;
+    let insensitive = ctx.options.bool("ignore-case").then(|| {
+        let flags = Flags {
+            ignore_case: true,
+            ..Flags::default()
+        };
+        Pattern::with_flags(format.as_str(), flags).ok()
+    });
+    Some(match insensitive.flatten() {
+        Some(insensitive) => Cow::Owned(insensitive),
+        None => Cow::Borrowed(format),
+    })
+}
 
 /// An edit that deletes `range`. If nothing else is on the lines the range
 /// covers, the lines go too, so that no blank line is left behind.
@@ -40,6 +59,15 @@ pub(crate) fn expanded_width(line: &str, tab_width: usize) -> usize {
         }
     }
     width
+}
+
+/// Code to quote in a message: its start, if it is long.
+pub(crate) fn excerpt(code: &str) -> Cow<'_, str> {
+    const LONGEST: usize = 60;
+    match code.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}...", &code[..end]).into(),
+        None => code.into(),
+    }
 }
 
 #[cfg(test)]

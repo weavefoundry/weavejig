@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -82,17 +82,15 @@ static META: RuleMeta = RuleMeta::new(
 /// Whether a class, as written, is one of `canonical`: written in full,
 /// or by its simple name where the file does not import another class of
 /// that name.
-fn is_listed(written: &str, canonical: &[String], root: &SyntaxNode) -> bool {
+pub(super) fn is_listed(written: &str, canonical: &[String], root: &SyntaxNode) -> bool {
     let listed = |name: &str| canonical.iter().any(|canonical| canonical.trim() == name);
     if written.contains('.') {
         return listed(written);
     }
-    let imported = ast::imports(root)
-        .into_iter()
-        .map(|(_, import)| import)
-        .find(|import| !import.is_static && import.simple_name() == Some(written));
+    let names = ast::names(root);
+    let imported = names.imported(written);
     match imported {
-        Some(import) => listed(&import.name),
+        Some(import) => listed(import),
         None => canonical.iter().any(|canonical| {
             let canonical = canonical.trim();
             canonical.rsplit('.').next().unwrap_or(canonical) == written
@@ -136,6 +134,10 @@ fn is_immutable(ty: &SyntaxNode, immutable: &[String], root: &SyntaxNode) -> boo
 impl Rule for VisibilityModifier {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {

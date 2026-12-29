@@ -3,15 +3,17 @@
 //! google-java-format makes: imports sorted and unused ones removed,
 //! modifier keywords reordered, and long strings split.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use weavejig_syntax::{SyntaxKind, SyntaxNode, TextSize, lex, parse};
 
+use crate::imports::ImportKind;
 use crate::{imports, modifiers, strings};
 
 /// What a source file says, ignoring layout.
 #[derive(Debug, PartialEq, Eq)]
-struct Fingerprint {
+struct Fingerprint<'a> {
     /// Every token outside import declarations, in order, except those that
     /// do nothing ([`crate::redundant`]), and except that each
     /// run of string literals joined by `+` counts as one token: long
@@ -19,7 +21,7 @@ struct Fingerprint {
     /// literals' joined text, and so the string's value, as it was. Each
     /// run of modifier keywords with no annotation between them counts as
     /// one token, too, listing them alphabetically, since they are sorted.
-    tokens: Vec<String>,
+    tokens: Vec<Cow<'a, str>>,
     /// Import declarations, sorted and without duplicates, since the
     /// formatter reorders and deduplicates them.
     imports: Vec<String>,
@@ -45,13 +47,13 @@ fn modifier_runs(root: &SyntaxNode) -> HashMap<TextSize, (TextSize, String)> {
         .collect()
 }
 
-fn fingerprint(text: &str) -> Fingerprint {
-    let root = parse(text).syntax();
-    let runs = strings::run_tokens(&root);
-    let modifier_runs = modifier_runs(&root);
+/// The fingerprint of `text`, which `root` is the tree of.
+fn fingerprint<'a>(text: &'a str, root: &SyntaxNode) -> Fingerprint<'a> {
+    let runs = strings::run_tokens(root);
+    let modifier_runs = modifier_runs(root);
     let (tokens, _) = lex(text);
     // Tokens that do nothing may be dropped, so they are not compared.
-    let droppable: std::collections::HashSet<usize> = crate::redundant::tokens(&root)
+    let droppable: HashSet<usize> = crate::redundant::tokens(root)
         .into_iter()
         .map(|range| usize::from(range.start()))
         .collect();
@@ -78,16 +80,16 @@ fn fingerprint(text: &str) -> Fingerprint {
                 let at = TextSize::try_from(start).unwrap_or_default();
                 let (end, keywords) = &modifier_runs[&at];
                 run_end = usize::from(*end);
-                fingerprint.tokens.push(keywords.clone());
+                fingerprint.tokens.push(Cow::Owned(keywords.clone()));
             }
             SyntaxKind::STRING_LITERAL if import.is_none() => {
                 let at = TextSize::try_from(start).unwrap_or_default();
                 match runs.get(&at) {
                     Some((end, run)) => {
                         run_end = usize::from(*end);
-                        fingerprint.tokens.push(run.clone());
+                        fingerprint.tokens.push(Cow::Owned(run.clone()));
                     }
-                    None => fingerprint.tokens.push(token_text.to_string()),
+                    None => fingerprint.tokens.push(Cow::Borrowed(token_text)),
                 }
             }
             // `import` is a reserved word: it only ever starts an import.
@@ -98,13 +100,13 @@ fn fingerprint(text: &str) -> Fingerprint {
             // every line terminator as `\n` (JLS §3.10.6).
             SyntaxKind::TEXT_BLOCK if import.is_none() => fingerprint
                 .tokens
-                .push(crate::textblock::fingerprint(token_text)),
+                .push(Cow::Owned(crate::textblock::fingerprint(token_text))),
             _ => match &mut import {
                 Some(import) => {
                     import.push_str(token_text);
                     import.push(' ');
                 }
-                None => fingerprint.tokens.push(token_text.to_string()),
+                None => fingerprint.tokens.push(Cow::Borrowed(token_text)),
             },
         }
     }
@@ -117,60 +119,115 @@ fn fingerprint(text: &str) -> Fingerprint {
 
 /// Adds the characters of a comment to `chars`, leaving out what re-wrapping
 /// a comment may add or remove: whitespace, `//`, `/*`, `*/`, the `*` that
-/// starts a line, and the tags Javadoc reflow normalises.
+/// starts a line, the tags Javadoc reflow normalises, and the `>` that marks
+/// each line of a quote in Markdown.
 fn comment_words(comment: &str, chars: &mut Vec<char>) {
-    // Tags that reflow drops, adds, or rewrites (`<br/>` becomes `<br>`).
-    const DROPPED: [&str; 7] = ["<p>", "</p>", "<p/>", "<p />", "</li>", "</dt>", "</dd>"];
+    let start = chars.len();
     let is_line_comment = comment.starts_with("//");
+    let is_markdown = comment.starts_with("///") || comment.starts_with("// /");
+
     let body = comment
         .strip_prefix("/*")
         .and_then(|body| body.strip_suffix("*/"))
         .unwrap_or(comment);
+    // `/** ... **/` ends like any other Javadoc.
+    let body = if body.starts_with('*') && body.len() > 1 {
+        &body[..body.trim_end_matches('*').len().max(1)]
+    } else {
+        body
+    };
+    let mut text = String::with_capacity(body.len());
     for line in body.lines() {
         let line = line.trim();
+        let without_slashes;
         let line = if is_line_comment {
-            line.trim_start_matches('/')
+            // `/// a` at the end of a line may become `// / a`, and a word
+            // that starts with `/` may come to follow the slashes.
+            without_slashes = line
+                .split_whitespace()
+                // The end of fenced code may be added, and `java` moved up to
+                // the start.
+                .map(|word| if is_markdown { after_fence(word) } else { word })
+                .map(|word| match word {
+                    "/>" => word,
+                    _ => word.trim_start_matches('/'),
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            without_slashes.as_str()
         } else {
             // One `*` starts the line; any more belong to the text.
             line.strip_prefix('*').unwrap_or(line)
         };
-        let mut rest = line;
-        'scan: while let Some(first) = rest.chars().next() {
-            if first == '<' {
-                let lower: String = rest
-                    .chars()
-                    .take(6)
-                    .collect::<String>()
-                    .to_ascii_lowercase();
-                for tag in DROPPED {
-                    if lower.starts_with(tag) {
-                        rest = &rest[tag.len()..];
-                        continue 'scan;
-                    }
-                }
-                if lower.starts_with("<br")
-                    && let Some(end) = rest
-                        .find('>')
-                        .filter(|&end| rest[3..end].chars().all(|c| c == '/' || c.is_whitespace()))
-                {
+
+        text.push_str(line);
+        text.push('\n');
+    }
+
+    let mut rest = text.as_str();
+    let mut starts_word = true;
+    while let Some(first) = rest.chars().next() {
+        if let Some((name, is_plain, len)) = tag(rest) {
+            // A paragraph at the start of the comment needs no tag, not even
+            // with attributes.
+            let dropped = match name.as_str() {
+                "p" => is_plain || chars.len() == start,
+                "/p" | "/li" | "/dt" | "/dd" => true,
+                _ => false,
+            };
+            let is_break = name == "br" && is_plain;
+            if dropped || is_break {
+                if is_break {
                     chars.extend("<br>".chars());
-                    rest = &rest[end + 1..];
-                    continue 'scan;
                 }
+                rest = &rest[len..];
+                continue;
             }
-            if !first.is_whitespace() {
-                chars.push(first);
-            }
-            rest = &rest[first.len_utf8()..];
         }
+        let marks_quote = is_markdown && starts_word && first == '>';
+        starts_word = first.is_whitespace() || marks_quote;
+        if !first.is_whitespace() && !first.is_control() && !marks_quote {
+            chars.push(first);
+        }
+        rest = &rest[first.len_utf8()..];
     }
 }
 
+/// A word without the ``` or ~~~ that it starts with.
+fn after_fence(word: &str) -> &str {
+    ['`', '~']
+        .iter()
+        .map(|mark| word.trim_start_matches(*mark))
+        .find(|rest| word.len() - rest.len() >= 3)
+        .unwrap_or(word)
+}
+
+/// The name of the HTML tag that `text` starts with, whether it has no
+/// attributes, and its length. Reflow drops, adds and rewrites some tags:
+/// `<br/>` becomes `<br>`.
+fn tag(text: &str) -> Option<(String, bool, usize)> {
+    let end = text.strip_prefix('<')?.find('>')? + 1;
+    let inside = &text[1..end];
+    let name_len = 1 + inside
+        .get(1..)?
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(inside.len() - 1);
+    let (name, attributes) = inside.split_at_checked(name_len)?;
+    let is_plain = attributes.chars().all(|c| c == '/' || c.is_whitespace());
+    Some((name.to_ascii_lowercase(), is_plain, end + 1))
+}
+
 /// Checks that `formatted` differs from `original` only in layout. On
-/// failure, returns a description of the first difference.
-pub(crate) fn check(original: &str, formatted: &str) -> Result<(), String> {
-    let before = fingerprint(original);
-    let after = fingerprint(formatted);
+/// failure, returns a description of the first difference. `root` is the
+/// tree of `original`.
+pub(crate) fn check(original: &str, root: &SyntaxNode, formatted: &str) -> Result<(), String> {
+    if original == formatted {
+        return Ok(());
+    }
+    let parsed = parse(formatted);
+    let formatted_root = parsed.syntax();
+    let before = fingerprint(original, root);
+    let after = fingerprint(formatted, &formatted_root);
     if before.tokens != after.tokens {
         let index = before
             .tokens
@@ -178,20 +235,25 @@ pub(crate) fn check(original: &str, formatted: &str) -> Result<(), String> {
             .zip(&after.tokens)
             .position(|(a, b)| a != b)
             .unwrap_or(before.tokens.len().min(after.tokens.len()));
-        let show = |tokens: &[String]| tokens.get(index).cloned().unwrap_or("end of file".into());
+        let show = |tokens: &[Cow<'_, str>]| {
+            tokens
+                .get(index)
+                .map_or("end of file", |token| token)
+                .to_string()
+        };
         return Err(format!(
             "token {index} would change from `{}` to `{}`",
             show(&before.tokens),
             show(&after.tokens)
         ));
     }
-    check_imports(&before.imports, &after.imports, formatted)?;
+    check_imports(&before.imports, &after.imports, &formatted_root)?;
     if before.comments != after.comments {
         return Err("comments would change".to_string());
     }
     // Equal tokens can still parse differently if they were glued together
     // or pulled apart (`> >` is not `>>`).
-    if !parse(formatted).is_ok() {
+    if !parsed.is_ok() {
         return Err("output would not parse".to_string());
     }
     Ok(())
@@ -201,7 +263,7 @@ pub(crate) fn check(original: &str, formatted: &str) -> Result<(), String> {
 /// except for imports that are unused in the formatted file, or that do
 /// nothing, which may be removed. A wildcard import must stay, unless it is
 /// one that does nothing.
-fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result<(), String> {
+fn check_imports(before: &[String], after: &[String], root: &SyntaxNode) -> Result<(), String> {
     if after.iter().any(|import| !before.contains(import)) {
         return Err("imports would change".to_string());
     }
@@ -212,19 +274,25 @@ fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result
     if removed.is_empty() {
         return Ok(());
     }
-    let root = parse(formatted).syntax();
-    let used = imports::code_names(&root);
-    let package = imports::package_name(&root);
+    let used = imports::code_names(root);
+    let package = imports::package_name(root);
     for import in removed {
-        // `static a . B . c ` or `a . B `, as the fingerprint keeps them.
+        // `static a . B . c `, `module a . b ` or `a . B `, as the
+        // fingerprint keeps them.
         let mut parts: Vec<&str> = import.split_whitespace().collect();
-        let is_static = parts.first() == Some(&"static");
-        if is_static {
+        let kind = match parts.as_slice() {
+            ["static", ..] => ImportKind::Static,
+            ["module", name, ..] if *name != "." => {
+                return Err(format!("import `{import}` would be removed"));
+            }
+            _ => ImportKind::Type,
+        };
+        if kind == ImportKind::Static {
             parts.remove(0);
         }
         let name: String = parts.concat();
         let simple = parts.last().copied().unwrap_or_default();
-        let redundant = imports::is_redundant(is_static, &name, package.as_deref());
+        let redundant = imports::is_redundant(kind, &name, package.as_deref());
         if simple == "*" && !redundant {
             return Err(format!("import `{name}` would be removed"));
         }
@@ -238,6 +306,10 @@ fn check_imports(before: &[String], after: &[String], formatted: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check(original: &str, formatted: &str) -> Result<(), String> {
+        super::check(original, &parse(original).syntax(), formatted)
+    }
 
     #[test]
     fn layout_changes_are_fine() {

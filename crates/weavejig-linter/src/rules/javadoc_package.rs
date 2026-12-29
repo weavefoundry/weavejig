@@ -118,7 +118,9 @@ impl Rule for MissingJavadocPackage {
             .take_while(|token| token.text_range().end() <= before)
             .filter(|token| token.kind().is_comment())
             .last()
-            .is_some_and(|comment| crate::javadoc::is_javadoc(comment.text()));
+            .is_some_and(|comment| {
+                crate::javadoc::is_javadoc(comment.text()) || crate::javadoc::is_markdown(&comment)
+            });
         if !documented {
             out.push(Diagnostic::new(
                 &MISSING_META,

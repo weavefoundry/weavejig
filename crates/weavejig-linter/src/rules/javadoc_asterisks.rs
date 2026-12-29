@@ -3,7 +3,8 @@
 
 use weavejig_syntax::{SyntaxKind::*, SyntaxToken, TextRange, TextSize};
 
-use crate::javadoc::{self, Javadoc};
+use crate::javadoc;
+use crate::layout::line_break;
 use crate::options::{OptionDefault, OptionSpec};
 use crate::rules::util::expanded_width;
 use crate::{Context, Diagnostic, Edit, Rule, RuleMeta};
@@ -39,7 +40,7 @@ impl Rule for JavadocMissingLeadingAsterisk {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -103,7 +104,7 @@ impl Rule for JavadocLeadingAsteriskAlign {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed || doc.lines.len() < 2 {
                 continue;
             }
@@ -175,7 +176,7 @@ impl Rule for JavadocMissingWhitespaceAfterAsterisk {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -238,7 +239,7 @@ impl Rule for JavadocContentLocation {
             .str("location")
             .eq_ignore_ascii_case("first-line");
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             // This check reads the comment's text and no more, so a
             // comment Checkstyle cannot parse is checked like any other.
             if doc.lines.len() < 2 {
@@ -379,7 +380,7 @@ impl Rule for JavadocBlockTagLocation {
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let tags = ctx.options.list("tags");
         for (comment, _) in ctx.documenting() {
-            let doc = Javadoc::of(comment);
+            let doc = ctx.javadoc(comment);
             if doc.malformed {
                 continue;
             }
@@ -434,6 +435,126 @@ impl Rule for JavadocBlockTagLocation {
                     }
                 }
             }
+        }
+    }
+}
+
+// --- Asterisks before the end ------------------------------------------------------
+
+/// A Javadoc comment ends with one asterisk and a slash.
+pub(crate) struct JavadocEndCommentDelimiter;
+
+static END_META: RuleMeta = RuleMeta::new(
+    "javadoc-end-comment-delimiter",
+    "a Javadoc comment should end with a single asterisk",
+)
+.checkstyle("JavadocEndCommentDelimiter")
+.opt_in()
+.fixable();
+
+impl Rule for JavadocEndCommentDelimiter {
+    fn meta(&self) -> &'static RuleMeta {
+        &END_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        for (comment, _) in ctx.documenting() {
+            let text = comment.text();
+            let Some(inside) = text.strip_suffix("*/") else {
+                continue;
+            };
+            let start = inside.trim_end_matches('*').len();
+            if start == inside.len() {
+                continue;
+            }
+            let doc = ctx.javadoc(comment);
+            let mut diagnostic = Diagnostic::new(
+                &END_META,
+                doc.range(inside.len() - 1, text.len()),
+                "the Javadoc comment should end with a single asterisk",
+            );
+            // In `/***/` they also start the comment.
+            if start > 0 && !text[..start].ends_with('/') {
+                diagnostic = diagnostic.with_fix(
+                    "remove the other asterisks",
+                    vec![Edit::delete(doc.range(start, inside.len()))],
+                );
+            }
+            out.push(diagnostic);
+        }
+    }
+}
+
+/// The `*/` of a Javadoc comment has a line of its own.
+///
+/// A comment that is all on one line can end there, unless `strategy` is
+/// `alone`.
+pub(crate) struct BlockCommentEndPosition;
+
+static END_POSITION_META: RuleMeta = RuleMeta::new(
+    "block-comment-end-position",
+    "the `*/` of a Javadoc comment should be on a line of its own",
+)
+.checkstyle("BlockCommentEndPosition")
+.opt_in()
+.fixable()
+.options(&[OptionSpec {
+    name: "strategy",
+    default: OptionDefault::Str("alone_or_singleline"),
+    help: "`alone_or_singleline`, or `alone` to have even `/** Text. */` on two lines",
+}]);
+
+/// The edit that puts the `*/` at the end of `text`, a comment, on a line
+/// of its own. More asterisks before it go: `**/` ends a comment as `*/`
+/// does.
+fn give_end_a_line(ctx: &Context<'_>, comment: &SyntaxToken) -> Option<Edit> {
+    let text = comment.text();
+    let inside = text.strip_suffix("*/")?;
+    let without_asterisks = inside.trim_end_matches('*');
+    // `**bold**` ends in asterisks that are part of the text.
+    let kept = if without_asterisks.ends_with(char::is_whitespace) {
+        without_asterisks
+    } else {
+        inside
+    }
+    .trim_end();
+    // Nothing may be left of `/** */`, or of a line with one asterisk.
+    let line = kept.rfind(['\n', '\r']).map_or(0, |at| at + 1);
+    if kept.len() <= "/**".len() || kept[line..].trim() == "*" {
+        return None;
+    }
+    let start = comment.text_range().start();
+    Some(Edit::replace(
+        ctx.javadoc(comment).range(kept.len(), inside.len()),
+        format!("{} ", line_break(ctx.text, start)),
+    ))
+}
+
+impl Rule for BlockCommentEndPosition {
+    fn meta(&self) -> &'static RuleMeta {
+        &END_POSITION_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let needs_two_lines = ctx.options.str("strategy").eq_ignore_ascii_case("alone");
+        for (comment, _) in ctx.documenting() {
+            let text = comment.text();
+            let Some(inside) = text.strip_suffix("*/") else {
+                continue;
+            };
+            let line = inside.rfind(['\n', '\r']).map_or(0, |at| at + 1);
+            if inside[line..].trim().is_empty() || line == 0 && !needs_two_lines {
+                continue;
+            }
+            let diagnostic = Diagnostic::new(
+                &END_POSITION_META,
+                ctx.javadoc(comment).range(inside.len(), text.len()),
+                "the `*/` should be on a line of its own",
+            );
+            out.push(match give_end_a_line(ctx, comment) {
+                Some(edit) => diagnostic.with_fix("put it on a line of its own", vec![edit]),
+                None => diagnostic,
+            });
         }
     }
 }

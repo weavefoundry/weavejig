@@ -1,6 +1,8 @@
 //! How annotations are written, and where.
 
-use weavejig_syntax::{NodeOrToken, SyntaxKind::*, SyntaxNode, child_node, child_token};
+use weavejig_syntax::{
+    NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token,
+};
 
 use super::declarations_extra::trailing_comma;
 use crate::options::{OptionDefault, OptionSpec};
@@ -8,7 +10,7 @@ use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
 
 /// A choice as configuration writes it: `compact-no-array`, whatever the
 /// case, and with `_` for `-` as Checkstyle has it.
-fn choice(ctx: &Context<'_>, option: &str) -> String {
+pub(super) fn choice(ctx: &Context<'_>, option: &str) -> String {
     ctx.options
         .str(option)
         .trim()
@@ -61,10 +63,11 @@ impl Rule for AnnotationUseStyle {
         &USE_STYLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ANNOTATION]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ANNOTATION {
-            return;
-        }
         let args = child_node(node, ANNOTATION_ARGS);
         let values: Vec<SyntaxNode> = args
             .as_ref()
@@ -165,8 +168,12 @@ impl Rule for PackageAnnotation {
         &PACKAGE_ANNOTATION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[PACKAGE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != PACKAGE_DECL || ast::annotations(node).is_empty() {
+        if ast::annotations(node).is_empty() {
             return;
         }
         let in_info = ctx
@@ -260,10 +267,11 @@ impl Rule for SuppressWarnings {
         &SUPPRESS_WARNINGS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[MODIFIERS]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != MODIFIERS {
-            return;
-        }
         let Some(kind) = node.parent().as_ref().and_then(declaration_kind) else {
             return;
         };

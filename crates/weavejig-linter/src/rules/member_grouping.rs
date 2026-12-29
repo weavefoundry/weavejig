@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast};
@@ -30,10 +30,11 @@ impl Rule for OverloadMethodsDeclarationOrder {
         &OVERLOAD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         // By name: where among the members the method was last declared,
         // and on which line. Any member in between separates two overloads,
         // a field as much as another method.
@@ -104,10 +105,11 @@ impl Rule for ConstructorsDeclarationGrouping {
         &CONSTRUCTORS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         // The line of the last constructor of the first group, and whether
         // another member has come after it.
         let mut group: Option<(u32, bool)> = None;

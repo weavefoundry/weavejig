@@ -6,7 +6,7 @@ use weavejig_syntax::{
     NodeOrToken, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
 };
 
-use super::jdk_usage::{names_class, supertypes};
+use super::jdk_usage::names_class;
 use super::needless::{is_jdk_class, is_jdk_name};
 use crate::options::{OptionDefault, OptionSpec};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
@@ -108,10 +108,7 @@ fn has_members(node: &SyntaxNode) -> bool {
 /// Whether `ty` declares a method called `name`; an enum declares `values`
 /// without saying so. (It declares `valueOf` too, which PMD lets be.)
 fn declares_method(ty: &SyntaxNode, name: &str) -> bool {
-    ty.kind() == ENUM_DECL && name == "values"
-        || ast::members(ty)
-            .iter()
-            .any(|member| member.kind() == METHOD_DECL && ast::name_text(member) == name)
+    ty.kind() == ENUM_DECL && name == "values" || ast::names(&ast::root(ty)).has_method(ty, name)
 }
 
 /// The libraries PMD is built with, whose classes it knows as it knows
@@ -149,7 +146,7 @@ fn written_above(ty: &SyntaxNode, with_interfaces: bool) -> Vec<String> {
             .collect(),
         CLASS_DECL if !with_interfaces => classes::superclass(ty).into_iter().collect(),
         INTERFACE_DECL if !with_interfaces => Vec::new(),
-        _ if ty.kind().is_type_decl() => supertypes(ty),
+        _ if ty.kind().is_type_decl() => classes::supertypes(ty),
         _ => Vec::new(),
     }
 }
@@ -180,18 +177,7 @@ impl File<'_, '_> {
         while next < found.len() && found.len() < 12 {
             let current = found[next].clone();
             next += 1;
-            let above: Vec<String> = match current.kind() {
-                NEW_EXPR => classes::instantiated(&current)
-                    .map(|ty| scope::type_text(&ty))
-                    .into_iter()
-                    .collect(),
-                ENUM_CONSTANT => ast::owner(&current)
-                    .map(|owner| ast::name_text(&owner))
-                    .into_iter()
-                    .collect(),
-                _ => supertypes(&current),
-            };
-            for written in above {
+            for written in classes::supertypes(&current) {
                 if let Some(declared) = self.ctx.type_named(classes::simple_name(&written))
                     && !found.contains(declared)
                 {

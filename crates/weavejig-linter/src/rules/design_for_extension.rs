@@ -1,4 +1,4 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token};
 
 use crate::ast;
 use crate::options::{OptionDefault, OptionSpec};
@@ -55,10 +55,11 @@ impl Rule for DesignForExtension {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL {
-            return;
-        }
         let has = |kind| ast::has_modifier(node, kind);
         if has(PRIVATE_KW) || has(STATIC_KW) || has(FINAL_KW) || has(ABSTRACT_KW) {
             return;
@@ -79,10 +80,11 @@ impl Rule for DesignForExtension {
                 .iter()
                 .any(|ignored| ignored == simple)
         });
-        let documented = ast::javadoc(node).is_some_and(|comment| {
-            ctx.options
-                .matches("required-javadoc-phrase", comment.text())
-        });
+        let comment = ast::javadoc(node)
+            .map(|comment| comment.text().to_string())
+            .or_else(|| ast::markdown(node));
+        let documented =
+            comment.is_some_and(|comment| ctx.options.matches("required-javadoc-phrase", &comment));
         if ignored || documented {
             return;
         }

@@ -2,9 +2,15 @@
 //! as one file shows. Private members and local variables cannot be used
 //! from anywhere else, so one file is enough to tell.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token};
+use std::cell::LazyCell;
+use std::collections::{HashMap, HashSet};
+
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
+};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::usages::{self, Access};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope};
 
@@ -46,13 +52,36 @@ pub(crate) fn is_meant_unused(name: &str) -> bool {
 /// Whether `node`, or a declaration around it, is annotated
 /// `@SuppressWarnings("unused")`: the usual way to say that something is
 /// unused on purpose, which the rules about unused things all respect.
-fn is_marked_unused(node: &SyntaxNode) -> bool {
-    node.ancestors().any(|ancestor| {
+pub(super) fn is_marked_unused(node: &SyntaxNode) -> bool {
+    is_suppressed(node, "unused")
+}
+
+/// Whether `node`, or a declaration around it, is annotated
+/// `@SuppressWarnings` with `warning`, a name of the compiler's.
+pub(super) fn is_suppressed(node: &SyntaxNode, warning: &str) -> bool {
+    // Expressions can be nested thousands deep, and have no annotations.
+    let may_be_annotated = |kind: SyntaxKind| {
+        kind.is_type_decl()
+            || matches!(
+                kind,
+                ENUM_CONSTANT
+                    | FIELD_DECL
+                    | METHOD_DECL
+                    | CONSTRUCTOR_DECL
+                    | PARAM
+                    | LOCAL_VAR_DECL
+                    | RESOURCE
+            )
+    };
+    let mut around = node
+        .ancestors()
+        .filter(|node| may_be_annotated(node.kind()));
+    around.any(|ancestor| {
         ast::annotations(&ancestor).iter().any(|annotation| {
             classes::simple_name(&ast::annotation_name(annotation)) == "SuppressWarnings"
                 && annotation.descendants_with_tokens().any(|element| {
                     element.as_token().is_some_and(|token| {
-                        token.kind() == STRING_LITERAL && token.text() == "\"unused\""
+                        token.kind() == STRING_LITERAL && token.text().trim_matches('"') == warning
                     })
                 })
         })
@@ -157,52 +186,21 @@ enum Whose {
 
 /// Whether `receiver`, in `receiver.member`, is evidently an object or the
 /// name of the class `owner`, or evidently something else.
-fn whose(receiver: &SyntaxNode, owner: &SyntaxNode) -> Whose {
-    let owner_name = if owner.kind().is_type_decl() {
-        ast::name_text(owner)
-    } else {
-        String::new()
-    };
-    let is_owner = |written: &str| {
-        !owner_name.is_empty() && classes::simple_name(written.trim_end_matches("[]")) == owner_name
-    };
-    let ours = |yes: bool| if yes { Whose::Ours } else { Whose::Theirs };
+fn whose(types: &Types, receiver: &SyntaxNode, owner: &SyntaxNode) -> Whose {
     let receiver = ast::unparenthesized(receiver);
-    match receiver.kind() {
-        THIS_EXPR => match receiver.children().next() {
-            // `Outer.this`
-            Some(qualifier) => ours(is_owner(&ast::compact(&qualifier))),
-            None => ours(ast::enclosing_type(&receiver).as_ref() == Some(owner)),
-        },
-        // A class nested in `owner` may extend it.
-        SUPER_EXPR => Whose::Unknown,
-        NAME_EXPR => {
-            let name = ast::name_text(&receiver);
-            match scope::resolve(&receiver, &name) {
-                Some(declared) => match scope::declared_type_text(&declared) {
-                    Some(ty) => ours(is_owner(&ty)),
-                    None => Whose::Unknown,
-                },
-                // The name of a class, or a variable from somewhere else,
-                // such as an inherited field.
-                None if name.starts_with(char::is_uppercase) => ours(is_owner(&name)),
-                None => Whose::Unknown,
-            }
-        }
-        // `Outer.Inner.member`
-        FIELD_ACCESS => {
-            let last = ast::tokens(&receiver)
-                .filter(|token| token.kind() == IDENT)
-                .last();
-            match last {
-                Some(last) if is_owner(last.text()) => Whose::Ours,
-                _ => Whose::Unknown,
-            }
-        }
-        _ => match scope::evident_type(&receiver) {
-            Some(ty) => ours(is_owner(&ty)),
-            None => Whose::Unknown,
-        },
+    // A class nested in `owner` may extend it.
+    if receiver.kind() == SUPER_EXPR {
+        return Whose::Unknown;
+    }
+    let ty = types
+        .class_named(&receiver)
+        .unwrap_or_else(|| types.of(&receiver));
+    if types.bound_of(&ty).class_name() == types.class_of(owner).class_name() {
+        Whose::Ours
+    } else if matches!(ty, Type::Unknown | Type::Var(_)) {
+        Whose::Unknown
+    } else {
+        Whose::Theirs
     }
 }
 
@@ -214,27 +212,37 @@ fn member_name(node: &SyntaxNode) -> Option<SyntaxToken> {
         .last()
 }
 
-/// The uses of a field anywhere in the file: its simple name where that
-/// means the field, and `x.name` where `x` may be an object of its class.
-fn field_uses(root: &SyntaxNode, declarator: &SyntaxNode, owner: &SyntaxNode) -> Vec<SyntaxNode> {
-    let Some(name) = ast::name(declarator) else {
-        return Vec::new();
-    };
-    let name = name.text();
-    root.descendants()
-        .filter(|node| match node.kind() {
-            NAME_EXPR => {
-                ast::name(node).is_some_and(|token| token.text() == name)
-                    && scope::resolve(node, name).is_some_and(|found| found.node == *declarator)
-            }
-            FIELD_ACCESS => {
-                member_name(node).is_some_and(|token| token.text() == name)
-                    && ast::receiver(node)
-                        .is_some_and(|receiver| whose(&receiver, owner) != Whose::Theirs)
-            }
-            _ => false,
-        })
-        .collect()
+/// The names in expressions of the file, with and without an object in
+/// front, by what they are.
+fn mentions(root: &SyntaxNode) -> HashMap<String, Vec<SyntaxNode>> {
+    let mut found: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+    for node in root.descendants() {
+        if matches!(node.kind(), NAME_EXPR | FIELD_ACCESS)
+            && let Some(name) = member_name(&node)
+        {
+            found.entry(name.text().to_string()).or_default().push(node);
+        }
+    }
+    found
+}
+
+/// Whether something that has the name of a field may be that field: its
+/// simple name where that means the field, and `x.name` where `x` may be an
+/// object of its class.
+fn may_be_field(
+    types: &Types,
+    mention: &SyntaxNode,
+    declarator: &SyntaxNode,
+    owner: &SyntaxNode,
+) -> bool {
+    if mention.kind() == NAME_EXPR {
+        owner.text_range().contains_range(mention.text_range())
+            && scope::resolve(mention, &ast::name_text(declarator))
+                .is_some_and(|found| found.node == *declarator)
+    } else {
+        ast::receiver(mention)
+            .is_some_and(|receiver| whose(types, &receiver, owner) != Whose::Theirs)
+    }
 }
 
 // --- Unused local variables ---------------------------------------------------
@@ -294,6 +302,10 @@ fn is_local_declaration(node: &SyntaxNode) -> bool {
 impl Rule for UnusedLocalVariable {
     fn meta(&self) -> &'static RuleMeta {
         &LOCAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[VARIABLE_DECLARATOR, RESOURCE, TYPE_PATTERN]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -356,48 +368,93 @@ static FIELD_META: RuleMeta = RuleMeta::new(
     },
 ]);
 
+/// The members that annotations in the file name, for a framework to find
+/// them by: with a string, as `@MethodSource("name")` and
+/// `@FieldSource("Tests#name")` do, or, for those two of JUnit's, by saying
+/// nothing on a test of the same name.
+fn named_by_annotations(root: &SyntaxNode) -> HashSet<String> {
+    let mut found = HashSet::new();
+    for annotation in root.descendants().filter(|node| node.kind() == ANNOTATION) {
+        let mut strings = annotation
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| token.kind() == STRING_LITERAL)
+            .peekable();
+        if strings.peek().is_none() {
+            let source = ast::annotation_name(&annotation);
+            let is_source = matches!(
+                classes::simple_name(&source),
+                "MethodSource" | "FieldSource"
+            );
+            let test = annotation.parent().and_then(|modifiers| modifiers.parent());
+            found.extend(test.filter(|_| is_source).map(|test| ast::name_text(&test)));
+            continue;
+        }
+        found.extend(strings.map(|token| {
+            let text = token.text().trim_matches('"');
+            let member = text.rsplit('#').next().unwrap_or(text);
+            member.split('(').next().unwrap_or(member).to_string()
+        }));
+    }
+    found
+}
+
 impl Rule for UnusedPrivateField {
     fn meta(&self) -> &'static RuleMeta {
         &FIELD_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FIELD_DECL || !ast::has_modifier(node, PRIVATE_KW) {
-            return;
-        }
-        let Some(owner) = ast::owner(node) else {
-            return;
-        };
-        if is_marked_unused(node) {
-            return;
-        }
-        // Any annotation, on the field or its class, may mean a framework
-        // uses the field.
-        let annotated = !ast::annotations(node).is_empty() || !ast::annotations(&owner).is_empty();
-        if annotated {
-            let reported = ctx.options.list("report-for-annotations");
-            if !has_listed_annotation(node, reported) && !has_listed_annotation(&owner, reported) {
-                return;
-            }
-        }
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let ignored = ctx.options.list("ignored-field-names");
-        for declarator in node
-            .children()
-            .filter(|child| child.kind() == VARIABLE_DECLARATOR)
-        {
-            let Some(name) = ast::name(&declarator) else {
+        let reported = ctx.options.list("report-for-annotations");
+        let mentions = LazyCell::new(|| mentions(ctx.root));
+        let named = LazyCell::new(|| named_by_annotations(ctx.root));
+        let fields = ctx.root.descendants().filter(|node| {
+            node.kind() == FIELD_DECL
+                && ast::has_modifier(node, PRIVATE_KW)
+                && !is_marked_unused(node)
+        });
+        for field in fields {
+            let Some(owner) = ast::owner(&field) else {
                 continue;
             };
-            if ignored.iter().any(|ignored| ignored == name.text())
-                || field_uses(ctx.root, &declarator, &owner).iter().any(reads)
+            // Any annotation, on the field or its class, may mean a framework
+            // uses the field.
+            let annotated =
+                !ast::annotations(&field).is_empty() || !ast::annotations(&owner).is_empty();
+            if annotated
+                && !has_listed_annotation(&field, reported)
+                && !has_listed_annotation(&owner, reported)
             {
                 continue;
             }
-            out.push(Diagnostic::new(
-                &FIELD_META,
-                name.text_range(),
-                format!("private field `{}` is never read", name.text()),
-            ));
+            let declarators = field
+                .children()
+                .filter(|child| child.kind() == VARIABLE_DECLARATOR);
+            for declarator in declarators {
+                let Some(name) = ast::name(&declarator) else {
+                    continue;
+                };
+                let is_read = || {
+                    mentions.get(name.text()).is_some_and(|mentions| {
+                        mentions.iter().any(|mention| {
+                            reads(mention)
+                                && may_be_field(ctx.types(), mention, &declarator, &owner)
+                        })
+                    })
+                };
+                if ignored.iter().any(|ignored| ignored == name.text())
+                    || is_read()
+                    || named.contains(name.text())
+                {
+                    continue;
+                }
+                out.push(Diagnostic::new(
+                    &FIELD_META,
+                    name.text_range(),
+                    format!("private field `{}` is never read", name.text()),
+                ));
+            }
         }
     }
 }
@@ -434,132 +491,6 @@ const SERIALIZATION_METHODS: [&str; 5] = [
     "writeReplace",
 ];
 
-const NUMERIC: [&str; 7] = ["byte", "short", "char", "int", "long", "float", "double"];
-
-/// The primitive a wrapper class wraps.
-fn unboxed(ty: &str) -> Option<&'static str> {
-    Some(match ty.strip_prefix("java.lang.").unwrap_or(ty) {
-        "Byte" => "byte",
-        "Short" => "short",
-        "Character" => "char",
-        "Integer" => "int",
-        "Long" => "long",
-        "Float" => "float",
-        "Double" => "double",
-        "Boolean" => "boolean",
-        _ => return None,
-    })
-}
-
-fn is_primitive(ty: &str) -> bool {
-    ty == "boolean" || NUMERIC.contains(&ty)
-}
-
-/// Whether a primitive widens to another, as an argument does.
-fn widens(from: &str, to: &str) -> bool {
-    let rank = |ty: &str| NUMERIC.iter().position(|numeric| *numeric == ty);
-    match (rank(from), rank(to)) {
-        (Some(from_rank), Some(to_rank)) => from == to || (from_rank < to_rank && to != "char"),
-        _ => from == to,
-    }
-}
-
-/// Whether an argument evidently of type `arg` may be passed for a
-/// parameter of type `param`. Only what cannot fit is ruled out: any class
-/// may extend most others, but nothing extends `String` or `int`.
-fn fits(arg: &str, param: &str, type_params: &[String]) -> bool {
-    let arg = arg.strip_prefix("java.lang.").unwrap_or(arg);
-    let param = param.strip_prefix("java.lang.").unwrap_or(param);
-    if type_params.iter().any(|name| name == param) {
-        return true;
-    }
-    const ANY: [&str; 3] = ["Object", "Serializable", "java.io.Serializable"];
-    if is_primitive(param) {
-        return match unboxed(arg) {
-            Some(primitive) => widens(primitive, param),
-            None => is_primitive(arg) && widens(arg, param),
-        };
-    }
-    if param.ends_with("[]") {
-        return arg.ends_with("[]") && {
-            let (arg, param) = (arg.trim_end_matches("[]"), param.trim_end_matches("[]"));
-            (!is_primitive(arg) && !is_primitive(param)) || arg == param
-        };
-    }
-    if arg.ends_with("[]") {
-        return ANY.contains(&param) || param == "Cloneable";
-    }
-    if ANY.contains(&param) {
-        return true;
-    }
-    if is_primitive(arg) {
-        return unboxed(param) == Some(arg)
-            || param == "Comparable"
-            || (param == "Number" && arg != "boolean" && arg != "char");
-    }
-    if unboxed(arg).is_some() {
-        return arg == param
-            || param == "Comparable"
-            || (param == "Number" && arg != "Boolean" && arg != "Character");
-    }
-    if arg == "String" {
-        return matches!(param, "String" | "CharSequence" | "Comparable");
-    }
-    // Some other class: it is not a `String` or a wrapper.
-    param != "String" && unboxed(param).is_none()
-        || classes::simple_name(arg) == classes::simple_name(param)
-}
-
-/// The type parameters in scope at a method: its own and those of the
-/// classes around it.
-fn type_params_at(method: &SyntaxNode) -> Vec<String> {
-    method
-        .ancestors()
-        .filter_map(|node| child_node(&node, TYPE_PARAMS))
-        .flat_map(|list| {
-            list.children()
-                .filter(|child| child.kind() == TYPE_PARAM)
-                .map(|param| ast::name_text(&param))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-/// Whether a call with these arguments can be a call of `method`.
-fn accepts(method: &SyntaxNode, args: &[SyntaxNode]) -> bool {
-    let params = ast::params(method);
-    let varargs = params
-        .last()
-        .is_some_and(|last| ast::tokens(last).any(|token| token.kind() == ELLIPSIS));
-    if varargs {
-        if args.len() + 1 < params.len() {
-            return false;
-        }
-    } else if args.len() != params.len() {
-        return false;
-    }
-    let type_params = type_params_at(method);
-    let fixed = if varargs {
-        params.len() - 1
-    } else {
-        params.len()
-    };
-    params.iter().zip(args).take(fixed).all(|(param, arg)| {
-        let declared = scope::Declared {
-            node: param.clone(),
-            ty: ast::declared_type(param),
-            is_field: false,
-        };
-        match (
-            scope::declared_type_text(&declared),
-            scope::evident_type(arg),
-        ) {
-            (Some(param), Some(arg)) => fits(&arg, &param, &type_params),
-            _ => true,
-        }
-    })
-}
-
 /// The innermost type around `site` that declares a method called `name`:
 /// the one an unqualified call of that name goes to.
 fn declaring_type(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
@@ -576,63 +507,48 @@ fn declaring_type(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
     None
 }
 
-/// Whether anything in the file, other than the method itself, calls or
-/// refers to the private method `method` of `owner`.
-fn is_method_used(root: &SyntaxNode, method: &SyntaxNode, owner: &SyntaxNode) -> bool {
-    let name = ast::name_text(method);
-    let inside = method.text_range();
-    root.descendants().any(|node| match node.kind() {
-        METHOD_CALL => {
-            let Some((called, args)) = ast::call(&node) else {
-                return false;
-            };
-            if called.text() != name || inside.contains_range(node.text_range()) {
-                return false;
-            }
-            let ours = match ast::receiver(&node) {
-                Some(receiver) => whose(&receiver, owner) != Whose::Theirs,
-                None => declaring_type(&node, &name).as_ref() == Some(owner),
-            };
-            ours && accepts(method, &ast::arguments(&args))
+/// The calls of methods and the references to them, by the method's name.
+fn calls_by_name(root: &SyntaxNode) -> HashMap<String, Vec<SyntaxNode>> {
+    let mut found: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+    for node in root.descendants() {
+        let name = match node.kind() {
+            METHOD_CALL => ast::call(&node).map(|(name, _)| name.text().to_string()),
+            METHOD_REF => member_name(&node).map(|name| name.text().to_string()),
+            _ => None,
+        };
+        if let Some(name) = name {
+            found.entry(name).or_default().push(node);
         }
-        METHOD_REF => {
-            member_name(&node).is_some_and(|token| token.text() == name)
-                && !inside.contains_range(node.text_range())
-                && node
-                    .children()
-                    .next()
-                    .is_none_or(|receiver| whose(&receiver, owner) != Whose::Theirs)
-        }
-        _ => false,
-    })
+    }
+    found
 }
 
-/// Whether a JUnit `@MethodSource` in the file names the method `name` as
-/// its source of arguments: by a string, or, with no string, by annotating
-/// a test of the same name.
-fn is_method_source(root: &SyntaxNode, name: &str) -> bool {
-    root.descendants()
-        .filter(|node| {
-            node.kind() == ANNOTATION
-                && classes::simple_name(&ast::annotation_name(node)) == "MethodSource"
-        })
-        .any(|annotation| {
-            let mut named = annotation
-                .descendants_with_tokens()
-                .filter_map(|element| element.into_token())
-                .filter(|token| token.kind() == STRING_LITERAL)
-                .peekable();
-            if named.peek().is_none() {
-                return annotation
-                    .parent()
-                    .and_then(|modifiers| modifiers.parent())
-                    .is_some_and(|test| ast::name_text(&test) == name);
-            }
-            named.any(|token| {
-                let source = token.text().trim_matches('"');
-                let source = source.split('(').next().unwrap_or(source);
-                source == name || source.rsplit('#').next() == Some(name)
-            })
+/// Whether any of `calls`, which have the name of the private method `method`
+/// of `owner`, may be of that method, other than from inside it.
+fn is_method_used(
+    types: &Types,
+    calls: &[SyntaxNode],
+    method: &SyntaxNode,
+    owner: &SyntaxNode,
+) -> bool {
+    let name = ast::name_text(method);
+    let inside = method.text_range();
+    calls
+        .iter()
+        .filter(|node| !inside.contains_range(node.text_range()))
+        .any(|node| {
+            let Some((_, args)) = ast::call(node) else {
+                // `this::name`, `Owner::name`.
+                return node
+                    .children()
+                    .next()
+                    .is_none_or(|receiver| whose(types, &receiver, owner) != Whose::Theirs);
+            };
+            let ours = match ast::receiver(node) {
+                Some(receiver) => whose(types, &receiver, owner) != Whose::Theirs,
+                None => declaring_type(node, &name).as_ref() == Some(owner),
+            };
+            ours && types.may_call(method, &ast::arguments(&args))
         })
 }
 
@@ -641,26 +557,33 @@ impl Rule for UnusedPrivateMethod {
         &METHOD_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL || !ast::has_modifier(node, PRIVATE_KW) {
-            return;
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let calls = LazyCell::new(|| calls_by_name(ctx.root));
+        let named = LazyCell::new(|| named_by_annotations(ctx.root));
+        let methods = ctx.root.descendants().filter(|node| {
+            node.kind() == METHOD_DECL
+                && ast::has_modifier(node, PRIVATE_KW)
+                && !is_marked_unused(node)
+        });
+        for method in methods {
+            let (Some(name), Some(owner)) = (ast::name(&method), ast::owner(&method)) else {
+                continue;
+            };
+            if SERIALIZATION_METHODS.contains(&name.text())
+                || has_listed_annotation(&method, ctx.options.list("ignored-annotations"))
+                || calls
+                    .get(name.text())
+                    .is_some_and(|calls| is_method_used(ctx.types(), calls, &method, &owner))
+                || named.contains(name.text())
+            {
+                continue;
+            }
+            out.push(Diagnostic::new(
+                &METHOD_META,
+                name.text_range(),
+                format!("private method `{}` is never called", name.text()),
+            ));
         }
-        let (Some(name), Some(owner)) = (ast::name(node), ast::owner(node)) else {
-            return;
-        };
-        if SERIALIZATION_METHODS.contains(&name.text())
-            || is_marked_unused(node)
-            || is_method_source(ctx.root, name.text())
-            || has_listed_annotation(node, ctx.options.list("ignored-annotations"))
-            || is_method_used(ctx.root, node, &owner)
-        {
-            return;
-        }
-        out.push(Diagnostic::new(
-            &METHOD_META,
-            name.text_range(),
-            format!("private method `{}` is never called", name.text()),
-        ));
     }
 }
 
@@ -711,6 +634,10 @@ fn is_proxy_read_object(method: &SyntaxNode) -> bool {
 impl Rule for UnusedFormalParameter {
     fn meta(&self) -> &'static RuleMeta {
         &PARAM_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -904,8 +831,12 @@ impl Rule for LocalVariableCouldBeFinal {
         &LOCAL_FINAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LOCAL_VAR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LOCAL_VAR_DECL || ast::has_modifier(node, FINAL_KW) {
+        if ast::has_modifier(node, FINAL_KW) {
             return;
         }
         let parent = node.parent().map(|parent| parent.kind());
@@ -960,6 +891,10 @@ static ARGUMENT_FINAL_META: RuleMeta = RuleMeta::new(
 impl Rule for MethodArgumentCouldBeFinal {
     fn meta(&self) -> &'static RuleMeta {
         &ARGUMENT_FINAL_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1159,6 +1094,10 @@ impl Rule for FinalLocalVariable {
         &FINAL_LOCAL_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let wants = |token: &str| {
             ctx.options
@@ -1232,58 +1171,7 @@ impl Rule for FinalLocalVariable {
     }
 }
 
-// --- Pattern variables, and parameters nothing reads --------------------------
-
-/// A pattern variable is the value that was tested, under the type it was
-/// found to have. Giving it another value leaves a name that says one
-/// thing and holds another.
-pub(crate) struct PatternVariableAssignment;
-
-static PATTERN_ASSIGNMENT_META: RuleMeta = RuleMeta::new(
-    "pattern-variable-assignment",
-    "the variables of `instanceof` patterns should not be assigned to",
-)
-.checkstyle("PatternVariableAssignment")
-.opt_in();
-
-impl Rule for PatternVariableAssignment {
-    fn meta(&self) -> &'static RuleMeta {
-        &PATTERN_ASSIGNMENT_META
-    }
-
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        // The patterns of `case` labels are let be, as Checkstyle has it.
-        let tested = node.kind() == TYPE_PATTERN
-            && node
-                .ancestors()
-                .find(|outer| !matches!(outer.kind(), TYPE_PATTERN | RECORD_PATTERN))
-                .is_some_and(|outer| outer.kind() == INSTANCEOF_EXPR);
-        if !tested {
-            return;
-        }
-        for usage in pattern_uses(node) {
-            // Only an assignment that is a statement of its own, to the
-            // name as it stands.
-            let assigned = usage.parent().is_some_and(|assignment| {
-                assignment.kind() == ASSIGN_EXPR
-                    && assignment.children().next().as_ref() == Some(&usage)
-                    && assignment
-                        .parent()
-                        .is_some_and(|statement| statement.kind() == EXPR_STMT)
-            });
-            if assigned {
-                out.push(Diagnostic::new(
-                    &PATTERN_ASSIGNMENT_META,
-                    usage.text_range(),
-                    format!(
-                        "the pattern variable `{}` is assigned to: use a variable of its own",
-                        ast::name_text(node)
-                    ),
-                ));
-            }
-        }
-    }
-}
+// --- Parameters nothing reads -------------------------------------------------
 
 /// Whether nothing takes the value of a parameter in `within`: it is not
 /// named there, or only to be given another value.
@@ -1310,10 +1198,11 @@ impl Rule for UnusedCatchParameterShouldBeUnnamed {
         &UNUSED_CATCH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         let Some(param) = child_node(node, PARAM) else {
             return;
         };
@@ -1352,10 +1241,11 @@ impl Rule for UnusedLambdaParameterShouldBeUnnamed {
         &UNUSED_LAMBDA_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LAMBDA_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != LAMBDA_EXPR {
-            return;
-        }
         let params: Vec<SyntaxNode> = match child_node(node, LAMBDA_PARAMS) {
             Some(list) => list
                 .children()

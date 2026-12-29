@@ -37,7 +37,7 @@ pub struct RuleScore {
 impl RuleScore {
     pub fn percent(&self) -> Option<f64> {
         let total = self.matched + self.missed + self.extra;
-        (total > 0).then(|| 100.0 * self.matched as f64 / total as f64)
+        (total > 0).then_some(100.0 * self.matched as f64 / total as f64)
     }
 }
 
@@ -50,11 +50,31 @@ pub struct Report {
     pub failed: BTreeSet<usize>,
 }
 
+impl Report {
+    /// Checkstyle's report without the files whose findings cannot be
+    /// trusted: when a check crashes on a file, what the others found in
+    /// that file so far is reported for the next one.
+    fn without_spills(mut self) -> Report {
+        self.failed = self
+            .failed
+            .iter()
+            .flat_map(|file| [*file, file + 1])
+            .collect();
+        self
+    }
+}
+
 pub struct Settings<'a> {
     /// Reuse a reference tool's earlier output for the same checks and files.
     pub use_cache: bool,
-    /// List disagreements of this rule only.
-    pub only_rule: Option<&'a str>,
+    /// Score this rule only.
+    pub only_rules: &'a [String],
+}
+
+impl Settings<'_> {
+    fn wants(&self, meta: &RuleMeta) -> bool {
+        self.only_rules.is_empty() || self.only_rules.iter().any(|only| only == meta.id)
+    }
 }
 
 // --- Caching ----------------------------------------------------------------
@@ -296,7 +316,9 @@ fn compare_with(
         .collect();
     let mut mismatches = Vec::new();
     let mut differing: BTreeSet<usize> = BTreeSet::new();
-    let listed = |rule: &str| settings.only_rule.is_none_or(|only| only == rule);
+    let listed = |rule: &str| {
+        settings.only_rules.is_empty() || settings.only_rules.iter().any(|only| only == rule)
+    };
     let keys: BTreeSet<(usize, &'static str)> = ours.keys().chain(theirs.keys()).copied().collect();
     for key @ (i, rule) in keys {
         let Some(score) = per_rule.get_mut(rule) else {
@@ -684,7 +706,7 @@ fn checkstyle_report(
         merged.failed.extend(report.failed);
     }
     merged.violations.sort();
-    Ok(Ok(merged))
+    Ok(Ok(merged.without_spills()))
 }
 
 /// Share of diagnostics on which WeaveJig and Checkstyle agree by rule and
@@ -710,7 +732,10 @@ pub fn checkstyle(
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
-    let rule_for = mirrored(|meta| meta.checkstyle);
+    let rule_for = mirrored(|meta| meta.checkstyle.filter(|_| settings.wants(meta)));
+    if rule_for.is_empty() {
+        return Ok(Score::unavailable(PART, name, "has no such rule"));
+    }
     let mut checks: Vec<&str> = rule_for.keys().copied().collect();
     checks.sort_unstable();
     let report = match checkstyle_report(sources, &jar, &jdk, &name, &checks, settings)? {
@@ -730,7 +755,6 @@ pub fn checkstyle(
 }
 
 use weavejig_linter::CHECKSTYLE_LAYOUT_CHECKS as LAYOUT_CHECKS;
-use weavejig_linter::PMD_TYPE_RULES as TYPE_RULES;
 
 /// How much of what one of Checkstyle's own configurations reports comes
 /// from checks WeaveJig has a rule for.
@@ -914,7 +938,7 @@ pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>)
         .filter(|(check, _)| {
             rule_for_check
                 .get(check)
-                .is_some_and(|meta| settings.only_rule.is_none_or(|only| only == meta.id))
+                .is_some_and(|meta| settings.wants(meta))
         })
         .collect();
 
@@ -972,9 +996,11 @@ pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>)
     // WeaveJig's side: each module, converted.
     let mut rules_scores = Vec::new();
     let mut mismatches = Vec::new();
-    for (variant, report) in variants.iter().zip(&reports) {
+    for (variant, report) in variants.iter().zip(reports) {
         let (check, properties) = **variant;
-        let report = report.as_ref().expect("every setting has a report by now");
+        let report = report
+            .expect("every setting has a report by now")
+            .without_spills();
         let meta = rule_for_check[check];
         let label: &'static str = Box::leak(variant_label(check, properties).into_boxed_str());
         let config = modules_config(&[(check, module_xml(check, properties))]);
@@ -1001,7 +1027,7 @@ pub fn options(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>)
             PART,
             &sources,
             name.clone(),
-            report,
+            &report,
             &rule_for,
             &rules.with_suppression_names(SuppressionNames::NONE),
             None,
@@ -1475,7 +1501,7 @@ pub fn takeover(
             },
         )
     })? {
-        Ok(report) => report,
+        Ok(report) => report.without_spills(),
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
@@ -1787,13 +1813,21 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
 
-    let rule_for = mirrored(|meta| meta.pmd.map(|rule| rule.name));
+    // PMD does not run the rules for old versions of Java on this code.
+    let mut rule_for = mirrored(|meta| {
+        meta.pmd
+            .filter(|_| settings.wants(meta) && !meta.old_java)
+            .map(|rule| rule.name)
+    });
+    let left_out = if settings.only_rules.is_empty() {
+        let all = rule_for.len();
+        rule_for.retain(|_, meta| !NEEDS_JUNIT.contains(&meta.id));
+        all - rule_for.len()
+    } else {
+        0
+    };
     if rule_for.is_empty() {
-        return Ok(Score::unavailable(
-            PART,
-            name,
-            "no rule mirrors a PMD rule yet",
-        ));
+        return Ok(Score::unavailable(PART, name, "has no such rule"));
     }
     let mut rules: Vec<PmdRule> = rule_for.values().filter_map(|meta| meta.pmd).collect();
     rules.sort_unstable_by_key(|rule| (rule.category, rule.name));
@@ -1802,7 +1836,7 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         Err(why) => return Ok(Score::unavailable(PART, name, why)),
     };
     let rules = rule_set(&rule_for, SuppressionNames::PMD)?;
-    Ok(compare(
+    let mut score = compare(
         sources,
         name,
         &report,
@@ -1810,8 +1844,23 @@ pub fn pmd(sources: &[Source], manifest: &Manifest, settings: &Settings<'_>) -> 
         &rules,
         LineMatch::Within,
         settings,
-    ))
+    );
+    if left_out > 0 {
+        score.detail.push_str(&format!(
+            "; {left_out} rules left out, which PMD needs JUnit for"
+        ));
+    }
+    Ok(score)
 }
+
+/// Rules that report nothing in PMD unless the libraries that define the
+/// assertions are on its class path. They are only scored when asked for by
+/// name.
+const NEEDS_JUNIT: [&str; 3] = [
+    "assert-equals-argument-order",
+    "simplifiable-test-assertion",
+    "unit-test-assertions-should-include-message",
+];
 
 /// How much of what PMD's `quickstart` ruleset reports comes from rules
 /// WeaveJig has a rule for. `quickstart` is the ruleset PMD's documentation
@@ -1850,39 +1899,23 @@ pub fn pmd_coverage(
     };
 
     let mirrored_rules = mirrored(|meta| meta.pmd.map(|rule| rule.name));
-    let (mut mirrored, mut typed, mut other) = (0, 0, 0);
+    let (mut mirrored, mut other) = (0, 0);
     let mut missing: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, rule, _) in &report.violations {
         if mirrored_rules.contains_key(rule.as_str()) {
             mirrored += 1;
-        } else if TYPE_RULES.contains(&rule.as_str()) {
-            typed += 1;
         } else {
             other += 1;
             *missing.entry(rule).or_default() += 1;
         }
     }
     let considered = mirrored + other;
-    let detail = format!(
-        "{mirrored}/{considered} diagnostics are from rules WeaveJig mirrors \
-         ({typed} more are from rules that need types, which WeaveJig does not analyse)"
-    );
+    let detail = format!("{mirrored}/{considered} diagnostics are from rules WeaveJig mirrors");
     let mut missing: Vec<(&str, usize)> = missing.into_iter().collect();
     missing.sort_by_key(|(rule, count)| (std::cmp::Reverse(*count), *rule));
     let mismatches = missing
         .iter()
-        .map(|(rule, count)| {
-            match weavejig_linter::PMD_NEAR_RULES
-                .iter()
-                .find(|(near, _)| near == rule)
-            {
-                Some((_, ids)) => format!(
-                    "{rule}: {count} diagnostics, no rule (`{}` is close)",
-                    ids.join("`, `")
-                ),
-                None => format!("{rule}: {count} diagnostics, no rule"),
-            }
-        })
+        .map(|(rule, count)| format!("{rule}: {count} diagnostics, no rule"))
         .collect();
     Ok(Score::measured(
         PART, name, mirrored, considered, detail, mismatches,
@@ -2025,6 +2058,8 @@ pub fn render_rules(score: &Score) -> String {
 
 #[cfg(test)]
 mod tests {
+    use weavejig_linter::{PMD_KEYWORD_RULES, PMD_TYPE_RULES};
+
     use super::*;
 
     #[test]
@@ -2086,22 +2121,14 @@ mod tests {
 
     #[test]
     fn pmd_rules_set_aside_have_no_rule() {
-        // A PMD rule is mirrored, set aside as needing types, or handed to
-        // a rule that is close to it: one of the three.
+        // A PMD rule is mirrored, or set aside: one of the two.
         let mirrored = mirrored(|meta| meta.pmd.map(|pmd| pmd.name));
-        for rule in TYPE_RULES {
-            assert!(!mirrored.contains_key(rule), "{rule}");
-        }
-        assert!(TYPE_RULES.is_sorted());
-        let ids: Vec<&str> = all_rules().iter().map(|rule| rule.meta().id).collect();
-        for (rule, near) in weavejig_linter::PMD_NEAR_RULES {
-            assert!(!mirrored.contains_key(rule), "{rule}");
-            assert!(!TYPE_RULES.contains(&rule), "{rule}");
-            for id in near {
-                assert!(ids.contains(id), "{id}");
+        for rules in [&PMD_TYPE_RULES[..], &PMD_KEYWORD_RULES] {
+            for rule in rules {
+                assert!(!mirrored.contains_key(rule), "{rule}");
             }
+            assert!(rules.is_sorted());
         }
-        assert!(weavejig_linter::PMD_NEAR_RULES.is_sorted_by_key(|(rule, _)| rule));
     }
 
     #[test]
@@ -2263,7 +2290,7 @@ This statement should have braces
         };
         let settings = Settings {
             use_cache: false,
-            only_rule: Some("upper-ell"),
+            only_rules: &["upper-ell".to_string()],
         };
         let compared = |line_match| {
             compare(
@@ -2303,7 +2330,7 @@ This statement should have braces
         };
         let settings = Settings {
             use_cache: false,
-            only_rule: Some("need-braces"),
+            only_rules: &["need-braces".to_string()],
         };
         let matched = |line_match| {
             let score = compare(

@@ -2,8 +2,8 @@
 //! punctuation that is left over around them.
 
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_node, child_token,
-    first_token, next_significant_token, prev_significant_token,
+    SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, child_node,
+    child_token, first_token, next_significant_token, prev_significant_token,
 };
 
 use crate::options::{OptionDefault, OptionSpec};
@@ -32,10 +32,11 @@ impl Rule for InnerTypeLast {
         &INNER_TYPE_LAST_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         // Nothing in a method is looked at: not a class declared there,
         // and not what is nested in one.
         let in_code = node.ancestors().any(|outer| {
@@ -83,8 +84,12 @@ impl Rule for MissingCtor {
         &MISSING_CTOR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL || ast::has_modifier(node, ABSTRACT_KW) {
+        if ast::has_modifier(node, ABSTRACT_KW) {
             return;
         }
         if ast::members(node)
@@ -138,10 +143,11 @@ impl Rule for AbstractClassName {
         &ABSTRACT_CLASS_NAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_DECL {
-            return;
-        }
         let name = ast::name_text(node);
         let named = ctx.options.matches("format", &name);
         let is_abstract = ast::has_modifier(node, ABSTRACT_KW);
@@ -230,9 +236,12 @@ impl Rule for UncommentedMain {
         &UNCOMMENTED_MAIN_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_DECL
-            || ast::name_text(node) != "main"
+        if ast::name_text(node) != "main"
             || !ast::has_modifier(node, PUBLIC_KW)
             || !ast::has_modifier(node, STATIC_KW)
         {
@@ -352,6 +361,10 @@ impl Rule for InterfaceMemberImpliedModifier {
         &INTERFACE_MEMBER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !ast::owner(node).is_some_and(|owner| owner.kind() == INTERFACE_DECL) {
             return;
@@ -434,6 +447,10 @@ impl Rule for ClassMemberImpliedModifier {
         &CLASS_MEMBER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ENUM_DECL, INTERFACE_DECL, RECORD_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let option = match node.kind() {
             ENUM_DECL => "violate-implied-static-on-nested-enum",
@@ -476,9 +493,12 @@ impl Rule for AvoidDoubleBraceInitialization {
         &DOUBLE_BRACE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY || node.parent().is_none_or(|parent| parent.kind() != NEW_EXPR)
-        {
+        if node.parent().is_none_or(|parent| parent.kind() != NEW_EXPR) {
             return;
         }
         let mut members = node.children().peekable();
@@ -517,8 +537,12 @@ impl Rule for AvoidNoArgumentSuperConstructorCall {
         &NO_ARG_SUPER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != METHOD_CALL || child_token(node, IDENT).is_some() {
+        if child_token(node, IDENT).is_some() {
             return;
         }
         // `super()` itself, not `outer.super()`.
@@ -586,8 +610,12 @@ impl Rule for ArrayTrailingComma {
         &ARRAY_TRAILING_COMMA_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ARRAY_INIT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ARRAY_INIT || in_annotation(node) || trailing_comma(node).is_some() {
+        if in_annotation(node) || trailing_comma(node).is_some() {
             return;
         }
         let (Some(last), Some(open), Some(close)) = (
@@ -633,8 +661,12 @@ impl Rule for NoArrayTrailingComma {
         &NO_ARRAY_TRAILING_COMMA_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[ARRAY_INIT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != ARRAY_INIT || in_annotation(node) {
+        if in_annotation(node) {
             return;
         }
         if let Some(comma) = trailing_comma(node) {
@@ -662,11 +694,14 @@ impl Rule for NoEnumTrailingComma {
         &NO_ENUM_TRAILING_COMMA_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY
-            || node
-                .parent()
-                .is_none_or(|parent| parent.kind() != ENUM_DECL)
+        if node
+            .parent()
+            .is_none_or(|parent| parent.kind() != ENUM_DECL)
         {
             return;
         }
@@ -705,11 +740,14 @@ impl Rule for UnnecessarySemicolonInEnumeration {
         &SEMICOLON_IN_ENUM_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY
-            || node
-                .parent()
-                .is_none_or(|parent| parent.kind() != ENUM_DECL)
+        if node
+            .parent()
+            .is_none_or(|parent| parent.kind() != ENUM_DECL)
         {
             return;
         }
@@ -786,10 +824,11 @@ impl Rule for UnnecessarySemicolonAfterTypeMemberDeclaration {
         &SEMICOLON_AFTER_MEMBER_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EMPTY_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != EMPTY_DECL {
-            return;
-        }
         let Some(body) = node.parent().filter(|parent| parent.kind() == CLASS_BODY) else {
             return;
         };
@@ -859,11 +898,14 @@ impl Rule for UnnecessarySemicolonAfterOuterTypeDeclaration {
         &SEMICOLON_AFTER_TYPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EMPTY_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != EMPTY_DECL
-            || node
-                .parent()
-                .is_none_or(|parent| parent.kind() != COMPILATION_UNIT)
+        if node
+            .parent()
+            .is_none_or(|parent| parent.kind() != COMPILATION_UNIT)
         {
             return;
         }
@@ -904,10 +946,11 @@ impl Rule for UnnecessarySemicolonInTryWithResources {
         &SEMICOLON_IN_TRY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RESOURCE_LIST]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != RESOURCE_LIST {
-            return;
-        }
         let Some(close) = child_token(node, R_PAREN) else {
             return;
         };
@@ -983,29 +1026,20 @@ static SEALED_META: RuleMeta = RuleMeta::new(
 .checkstyle("SealedShouldHavePermitsList")
 .opt_in();
 
-/// The `sealed` of a declaration; in `non-sealed`, the word follows a `-`.
-fn sealed_modifier(node: &SyntaxNode) -> Option<SyntaxToken> {
-    ast::tokens(&ast::modifiers(node)?).find(|token| {
-        token.kind() == IDENT
-            && token.text() == "sealed"
-            && token
-                .prev_token()
-                .is_none_or(|before| before.kind() != MINUS)
-    })
-}
-
 impl Rule for SealedShouldHavePermitsList {
     fn meta(&self) -> &'static RuleMeta {
         &SEALED_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, INTERFACE_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), CLASS_DECL | INTERFACE_DECL)
-            || child_node(node, PERMITS_CLAUSE).is_some()
-        {
+        if child_node(node, PERMITS_CLAUSE).is_some() {
             return;
         }
-        if sealed_modifier(node).is_some() {
+        if ast::sealed_modifier(node).is_some() {
             // Reported where the declaration starts, as Checkstyle has it.
             let at = first_token(node).map_or(node.text_range(), |token| token.text_range());
             out.push(Diagnostic::new(

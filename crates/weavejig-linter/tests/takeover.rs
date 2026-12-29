@@ -191,9 +191,8 @@ class C {
   }
 }
 ";
-    // Only an assignment that is a statement of its own, to the variable
-    // of an `instanceof`.
-    assert_eq!(lines("pattern-variable-assignment", text), [4, 5, 9]);
+    // Only the variables of an `instanceof` count.
+    assert_eq!(lines("pattern-variable-assignment", text), [4, 5, 6, 9]);
 }
 
 #[test]
@@ -550,6 +549,27 @@ fn headers_that_are_patterns() {
             &unlicensed
         ),
         []
+    );
+}
+
+#[test]
+fn headers_of_several_origins() {
+    let headers = |headers: &[&str]| [("headers", list(headers))];
+    let ours = "^// Copyright \\d{4} \\w+$\n^// Licensed .*$\n^package\n";
+    let theirs = "^// Someone else's$\n\n^package";
+    let rule = "multi-file-regexp-header";
+    assert_eq!(lines_with(rule, &headers(&[]), LICENSED), []);
+    assert_eq!(lines_with(rule, &headers(&[ours, theirs]), LICENSED), []);
+    assert_eq!(lines_with(rule, &headers(&[theirs, ours]), LICENSED), []);
+    let other = "// Someone else's\n\npackage p;\n";
+    assert_eq!(lines_with(rule, &headers(&[ours, theirs]), other), []);
+    // What is reported is how a file differs from the first header.
+    let neither = "// Copyright 2020 Us\n\npackage p;\n";
+    assert_eq!(lines_with(rule, &headers(&[ours, theirs]), neither), [2]);
+    assert_eq!(lines_with(rule, &headers(&[theirs, ours]), neither), [1]);
+    assert_eq!(
+        lines_with(rule, &headers(&[ours, theirs]), "class C {}\n"),
+        [1]
     );
 }
 
@@ -913,4 +933,51 @@ class D extends Unseen {
     // it final, the one with an annotation of its own, or the one whose
     // class extends a class nobody has seen.
     assert_eq!(lines("useless-overriding-method", text), [9, 19]);
+}
+
+/// Comments in Markdown document a declaration, and refer to types.
+#[test]
+fn markdown_is_javadoc() {
+    let text = "package p;
+
+import a.Linked;
+import a.Seen;
+import a.Text;
+import a.Unused;
+
+/// Uses [Linked#go(int)] and [this][Text].
+///
+/// @see Seen
+public class C {
+  /// Goes.
+  public void go(int a) {
+    a++;
+    a++;
+  }
+
+  // Not a doc comment.
+  public void stop(int a) {
+    a++;
+    a++;
+  }
+}
+";
+    assert_eq!(lines("unused-imports", text), [6]);
+    assert_eq!(lines("unnecessary-import", text), [6]);
+    assert_eq!(lines("missing-javadoc-method", text), [19]);
+    assert!(lines("missing-javadoc-type", text).is_empty());
+}
+
+#[test]
+fn messages_are_one_line() {
+    let long = "x".repeat(200);
+    let text = format!(
+        "class C {{ String a = \"\"\"\n  a\n  b\"\"\", b = \"\"\"\n  a\n  b\"\"\", c = \"{long}\", d = \"{long}\"; }}"
+    );
+    let found = lint(&text, &rules_with("multiple-string-literals", &[]));
+    assert_eq!(found.len(), 2);
+    for diagnostic in found {
+        assert!(!diagnostic.message.contains('\n'), "{}", diagnostic.message);
+        assert!(diagnostic.message.len() < 120, "{}", diagnostic.message);
+    }
 }

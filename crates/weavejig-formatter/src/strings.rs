@@ -17,26 +17,30 @@
 //!   lone string literal; a comment between two literals ends a run. A run
 //!   is rewritten when one of its literals is on a line longer than the
 //!   width, and its literals are first merged into one.
-//! - The text breaks before a space, which starts the next piece, and after
-//!   the last of one or more `\n` or `\r` escapes. Each piece takes as many
-//!   words as fit. A piece shorter than five characters is never broken off
-//!   at a space; a word that does not fit anywhere runs past the width.
-//! - A word too long for any line may instead be cut where one of the
-//!   merged literals started, if the part before that fits on the line. A
-//!   run with no space or line break in it at all is left as it is.
+//! - The text breaks before whitespace or a `\t`, which starts the next piece, and
+//!   after the last of one or more `\n` or `\r` escapes. Each piece takes as
+//!   many words as fit. A piece shorter than five characters is never broken
+//!   off; a word that does not fit anywhere runs past the width.
+//! - It also breaks where one of the merged literals started, if that literal
+//!   has nowhere to break itself.
 //! - The last piece must fit together with whatever follows the run on its
-//!   line (`);`, say). When the rest of the text would fit on a line but not
-//!   with that, the line is filled only up to where it does.
+//!   line (`);`, say). When all that is left of the text would fit on a line,
+//!   the lines from there on are shorter by as much. This happens again at
+//!   each further line, which only shows if what follows is long.
+
 //! - The first piece stays where the run started. The `+` of each further
-//!   piece goes under the `+` before the run, or four columns to the right
-//!   of the run if it starts its expression.
+//!   piece goes where the piece then lines up with the first, or four
+//!   columns to the right of the run if it starts its expression.
 //! - A literal whose meaning would change is left alone: the receiver of a
 //!   method call or field access, a cast's operand, and the like.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
+use crate::width::width;
 use weavejig_syntax::{
-    SyntaxKind::*, SyntaxNode, SyntaxToken, TextSize, parse, significant_children,
+    SyntaxKind::*, SyntaxNode, SyntaxToken, TextRange, TextSize, first_token, last_token, parse,
+    significant_children,
 };
 
 /// The shortest piece that is broken off at a space.
@@ -50,8 +54,8 @@ pub(crate) struct Run {
     /// with the same value without changing what the code means. It cannot
     /// when it is the operand of something that binds tighter than `+`.
     pub(crate) splittable: bool,
-    /// The `+` before the run, if the run is not the first operand.
-    pub(crate) plus_before: Option<SyntaxToken>,
+    /// Whether a `+` comes before the run: it is not the first operand.
+    pub(crate) after_plus: bool,
 }
 
 /// The token of a string literal expression.
@@ -107,7 +111,7 @@ pub(crate) fn runs(root: &SyntaxNode) -> Vec<Run> {
             runs.push(Run {
                 literals: vec![literal],
                 splittable: parent.is_none_or(|parent| splittable_in(&parent)),
-                plus_before: None,
+                after_plus: false,
             });
         } else if additive_operator(&node).is_some() {
             let continues_chain = node.parent().is_some_and(|parent| {
@@ -169,7 +173,7 @@ fn chain_runs(top: &SyntaxNode, runs: &mut Vec<Run>) {
         runs.push(Run {
             literals,
             splittable: operators.get(j - 1).is_none_or(|op| op.kind() == PLUS),
-            plus_before: (i > 0).then(|| operators[i - 1].clone()),
+            after_plus: i > 0,
         });
         i = j;
     }
@@ -290,67 +294,71 @@ fn atom_len(rest: &str) -> usize {
 }
 
 /// A word of a string being split: where it is in the text, how wide it is,
-/// whether the string must break after it, and where inside it one of the
-/// literals that were merged started (with the width before that point).
-#[derive(Clone)]
+/// and whether the string must break after it.
+#[derive(Default)]
 struct Word {
     start: usize,
     end: usize,
     width: usize,
     hard_break: bool,
-    cuts: Vec<(usize, usize)>,
 }
 
-/// Cuts the content of a string literal into words: a new word starts at
-/// every space, and after the last of one or more `\n` or `\r` escapes.
-/// `boundaries` are where the literals merged into `content` started.
+/// Cuts the content of a string into words. A new word starts at every space
+/// and tab, and after the last of one or more `\n` or `\r` escapes.
+///
+/// `boundaries` are where the literals merged into `content` started. Each of
+/// them ends a series of line breaks, and starts a new word if the literal is
+/// a single word itself.
 fn words(content: &str, boundaries: &[usize]) -> Vec<Word> {
+    let is_space = |atom: &str| atom == "\\t" || atom.starts_with(char::is_whitespace);
+    let is_line_break = |atom: &str| matches!(atom, "\\n" | "\\r");
     let mut words: Vec<Word> = Vec::new();
-    let mut word = Word {
-        start: 0,
-        end: 0,
-        width: 0,
-        hard_break: false,
-        cuts: Vec::new(),
-    };
-    let mut end_word = |word: &mut Word, at: usize, hard_break: bool| {
-        let next = Word {
-            start: at,
-            end: at,
-            width: 0,
-            hard_break: false,
-            cuts: Vec::new(),
-        };
-        let mut done = std::mem::replace(word, next);
-        done.end = at;
-        done.hard_break = hard_break;
-        words.push(done);
-    };
-    let line_break = |atom: &str| matches!(atom, "\\n" | "\\r");
-    let mut i = 0;
-    while i < content.len() {
-        let len = atom_len(&content[i..]);
-        let atom = &content[i..i + len];
-        if i > word.start {
-            if atom == " " {
-                end_word(&mut word, i, false);
-            } else if boundaries.contains(&i) {
-                word.cuts.push((i, word.width));
+    let mut word = Word::default();
+    let mut starts = boundaries.iter().copied().peekable();
+    while let Some(start) = starts.next() {
+        let literal = &content[start..starts.peek().copied().unwrap_or(content.len())];
+        let mut atoms = atoms(literal).peekable();
+        let is_word = !atoms
+            .clone()
+            .any(|(_, atom)| is_space(atom) || is_line_break(atom));
+        while let Some((offset, atom)) = atoms.next() {
+            let at = start + offset;
+            if at > word.start && (is_space(atom) || (is_word && offset == 0)) {
+                word.end = at;
+                // At the end of a word, an escaped backslash and an `n` pass
+                // for a line break: `\\n`.
+                let text = &content[word.start..at];
+                word.hard_break = text.ends_with("\\n") || text.ends_with("\\r");
+                words.push(std::mem::take(&mut word));
+                word.start = at;
+            }
+            word.width += width(atom);
+            if is_line_break(atom) && !atoms.peek().is_some_and(|(_, next)| is_line_break(next)) {
+                word.end = at + atom.len();
+                word.hard_break = true;
+                let next = word.end;
+                words.push(std::mem::take(&mut word));
+                word.start = next;
             }
         }
-        word.width += atom.chars().count();
-        i += len;
-        if line_break(atom)
-            && i < content.len()
-            && !line_break(&content[i..i + atom_len(&content[i..])])
-        {
-            end_word(&mut word, i, true);
-        }
     }
-    if i > word.start {
-        end_word(&mut word, i, false);
+    if word.width > 0 {
+        word.end = content.len();
+        words.push(word);
     }
     words
+}
+
+/// The characters and escapes in the content of a string literal, with
+/// their offsets.
+fn atoms(content: &str) -> impl Iterator<Item = (usize, &str)> + Clone {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at;
+        let rest = &content[start..];
+        at += (!rest.is_empty()).then(|| atom_len(rest))?;
+        Some((start, &content[start..at]))
+    })
 }
 
 /// The columns a run of literals is split for: where the first piece
@@ -362,66 +370,40 @@ struct Columns {
     trailing: usize,
 }
 
-/// Splits `content` into pieces for `columns`. Pieces break between
-/// [`words`]. A word too long for any line is cut where one of the merged
-/// literals started, if the part before that still fits on this one.
+/// Splits `content` into pieces for `columns`, between [`words`].
 fn split<'a>(
     content: &'a str,
     boundaries: &[usize],
     columns: &Columns,
     width: usize,
 ) -> Vec<&'a str> {
-    let mut words = words(content, boundaries);
+    let words = words(content, boundaries);
     let mut pieces = Vec::new();
     let mut column = columns.first;
+    let mut limit = width;
     let mut i = 0;
+
     while i < words.len() {
         let segment_end = words[i..]
             .iter()
             .position(|word| word.hard_break)
             .map_or(words.len(), |k| i + k + 1);
+
         // Two columns for the quotes.
-        let remaining = 2 + words[i..segment_end].iter().map(|w| w.width).sum::<usize>();
-        let mut limit = width;
-        if segment_end == words.len()
-            && column + remaining <= width
-            && column + remaining + columns.trailing > width
-        {
-            limit = width.saturating_sub(columns.trailing);
+        let remaining = 2 + words[i..].iter().map(|word| word.width).sum::<usize>();
+        if column + remaining <= limit {
+            limit = limit.saturating_sub(columns.trailing);
         }
         let start = words[i].start;
         let mut end = start;
         let mut len = 0;
         while i < segment_end {
             let word = &words[i];
-            if column + 2 + len + word.width <= limit {
-                len += word.width;
-                end = word.end;
-                i += 1;
-                continue;
-            }
-            // A word that would fit on a line of its own moves there whole.
-            let fits_alone = columns.rest + 2 + word.width <= width;
-            let cut = word.cuts.iter().rev().copied().find(|&(_, before)| {
-                !fits_alone && column + 2 + len + before <= limit && len + before >= MIN_PIECE
-            });
-            if let Some((at, before)) = cut {
-                end = at;
-                let rest = &mut words[i];
-                rest.start = at;
-                rest.width -= before;
-                rest.cuts = rest
-                    .cuts
-                    .iter()
-                    .filter(|&&(offset, _)| offset > at)
-                    .map(|&(offset, w)| (offset, w - before))
-                    .collect();
+
+            // A piece too short to break off takes the next word anyway.
+            if column + 2 + len + word.width > limit && len >= MIN_PIECE {
                 break;
             }
-            if len >= MIN_PIECE {
-                break;
-            }
-            // Too short to break off: the word joins this piece anyway.
             len += word.width;
             end = word.end;
             i += 1;
@@ -432,13 +414,13 @@ fn split<'a>(
     pieces
 }
 
-/// Byte offsets of the lines of `text` that are wider than `width`.
-fn long_lines(text: &str, width: usize) -> Vec<(usize, usize)> {
+/// Byte offsets of the lines of `text` that are wider than `line_width`.
+fn long_lines(text: &str, line_width: usize) -> Vec<(usize, usize)> {
     let mut lines = Vec::new();
     let mut start = 0;
     for line in text.split_inclusive('\n') {
         let body = line.trim_end_matches(['\n', '\r']);
-        if body.chars().count() > width {
+        if width(body) > line_width {
             lines.push((start, start + body.len()));
         }
         start += line.len();
@@ -449,13 +431,20 @@ fn long_lines(text: &str, width: usize) -> Vec<(usize, usize)> {
 /// The column of byte offset `offset` in `text`.
 fn column(text: &str, offset: usize) -> usize {
     let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
-    text[line_start..offset].chars().count()
+    width(&text[line_start..offset])
+}
+
+/// Text with its long strings split.
+pub(crate) struct Reflowed {
+    pub(crate) text: String,
+    /// Where the statements that had a string split in them were before.
+    pub(crate) statements: Vec<Range<usize>>,
 }
 
 /// `formatted` with every long string literal split as google-java-format
 /// splits it, or `None` if nothing changes.
-pub(crate) fn reflow(formatted: &str, width: usize) -> Option<String> {
-    let long = long_lines(formatted, width);
+pub(crate) fn reflow(formatted: &str, line_width: usize) -> Option<Reflowed> {
+    let long = long_lines(formatted, line_width);
     if !long
         .iter()
         .any(|&(start, end)| formatted[start..end].contains('"'))
@@ -480,7 +469,9 @@ pub(crate) fn reflow(formatted: &str, width: usize) -> Option<String> {
         return None;
     }
     let mut edits = Vec::new();
-    for run in runs(&parse.syntax()) {
+    let mut statements = Vec::new();
+    let root = parse.syntax();
+    for run in runs(&root) {
         if !run.splittable {
             continue;
         }
@@ -489,8 +480,11 @@ pub(crate) fn reflow(formatted: &str, width: usize) -> Option<String> {
                 .literals
                 .iter()
                 .any(|literal| on_long_line(usize::from(literal.text_range().start())));
-            if long && let Some(edit) = reflow_run(formatted, &run, width) {
+            if long && let Some(edit) = reflow_run(formatted, &run, line_width) {
                 edits.push(edit);
+                if let Some(first) = run.literals.first() {
+                    statements.extend(statement_of(first));
+                }
             }
         }
     }
@@ -498,8 +492,10 @@ pub(crate) fn reflow(formatted: &str, width: usize) -> Option<String> {
         return None;
     }
     edits.sort_by_key(|&(start, _, _)| start);
+
     let mut out = String::with_capacity(formatted.len() + edits.len() * 16);
     let mut done = 0;
+
     for (i, (start, end, replacement)) in edits.into_iter().enumerate() {
         // Each edit was worked out from the columns of `formatted`. A run
         // that starts on the line where the previous edit ended has moved,
@@ -512,7 +508,46 @@ pub(crate) fn reflow(formatted: &str, width: usize) -> Option<String> {
         done = end;
     }
     out.push_str(&formatted[done..]);
-    Some(out)
+    statements.sort_by_key(|range: &TextRange| (range.start(), range.end()));
+    statements.dedup();
+    Some(Reflowed {
+        text: out,
+        statements: statements.into_iter().map(Range::from).collect(),
+    })
+}
+
+/// The statement or member with a rewritten literal in it, as far as
+/// google-java-format lays it out again: a statement around a lambda, an
+/// anonymous class or a `switch` that has a value goes with all of that, but
+/// `if (a) {..}` or a class only with the part the literal is in.
+fn statement_of(literal: &SyntaxToken) -> Option<TextRange> {
+    let mut statement = None;
+    let mut inner = None;
+    for node in literal.parent_ancestors() {
+        let parent = node.parent()?.kind();
+        if matches!(node.kind(), LAMBDA_EXPR | NEW_EXPR | SWITCH_EXPR) {
+            statement = None;
+        } else if statement.is_none()
+            && matches!(parent, BLOCK | CLASS_BODY | SWITCH_GROUP | SWITCH_RULE)
+        {
+            let has_body = node
+                .children()
+                .any(|child| matches!(child.kind(), BLOCK | CLASS_BODY | SWITCH_BLOCK));
+            let end = match &inner {
+                Some(inner) if has_body => inner,
+                _ => &node,
+            };
+            statement = Some(TextRange::new(
+                first_token(&node)?.text_range().start(),
+                last_token(end)?.text_range().end(),
+            ));
+        }
+        if parent == COMPILATION_UNIT {
+            break;
+        }
+        inner = Some(node);
+    }
+    statement
 }
 
 /// `run` cut wherever a comment lies between two of its literals: the
@@ -522,18 +557,15 @@ fn without_comments(run: Run) -> Vec<Run> {
     let mut current = Run {
         literals: Vec::new(),
         splittable: run.splittable,
-        plus_before: run.plus_before,
+        after_plus: run.after_plus,
     };
     for literal in run.literals {
         if let Some(previous) = current.literals.last() {
-            let mut plus = None;
             let mut commented = false;
             let mut token = previous.next_token();
             while let Some(t) = token.filter(|t| *t != literal) {
                 commented |= t.kind().is_comment();
-                if t.kind() == PLUS {
-                    plus = Some(t.clone());
-                }
+
                 token = t.next_token();
             }
             if commented {
@@ -542,7 +574,7 @@ fn without_comments(run: Run) -> Vec<Run> {
                     Run {
                         literals: Vec::new(),
                         splittable: run.splittable,
-                        plus_before: plus,
+                        after_plus: true,
                     },
                 );
                 runs.push(done);
@@ -555,7 +587,7 @@ fn without_comments(run: Run) -> Vec<Run> {
 }
 
 /// The replacement for one run: its byte range and new text.
-fn reflow_run(text: &str, run: &Run, width: usize) -> Option<(usize, usize, String)> {
+fn reflow_run(text: &str, run: &Run, line_width: usize) -> Option<(usize, usize, String)> {
     let (first, last) = (run.literals.first()?, run.literals.last()?);
     let contents: Vec<&str> = run
         .literals
@@ -565,15 +597,11 @@ fn reflow_run(text: &str, run: &Run, width: usize) -> Option<(usize, usize, Stri
     let merged = contents.concat();
     let boundaries: Vec<usize> = contents
         .iter()
-        .scan(0, |offset, content| {
-            *offset += content.len();
-            Some(*offset)
+        .scan(0, |end, content| {
+            *end += content.len();
+            Some(*end - content.len())
         })
         .collect();
-    // Text with nowhere to break is left as it is, however it was split.
-    if words(&merged, &[]).len() < 2 {
-        return None;
-    }
     let expected = concat_value(contents.iter().copied())?;
     if value(&merged)? != expected {
         return None; // Merging would join escapes, as in `"\1" + "2"`.
@@ -582,21 +610,21 @@ fn reflow_run(text: &str, run: &Run, width: usize) -> Option<(usize, usize, Stri
     let start = usize::from(first.text_range().start());
     let end = usize::from(last.text_range().end());
     let first_column = column(text, start);
-    let plus_column = match &run.plus_before {
-        Some(plus) => column(text, usize::from(plus.text_range().start())),
-        None => first_column + 4,
+    let plus_column = if run.after_plus {
+        first_column.saturating_sub("+ ".len())
+    } else {
+        first_column + 4
     };
     let line_end = text[end..].find('\n').map_or(text.len(), |i| end + i);
-    let trailing = text[end..line_end].trim_end_matches('\r').chars().count();
+    let trailing = width(text[end..line_end].trim_end_matches('\r'));
 
     let columns = Columns {
         first: first_column,
         rest: plus_column + 2,
         trailing,
     };
-    let pieces = split(&merged, &boundaries, &columns, width);
-    if pieces.is_empty() || pieces == contents || concat_value(pieces.iter().copied())? != expected
-    {
+    let pieces = split(&merged, &boundaries, &columns, line_width);
+    if pieces.is_empty() || concat_value(pieces.iter().copied())? != expected {
         return None;
     }
     let mut replacement = String::new();
@@ -656,7 +684,7 @@ mod tests {
             rest,
             trailing,
         };
-        split(content, &[], &columns, 100)
+        split(content, &[0], &columns, 100)
     }
 
     #[test]
@@ -704,27 +732,34 @@ mod tests {
     }
 
     #[test]
-    fn literals_that_were_joined_may_stay_apart() {
-        let words = "ab ".repeat(20);
-        let long = "a".repeat(95);
-        let merged = format!("{words}{long}");
-        let columns = Columns {
-            first: 8,
-            rest: 14,
-            trailing: 2,
+    fn literals_that_are_one_word_may_stay_apart() {
+        let split = |literals: &[&str]| {
+            let merged = literals.concat();
+            let starts: Vec<usize> = (0..literals.len())
+                .map(|i| literals[..i].concat().len())
+                .collect();
+            let columns = Columns {
+                first: 8,
+                rest: 14,
+                trailing: 2,
+            };
+            split(&merged, &starts, &columns, 100)
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
         };
-        assert_eq!(split(&merged, &[60], &columns, 100), [&words, &long]);
-        // A boundary is used only to cut a word too long for any line.
-        let merged = format!("{words}ab cd");
-        assert_eq!(split(&merged, &[60], &columns, 100), [&merged]);
-        let merged = format!("{words}{}", "b".repeat(40));
+        let (words, long) = ("ab ".repeat(29) + "ab", "a".repeat(95));
+        let (words, long) = (words.as_str(), long.as_str());
+        assert_eq!(split(&[words, long]), [words, long]);
+        assert_eq!(split(&[words, "<ul>", "cd"]), [words, "<ul>cd"]);
+        // One that has a space holds on to the word before it.
+        assert_eq!(split(&[words, "<ul>", "cd ef"]), [words, "<ul>cd ef"]);
         assert_eq!(
-            split(&merged, &[60], &columns, 100),
-            [&words[..59], &merged[59..]]
+            split(&[words, "<ul>cd ef"]),
+            [&words[..words.len() - 3], " ab<ul>cd ef"]
         );
-        // But not if that leaves a piece too short.
-        let merged = format!("ab {long}");
-        assert_eq!(split(&merged, &[3], &columns, 100), [&merged]);
+        // Line breaks at the end of one do not go with those of the next.
+        assert_eq!(split(&["ab\\n\\n", "\\n", "cd"]), ["ab\\n\\n", "\\n", "cd"]);
     }
 
     #[test]
@@ -742,7 +777,7 @@ mod tests {
         let text = format!(
             "class A {{\n  Object o = f(\"{first}\", \"{second}\");\n  Object p = g(\"{first}\");\n}}\n"
         );
-        let out = reflow(&text, 100).unwrap();
+        let out = reflow(&text, 100).unwrap().text;
         // The first run is split...
         assert!(!out.contains(&format!("f(\"{first}\"")), "{out}");
         // ...so the second, on the same line, keeps its text...

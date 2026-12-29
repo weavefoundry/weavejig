@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 
-use crate::doc::{Doc, Tag};
+use crate::doc::{Doc, Tag, close_comment, spaced_comment};
 use crate::textblock::TextBlock;
+use crate::width::width;
 
 /// Line breaks are not written when requested but held until the next text
 /// arrives. That makes `HardLine` and `BlankLine` idempotent and means lines
@@ -19,14 +20,46 @@ struct Output {
     pending_indent: usize,
     /// Indentation of the line being written.
     line_indent: usize,
+    /// See [`Doc::SourceBlank`].
+    held_blank: HeldBlank,
+}
+
+#[derive(Default)]
+struct HeldBlank {
+    /// The next text comes after a place where the line could have ended.
+    at_unused_break: bool,
+    /// So did some text on this line.
+    after_unused_break: bool,
+    /// The last such place is in a list that fills lines, and takes more
+    /// than one.
+    after_filled_break: bool,
+    /// The next line break becomes a blank line.
+    held: bool,
 }
 
 impl Output {
     fn newline(&mut self, count: u8, indent: usize) {
         // Nothing has been printed yet: files do not start with blank lines.
         if !self.text.is_empty() {
+            let blank = std::mem::take(&mut self.held_blank).held;
+            let count = if blank { 2 } else { count };
             self.pending = self.pending.max(count);
             self.pending_indent = indent;
+        }
+    }
+
+    /// A line break that was there to take or not. It is never a blank line.
+    fn optional_newline(&mut self, indent: usize) {
+        self.held_blank = HeldBlank::default();
+        self.newline(1, indent);
+    }
+
+    /// The column of the next text.
+    fn next_column(&self) -> usize {
+        if self.pending > 0 {
+            self.pending_indent
+        } else {
+            self.column
         }
     }
 
@@ -52,16 +85,13 @@ impl Output {
             self.line_indent = indent;
             self.pending = 0;
         }
+        self.held_blank.after_unused_break |= self.held_blank.at_unused_break;
         self.text.push_str(text);
         match text.rfind('\n') {
             Some(newline) => self.column = width(&text[newline + 1..]),
             None => self.column += width(text),
         }
     }
-}
-
-fn width(text: &str) -> usize {
-    text.chars().count()
 }
 
 pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
@@ -71,6 +101,7 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
         pending: 0,
         pending_indent: 0,
         line_indent: 0,
+        held_blank: HeldBlank::default(),
     };
     // (indentation, printed flat?, document), last entry printed first.
     let mut stack: Vec<(usize, bool, &Doc)> = vec![(0, false, doc)];
@@ -82,19 +113,39 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
         match doc {
             Doc::Text(text) => out.write(text),
             Doc::Space => out.space(),
-            // A line break that a comment already forced takes the place of
-            // this one, at this one's indentation.
-            Doc::Line | Doc::SoftLine if flat && out.pending > 0 => out.pending_indent = indent,
-            Doc::Line if flat => out.space(),
-            Doc::SoftLine if flat => {}
+            // A comment has already forced a line break here.
+            Doc::Line | Doc::SoftLine if flat && out.pending > 0 => {}
+            Doc::Line if flat => {
+                out.space();
+                out.held_blank.at_unused_break = true;
+                out.held_blank.after_filled_break = false;
+            }
+            Doc::SoftLine if flat => {
+                out.held_blank.at_unused_break = true;
+                out.held_blank.after_filled_break = false;
+            }
+            Doc::SourceBlank => {
+                out.held_blank.held |= out.held_blank.after_unused_break;
+            }
+            Doc::ForgetBlank => out.held_blank.held = false,
             // `place_comment_breaks` has turned comment breaks into hard
             // lines; one it has not is still a line break.
-            Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::CommentBreak => out.newline(1, indent),
+            Doc::Line | Doc::SoftLine => out.optional_newline(indent),
+            Doc::HardLine | Doc::CommentBreak => out.newline(1, indent),
+            Doc::CommentLine(columns, unless) => {
+                let indents = unless.is_none_or(|tag| !broken.contains(&tag));
+                let extra = if indents { *columns as usize } else { 0 };
+                out.newline(1, indent + extra);
+            }
+            Doc::IfBroken(_) if flat => {}
+            Doc::IfBroken(doc) => stack.push((indent, false, doc)),
             Doc::BlankLine => out.newline(2, indent),
             Doc::Concat(docs, _) => {
                 stack.extend(docs.iter().rev().map(|doc| (indent, flat, doc)));
             }
             Doc::Indent(columns, doc, _) => stack.push((indent + *columns as usize, flat, doc)),
+            Doc::Align(doc, _) => stack.push((out.next_column(), flat, doc)),
+            Doc::CommentIndent(_, _, doc, _) => stack.push((indent, flat, doc)),
             Doc::IndentIf(tag, columns, doc, _) => {
                 let extra = if broken.contains(tag) {
                     *columns as usize
@@ -119,12 +170,16 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
                 }
                 None => out.write(token),
             },
+            // On a line where nothing could have wrapped, its lines line up.
+            Doc::BlockComment(comment, _)
+                if flat
+                    && (out.held_blank.at_unused_break || out.held_blank.after_unused_break) =>
+            {
+                out.write(comment)
+            }
+            Doc::BlockComment(_, doc) => stack.push((indent, false, doc)),
             Doc::Javadoc(comment) => {
-                let column = if out.pending > 0 {
-                    out.pending_indent
-                } else {
-                    out.column
-                };
+                let column = out.next_column();
                 for (i, line) in crate::javadoc::format(comment, column, line_width)
                     .iter()
                     .enumerate()
@@ -138,68 +193,83 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
             // A trailing comment that runs past the line width continues on
             // `//` lines of its own, lined up under where it starts.
             Doc::LineComment(comment) | Doc::Suffix(comment) => {
-                let column = if out.pending > 0 {
-                    out.pending_indent
-                } else {
-                    out.column
-                };
-                for (i, line) in wrap_comment(comment, line_width.saturating_sub(column))
-                    .iter()
-                    .enumerate()
-                {
+                let column = out.next_column();
+                // As google-java-format does, the space goes in only where
+                // something before the comment on its line could have wrapped.
+                let spaced = matches!(doc, Doc::Suffix(_))
+                    && !out.held_blank.after_filled_break
+                    && (out.held_blank.at_unused_break || out.held_blank.after_unused_break);
+                let available = line_width.saturating_sub(column);
+                let lines = comment.lines().enumerate().flat_map(|(i, line)| {
+                    let line = if spaced && i == 0 {
+                        spaced_comment(line)
+                    } else {
+                        close_comment(line)
+                    };
+                    wrap_comment(&line, available)
+                });
+                for (i, line) in lines.enumerate() {
                     if i > 0 {
                         out.newline(1, column);
                     }
-                    out.write(line);
+                    out.write(&line);
                 }
             }
-            Doc::NextLineIfFits(columns, doc, forced) => {
-                let column = if out.pending > 0 {
-                    out.pending_indent
+            Doc::Lambda(columns, lambda, doc, forced) => {
+                let (column, line_indent) = if out.pending > 0 {
+                    (out.pending_indent, out.pending_indent)
                 } else {
-                    out.column
+                    (out.column, out.line_indent)
                 };
                 let next = indent + *columns as usize;
                 if flat || (!forced && fits(doc, &stack, line_width as isize - column as isize)) {
+                    out.held_blank.at_unused_break = true;
                     stack.push((indent, true, doc));
                 } else if !forced && fits(doc, &stack, line_width as isize - next as isize) {
-                    out.newline(1, next);
+                    out.optional_newline(next);
                     stack.push((next, true, doc));
-                } else {
+                } else if column + lambda.head <= line_width {
+                    out.held_blank.at_unused_break = true;
+                    let indent = if lambda.from_line {
+                        line_indent
+                    } else {
+                        indent
+                    };
                     stack.push((indent, false, doc));
+                } else {
+                    out.optional_newline(next);
+                    stack.push((next, false, doc));
                 }
             }
-            Doc::FillBreak(doc, _) => {
+            Doc::FillBreak(after, doc, _) => {
                 let fits_here = flat
                     || (out.pending == 0
+                        && !after.is_some_and(|tag| broken.contains(&tag))
                         && fits(doc, &stack, line_width as isize - out.column as isize - 1));
                 if fits_here {
                     out.space();
+                    out.held_blank.at_unused_break = true;
+                    out.held_blank.after_filled_break = !flat;
                 } else {
-                    out.newline(1, indent);
+                    out.optional_newline(indent);
                 }
                 stack.push((indent, flat, doc));
             }
-            Doc::GroupIf(tag, doc, forced) => {
+            Doc::GroupIf(tag, own, doc, forced) => {
                 let flat = flat
                     || (!forced && !broken.contains(tag) && {
-                        let column = if out.pending > 0 {
-                            out.pending_indent
-                        } else {
-                            out.column
-                        };
+                        let column = out.next_column();
                         fits(doc, &stack, line_width as isize - column as isize)
                     });
+                if let (false, Some(own)) = (flat, own) {
+                    broken.insert(*own);
+                }
                 stack.push((indent, flat, doc));
             }
             Doc::Group(doc, forced) | Doc::TaggedGroup(_, doc, forced) => {
                 let flat = flat
                     || (!forced && {
-                        let column = if out.pending > 0 {
-                            out.pending_indent
-                        } else {
-                            out.column
-                        };
+                        let column = out.next_column();
                         fits(doc, &stack, line_width as isize - column as isize)
                     });
                 if let (false, Doc::TaggedGroup(tag, ..)) = (flat, whole) {
@@ -219,29 +289,33 @@ pub(crate) fn print(doc: &Doc, line_width: usize) -> String {
 }
 
 /// Splits a `//` comment that is wider than `available` columns into several,
-/// breaking at spaces. A comment without a usable space is left alone.
+/// breaking at white space. A comment without any it can use is left alone.
 fn wrap_comment(comment: &str, available: usize) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut rest = comment.to_string();
+    let mut rest = comment.trim_end().to_string();
     while width(&rest) > available {
         // The last space that leaves the first part within the limit, not
         // counting the one right after `//`. A space just past the limit
-        // still qualifies: the part before it fits exactly. The end is a
-        // byte offset, so it must take in the whole character there.
-        let end = rest
+        // still qualifies: the part before it fits exactly.
+        let mut columns = 0;
+
+        let split = rest
             .char_indices()
-            .nth(available)
-            .map_or(rest.len(), |(index, c)| index + c.len_utf8());
-        let Some(split) = rest[..end]
-            .rfind(' ')
-            .filter(|&split| split > 2 && !rest[..split].trim_start_matches('/').trim().is_empty())
-        else {
+            .take_while(|(_, c)| {
+                let fits = columns <= available;
+                columns += c.len_utf16();
+                fits
+            })
+            .filter(|(index, c)| c.is_whitespace() && *index > 2)
+            .last();
+        let Some((split, _)) = split else {
             break;
         };
-        let tail = rest[split..].trim_start().to_string();
+        // The space or tab goes along to the next line.
+        let next = format!("//{}", &rest[split..]);
         rest.truncate(split);
-        lines.push(rest.trim_end().to_string());
-        rest = format!("// {tail}");
+        lines.push(rest.trim_end_matches(|c| c <= ' ').to_string());
+        rest = next;
     }
     lines.push(rest);
     lines
@@ -266,32 +340,45 @@ fn fits(doc: &Doc, rest: &[(usize, bool, &Doc)], mut remaining: isize) -> bool {
                 Some(newline) => return remaining >= width(&text[..newline]) as isize,
                 None => remaining -= width(text) as isize,
             },
+            Doc::BlockComment(..) => remaining -= doc.flat_width() as isize,
             // The line ends after the opening delimiter.
             Doc::TextBlock(_) => return remaining >= 3,
             // A trailing comment counts: code wraps to make room for it.
             Doc::Suffix(text) | Doc::LineComment(text) => {
-                remaining -= crate::doc::comment_width(text) as isize;
+                let line = text.lines().next().unwrap_or("//");
+                remaining -= crate::doc::comment_width(line) as isize;
             }
             Doc::Space => remaining -= 1,
             Doc::Line if flat => remaining -= 1,
-            Doc::SoftLine if flat => {}
+            Doc::SoftLine | Doc::IfBroken(_) if flat => {}
+
+            Doc::SourceBlank | Doc::ForgetBlank => {}
             // A line break ends the line: everything measured so far fits.
-            Doc::Line | Doc::SoftLine | Doc::HardLine | Doc::BlankLine | Doc::CommentBreak => {
+            Doc::Line
+            | Doc::SoftLine
+            | Doc::HardLine
+            | Doc::CommentLine(..)
+            | Doc::IfBroken(_)
+            | Doc::BlankLine
+            | Doc::CommentBreak => {
                 return true;
             }
             Doc::Concat(docs, _) => stack.extend(docs.iter().rev().map(|doc| (flat, doc))),
-            Doc::Indent(_, doc, _) | Doc::IndentIf(_, _, doc, _) => stack.push((flat, doc)),
+            Doc::Indent(_, doc, _)
+            | Doc::Align(doc, _)
+            | Doc::CommentIndent(_, _, doc, _)
+            | Doc::IndentIf(_, _, doc, _) => stack.push((flat, doc)),
             Doc::Group(doc, forced)
             | Doc::TaggedGroup(_, doc, forced)
-            | Doc::GroupIf(_, doc, forced) => stack.push((flat && !forced, doc)),
-            Doc::FillBreak(doc, _) if flat => {
+            | Doc::GroupIf(_, _, doc, forced) => stack.push((flat && !forced, doc)),
+            Doc::FillBreak(_, doc, _) if flat => {
                 remaining -= 1;
                 stack.push((flat, doc));
             }
             // The next item of a fill starts a new line if need be.
             Doc::FillBreak(..) => return true,
-            Doc::NextLineIfFits(_, doc, _) if flat => stack.push((flat, doc)),
-            Doc::NextLineIfFits(..) => return true,
+            Doc::Lambda(_, _, doc, _) if flat => stack.push((flat, doc)),
+            Doc::Lambda(..) => return true,
         }
         if remaining < 0 {
             return false;
@@ -380,7 +467,8 @@ mod tests {
         // google-java-format wraps code to make a trailing comment fit.
         let doc = concat(vec![
             group(concat(vec![text("aaaa"), Doc::Line, text("bbbb")])),
-            Doc::Suffix(" // long".to_string()),
+            space(),
+            Doc::Suffix("// long".to_string()),
             Doc::HardLine,
             text("c"),
         ]);
@@ -396,7 +484,8 @@ mod tests {
             text("aa"),
             Doc::Line,
             text("bb"),
-            Doc::Suffix(" // c".to_string()),
+            space(),
+            Doc::Suffix("// c".to_string()),
             Doc::CommentBreak,
         ]));
         let doc = place_comment_breaks(group(indent(
@@ -408,7 +497,8 @@ mod tests {
         // A comment break that ends the whole document still ends its line.
         let doc = place_comment_breaks(concat(vec![
             text("a;"),
-            Doc::Suffix(" // c".to_string()),
+            space(),
+            Doc::Suffix("// c".to_string()),
             Doc::CommentBreak,
         ]));
         assert!(!doc.has_comment_break());

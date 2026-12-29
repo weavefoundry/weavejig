@@ -4,10 +4,23 @@
 //! children, its modifiers a `MODIFIERS` node. These functions give those
 //! shapes names, so that rules do not each index into children.
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
 use weavejig_syntax::{
     NodeOrToken, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken, child_node, first_token,
     significant_children,
 };
+
+/// The kinds of node that declare a type.
+pub(crate) const TYPE_DECLS: &[SyntaxKind] = &[
+    CLASS_DECL,
+    INTERFACE_DECL,
+    ENUM_DECL,
+    RECORD_DECL,
+    ANNOTATION_TYPE_DECL,
+];
 
 /// The direct child tokens of `node` that are not whitespace or comments.
 pub(crate) fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
@@ -28,6 +41,17 @@ pub(crate) fn modifier(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToke
 
 pub(crate) fn has_modifier(node: &SyntaxNode, kind: SyntaxKind) -> bool {
     modifier(node, kind).is_some()
+}
+
+/// The `sealed` of a declaration; in `non-sealed`, the word follows a `-`.
+pub(crate) fn sealed_modifier(node: &SyntaxNode) -> Option<SyntaxToken> {
+    tokens(&modifiers(node)?).find(|token| {
+        token.kind() == IDENT
+            && token.text() == "sealed"
+            && token
+                .prev_token()
+                .is_none_or(|before| before.kind() != MINUS)
+    })
 }
 
 /// The annotations of a declaration, parameter or variable.
@@ -265,6 +289,29 @@ pub(crate) fn javadoc(node: &SyntaxNode) -> Option<SyntaxToken> {
     None
 }
 
+/// Whether a declaration has a Javadoc comment, of either kind: `/** */`
+/// or, in Markdown, `///`.
+pub(crate) fn is_documented(node: &SyntaxNode) -> bool {
+    javadoc(node).is_some() || markdown(node).is_some()
+}
+
+/// The last `///` lines between the previous sibling and the declaration,
+/// which document it if no `/** */` comment does. A line of only slashes
+/// is there to look at.
+pub(crate) fn markdown(node: &SyntaxNode) -> Option<String> {
+    std::iter::successors(node.prev_sibling_or_token(), |element| {
+        element.prev_sibling_or_token()
+    })
+    .map_while(|element| {
+        element
+            .into_token()
+            .filter(|token| token.kind().is_trivia())
+    })
+    .find(crate::javadoc::starts_markdown)
+    .map(|first| crate::javadoc::markdown_text(&first))
+    .filter(|text| !text.trim().is_empty())
+}
+
 /// An import declaration, taken apart.
 pub(crate) struct Import {
     pub(crate) is_static: bool,
@@ -302,6 +349,54 @@ pub(crate) fn import(node: &SyntaxNode) -> Option<Import> {
     })
 }
 
+/// The fields a class declares: their declarators, and a record's
+/// components.
+pub(crate) fn fields(class: &SyntaxNode) -> Vec<SyntaxNode> {
+    let components = match class.kind() {
+        RECORD_DECL => params(class),
+        _ => Vec::new(),
+    };
+    members(class)
+        .iter()
+        .filter(|member| member.kind() == FIELD_DECL)
+        .flat_map(SyntaxNode::children)
+        .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+        .chain(components)
+        .collect()
+}
+
+/// The properties that the fields of a class hold, in lower case: `size`
+/// for a field called `size`, `_size` or `m_size`.
+pub(crate) fn properties(class: &SyntaxNode) -> HashSet<String> {
+    let property = |field: &SyntaxNode| {
+        let name = name_text(field);
+        let plain = ["m_", "_"]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix));
+        plain.unwrap_or(&name).to_lowercase()
+    };
+    fields(class).iter().map(property).collect()
+}
+
+/// Whether a method is the getter or setter of one of the `properties` of
+/// its class, going by its name: `getSize()`, `isEmpty()` and
+/// `setSize(…)`, or plainly `size()`.
+pub(crate) fn is_property_accessor(method: &SyntaxNode, properties: &HashSet<String>) -> bool {
+    let returned = declared_type(method).map_or("void".to_string(), |ty| compact(&ty));
+    let prefixes: &[&str] = match params(method).len() {
+        0 if returned == "boolean" => &["get", "is"],
+        0 if returned != "void" => &["get"],
+        1 if returned == "void" => &["set"],
+        _ => return false,
+    };
+    let name = name_text(method);
+    let property = prefixes
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .filter(|rest| rest.starts_with(|first: char| !first.is_lowercase()));
+    properties.contains(&property.unwrap_or(&name).to_lowercase())
+}
+
 /// The imports of a compilation unit.
 pub(crate) fn imports(root: &SyntaxNode) -> Vec<(SyntaxNode, Import)> {
     root.children()
@@ -309,12 +404,150 @@ pub(crate) fn imports(root: &SyntaxNode) -> Vec<(SyntaxNode, Import)> {
         .collect()
 }
 
+/// The compilation unit that `node` is in.
+pub(crate) fn root(node: &SyntaxNode) -> SyntaxNode {
+    node.ancestors().last().unwrap_or_else(|| node.clone())
+}
+
 /// The name of the file's package; empty for the unnamed package.
 pub(crate) fn package_name(root: &SyntaxNode) -> String {
-    child_node(root, PACKAGE_DECL)
-        .and_then(|package| child_node(&package, NAME))
-        .map(|name| compact(&name))
-        .unwrap_or_default()
+    names(root).package.clone()
+}
+
+/// What a file declares and imports, for the lookups of names that rules
+/// make over and over.
+pub(crate) struct Names {
+    pub(crate) package: String,
+    pub(crate) imports: Vec<Import>,
+    types: HashMap<String, Vec<SyntaxNode>>,
+    /// What each class has in its body, anonymous classes included.
+    members: HashMap<SyntaxNode, Members>,
+    /// The names of all variables: fields, locals, parameters, resources.
+    variables: HashSet<String>,
+    /// The names of the variables that patterns introduce.
+    patterns: HashSet<String>,
+}
+
+/// The members of a class by name.
+#[derive(Default)]
+struct Members {
+    /// The declarators of the fields, and the components of a record.
+    fields: HashMap<String, SyntaxNode>,
+    methods: HashSet<String>,
+}
+
+impl Members {
+    fn of(class: &SyntaxNode) -> Members {
+        let mut found = Members::default();
+        for field in fields(class) {
+            found.fields.entry(name_text(&field)).or_insert(field);
+        }
+        for member in members(class) {
+            if member.kind() == METHOD_DECL {
+                found.methods.insert(name_text(&member));
+            }
+        }
+        found
+    }
+}
+
+impl Names {
+    /// The types the file declares under a simple name, nested ones included.
+    pub(crate) fn types(&self, simple: &str) -> &[SyntaxNode] {
+        self.types.get(simple).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether anything in the file declares a variable `name`.
+    pub(crate) fn has_variable(&self, name: &str) -> bool {
+        self.variables.contains(name)
+    }
+
+    /// Whether any pattern in the file introduces a variable `name`.
+    pub(crate) fn has_pattern_variable(&self, name: &str) -> bool {
+        self.patterns.contains(name)
+    }
+
+    /// The field `name` that a class declares: its declarator, or the
+    /// component of a record. A class is a type declaration, or the object
+    /// creation or enum constant that has its body.
+    pub(crate) fn field(&self, class: &SyntaxNode, name: &str) -> Option<&SyntaxNode> {
+        self.members.get(class)?.fields.get(name)
+    }
+
+    /// Whether a class declares a method `name`.
+    pub(crate) fn has_method(&self, class: &SyntaxNode, name: &str) -> bool {
+        self.members
+            .get(class)
+            .is_some_and(|members| members.methods.contains(name))
+    }
+
+    /// The class a simple name was imported as, unless with a `*`.
+    pub(crate) fn imported(&self, simple: &str) -> Option<&str> {
+        self.imports
+            .iter()
+            .find(|import| !import.is_static && import.simple_name() == Some(simple))
+            .map(|import| import.name.as_str())
+    }
+}
+
+thread_local! {
+    /// The names of the file asked about last: rules ask about one file at
+    /// a time.
+    static NAMES: RefCell<Option<(SyntaxNode, Rc<Names>)>> = const { RefCell::new(None) };
+}
+
+/// The names in the tree under `root`.
+pub(crate) fn names(root: &SyntaxNode) -> Rc<Names> {
+    let known = NAMES.with_borrow(|names| {
+        names
+            .as_ref()
+            .filter(|(of, _)| of == root)
+            .map(|(_, names)| Rc::clone(names))
+    });
+    known.unwrap_or_else(|| {
+        let mut types: HashMap<String, Vec<SyntaxNode>> = HashMap::new();
+        let mut members = HashMap::new();
+        let mut variables = HashSet::new();
+        let mut patterns = HashSet::new();
+        for node in root.descendants() {
+            match node.kind() {
+                VARIABLE_DECLARATOR | PARAM | RESOURCE => {
+                    variables.insert(name_text(&node));
+                }
+                TYPE_PATTERN => {
+                    let name = name_text(&node);
+                    variables.insert(name.clone());
+                    patterns.insert(name);
+                }
+                NEW_EXPR | ENUM_CONSTANT if child_node(&node, CLASS_BODY).is_some() => {
+                    members.insert(node.clone(), Members::of(&node));
+                }
+                kind if kind.is_type_decl() => {
+                    members.insert(node.clone(), Members::of(&node));
+                    types.entry(name_text(&node)).or_default().push(node);
+                }
+                _ => {}
+            }
+        }
+        let names = Rc::new(Names {
+            package: child_node(root, PACKAGE_DECL)
+                .and_then(|package| child_node(&package, NAME))
+                .map(|name| compact(&name))
+                .unwrap_or_default(),
+            imports: root.children().filter_map(|child| import(&child)).collect(),
+            types,
+            members,
+            variables,
+            patterns,
+        });
+        NAMES.replace(Some((root.clone(), Rc::clone(&names))));
+        names
+    })
+}
+
+/// Lets go of the tree that [`names`] was asked about last.
+pub(crate) fn forget_names() {
+    NAMES.take();
 }
 
 /// How widely a declaration can be seen, widest first. This is Checkstyle's

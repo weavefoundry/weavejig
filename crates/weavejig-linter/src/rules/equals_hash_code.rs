@@ -1,4 +1,6 @@
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node, child_token, first_token};
+use weavejig_syntax::{
+    SyntaxKind, SyntaxKind::*, SyntaxNode, child_node, child_token, first_token,
+};
 
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes};
 
@@ -101,6 +103,10 @@ impl Rule for EqualsHashCode {
         &META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == CLASS_BODY {
             check_body(&META, node, false, out);
@@ -109,27 +115,25 @@ impl Rule for EqualsHashCode {
 }
 
 /// Whether a class implements `Comparable`, itself or through superclasses
-/// declared in the same file. `seen` guards against a cycle of `extends`.
-fn is_comparable(class: &SyntaxNode, root: &SyntaxNode, seen: usize) -> bool {
-    if seen > 16 {
-        return false;
-    }
-    let implements = child_node(class, IMPLEMENTS_CLAUSE).is_some_and(|clause| {
-        clause
-            .children()
-            .any(|ty| classes::is_type(&ty, "java.lang.Comparable"))
-    });
-    if implements {
-        return true;
-    }
-    let Some(superclass) = classes::superclass(class) else {
-        return false;
+/// declared in the same file.
+fn is_comparable(class: &SyntaxNode, root: &SyntaxNode) -> bool {
+    let superclass = |class: &SyntaxNode| -> Vec<String> {
+        let is_class = class.kind() == CLASS_DECL;
+        classes::superclass(class)
+            .into_iter()
+            .filter(|_| is_class)
+            .collect()
     };
-    let superclass = superclass.split('<').next().unwrap_or_default();
-    let superclass = classes::simple_name(superclass);
-    root.descendants()
-        .filter(|node| node.kind() == CLASS_DECL && ast::name_text(node) == superclass)
-        .any(|declared| is_comparable(&declared, root, seen + 1))
+    classes::lineage(class, root, superclass)
+        .iter()
+        .any(|class| {
+            class.kind() == CLASS_DECL
+                && child_node(class, IMPLEMENTS_CLAUSE).is_some_and(|clause| {
+                    clause
+                        .children()
+                        .any(|ty| classes::is_type(&ty, "java.lang.Comparable"))
+                })
+        })
 }
 
 impl Rule for OverrideBothEqualsAndHashcode {
@@ -137,16 +141,82 @@ impl Rule for OverrideBothEqualsAndHashcode {
         &PMD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_BODY]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CLASS_BODY {
-            return;
-        }
         if node
             .parent()
-            .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root, 0))
+            .is_some_and(|owner| owner.kind() == CLASS_DECL && is_comparable(&owner, ctx.root))
         {
             return;
         }
         check_body(&PMD_META, node, true, out);
+    }
+}
+
+/// A class ordered by `compareTo` goes into sorted sets and maps, which
+/// take two objects for the same when `compareTo` says so; everything else
+/// asks `equals` and `hashCode`. A class that defines the one should define
+/// the others, so that the answers agree. A record's own `equals` and
+/// `hashCode` will do.
+pub(crate) struct OverrideBothEqualsAndHashCodeOnComparable;
+
+static COMPARABLE_META: RuleMeta = RuleMeta::new(
+    "override-both-equals-and-hash-code-on-comparable",
+    "a class with a `compareTo` should override `equals` and `hashCode`",
+)
+.pmd("errorprone", "OverrideBothEqualsAndHashCodeOnComparable")
+.opt_in();
+
+impl Rule for OverrideBothEqualsAndHashCodeOnComparable {
+    fn meta(&self) -> &'static RuleMeta {
+        &COMPARABLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL, RECORD_DECL, NEW_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let members = ast::members(node);
+        let Some(compare_to) = members.iter().find(|member| {
+            member.kind() == METHOD_DECL
+                && ast::name_text(member) == "compareTo"
+                && ast::params(member).len() == 1
+        }) else {
+            return;
+        };
+        let types = ctx.types();
+        if !types.is_a(&types.declared_by(node), "java.lang.Comparable") {
+            return;
+        }
+        let equals = members
+            .iter()
+            .find(|member| is_equals_declared(member, true));
+        let hash_code = members.iter().find(|member| is_hash_code(member, true));
+        let (method, message) = match (equals, hash_code) {
+            (None, None) if node.kind() != RECORD_DECL => (
+                compare_to,
+                "a class with a `compareTo` should override `equals` and `hashCode`",
+            ),
+            (Some(equals), None) => (
+                equals,
+                "a class with a `compareTo` that overrides `equals` should override `hashCode`",
+            ),
+            (None, Some(hash_code)) => (
+                hash_code,
+                "a class with a `compareTo` that overrides `hashCode` should override `equals`",
+            ),
+            _ => return,
+        };
+        if let Some(name) = ast::name(method) {
+            out.push(Diagnostic::new(
+                &COMPARABLE_META,
+                name.text_range(),
+                message,
+            ));
+        }
     }
 }

@@ -1,15 +1,18 @@
 //! Rules about exceptions: which to throw, which to catch, and what a
 //! `catch` should do with what it caught.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
+use std::collections::HashSet;
+
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, TextRange, child_node, child_token};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Shared: the shape of `try` and `throw` ----------------------------------
 
 /// The types a `catch` clause catches: one, or the alternatives of a union.
-fn caught_types(clause: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn caught_types(clause: &SyntaxNode) -> Vec<SyntaxNode> {
     let Some(ty) = child_node(clause, PARAM).and_then(|param| ast::declared_type(&param)) else {
         return Vec::new();
     };
@@ -23,7 +26,7 @@ fn caught_types(clause: &SyntaxNode) -> Vec<SyntaxNode> {
 }
 
 /// The name a `catch` clause gives to what it caught.
-fn caught_name(clause: &SyntaxNode) -> Option<String> {
+pub(super) fn caught_name(clause: &SyntaxNode) -> Option<String> {
     let param = child_node(clause, PARAM)?;
     Some(ast::name(&param)?.text().to_string())
 }
@@ -543,6 +546,12 @@ const JDK_EXCEPTIONS: &[(&str, &str)] = &[
         "DateTimeException",
     ),
     ("java.time.zone.ZoneRulesException", "DateTimeException"),
+    ("javax.management.JMException", "Exception"),
+    ("javax.naming.NamingException", "Exception"),
+    (
+        "javax.security.auth.login.LoginException",
+        "GeneralSecurityException",
+    ),
     (
         "javax.xml.parsers.ParserConfigurationException",
         "Exception",
@@ -566,11 +575,12 @@ enum Class {
 /// class the file declares or a JDK exception its imports bring in.
 fn class_named(root: &SyntaxNode, written: &str) -> Option<Class> {
     if !written.contains('.')
-        && let Some(decl) = root
-            .descendants()
-            .find(|node| node.kind() == CLASS_DECL && ast::name_text(node) == written)
+        && let Some(decl) = ast::names(root)
+            .types(written)
+            .iter()
+            .find(|node| node.kind() == CLASS_DECL)
     {
-        return Some(Class::Declared(decl));
+        return Some(Class::Declared(decl.clone()));
     }
     let simple = classes::simple_name(written);
     JDK_EXCEPTIONS
@@ -610,6 +620,17 @@ fn lineage(root: &SyntaxNode, class: Class) -> Vec<Class> {
         found.push(class);
     }
     found
+}
+
+/// Whether the class written as `written` is known to be an exception or
+/// error.
+pub(super) fn is_throwable(root: &SyntaxNode, written: &str) -> bool {
+    class_named(root, written).is_some_and(|class| {
+        matches!(
+            lineage(root, class).last(),
+            Some(Class::Jdk("java.lang.Throwable"))
+        )
+    })
 }
 
 /// Whether an exception of the class written as `thrown` would be caught by
@@ -662,10 +683,11 @@ impl Rule for AvoidCatchingGenericException {
         &CATCH_GENERIC_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         for ty in caught_types(node) {
             let written = scope::type_text(&ty);
             let generic = ctx
@@ -719,10 +741,11 @@ impl Rule for AvoidThrowingRawExceptionTypes {
         &THROW_RAW_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROW_STMT {
-            return;
-        }
         let Some(expr) = thrown(node) else {
             return;
         };
@@ -804,10 +827,11 @@ impl Rule for AvoidThrowingNullPointerException {
         &THROW_NPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != THROW_STMT {
-            return;
-        }
         let Some(expr) = thrown(node) else {
             return;
         };
@@ -872,6 +896,10 @@ impl Rule for SignatureDeclareThrowsException {
         &THROWS_EXCEPTION_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROWS_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(method) = thrower(node) else {
             return;
@@ -896,15 +924,53 @@ impl Rule for SignatureDeclareThrowsException {
     }
 }
 
+/// Nobody has to handle an unchecked exception, so `throws` does nothing for
+/// it that `@throws` in the documentation does not do better.
+pub(crate) struct AvoidUncheckedExceptionsInSignatures;
+
+static UNCHECKED_META: RuleMeta = RuleMeta::new(
+    "avoid-unchecked-exceptions-in-signatures",
+    "methods and constructors should not declare unchecked exceptions",
+)
+.pmd("design", "AvoidUncheckedExceptionsInSignatures")
+.opt_in();
+
+impl Rule for AvoidUncheckedExceptionsInSignatures {
+    fn meta(&self) -> &'static RuleMeta {
+        &UNCHECKED_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROWS_CLAUSE]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        for ty in declared_exceptions(node) {
+            if types.is_a(&types.written(&ty), "java.lang.RuntimeException") {
+                out.push(Diagnostic::new(
+                    &UNCHECKED_META,
+                    ty.text_range(),
+                    format!(
+                        "`{}` is unchecked; say when it is thrown with `@throws` instead",
+                        scope::type_text(&ty)
+                    ),
+                ));
+            }
+        }
+    }
+}
+
 /// Whether `written` names the class `qualified` beyond doubt: in full, or
 /// by a simple name that the file imports by itself. A wildcard import of
 /// a library leaves it open what the name is.
 fn names_imported(root: &SyntaxNode, written: &str, qualified: &str) -> bool {
     written == qualified
         || (written == classes::simple_name(qualified)
-            && ast::imports(root).iter().any(|(_, import)| {
-                !import.is_static && !import.is_wildcard && import.name == qualified
-            }))
+            && ast::names(root)
+                .imports
+                .iter()
+                .any(|import| !import.is_static && !import.is_wildcard && import.name == qualified))
 }
 
 /// The annotations that mark a method as one JUnit or TestNG calls: a test,
@@ -1038,10 +1104,11 @@ impl Rule for IdenticalCatchBranches {
         &IDENTICAL_CATCH_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[TRY_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != TRY_STMT {
-            return;
-        }
         let clauses = catch_clauses(node);
         let shapes: Vec<_> = clauses.iter().map(branch_shape).collect();
         for (index, clause) in clauses.iter().enumerate() {
@@ -1118,6 +1185,10 @@ impl Rule for DoNotExtendJavaLangError {
         &EXTEND_ERROR_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         check_extends(
             node,
@@ -1133,6 +1204,10 @@ impl Rule for DoNotExtendJavaLangError {
 impl Rule for DoNotExtendJavaLangThrowable {
     fn meta(&self) -> &'static RuleMeta {
         &EXTEND_THROWABLE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CLASS_DECL]
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -1169,10 +1244,11 @@ impl Rule for AvoidInstanceofChecksInCatchClause {
         &INSTANCEOF_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[INSTANCEOF_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != INSTANCEOF_EXPR {
-            return;
-        }
         let Some(tested) = node
             .children()
             .next()
@@ -1223,6 +1299,10 @@ impl Rule for AvoidPrintStackTrace {
         &PRINT_STACK_TRACE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, args)) = ast::call(node) else {
             return;
@@ -1265,10 +1345,11 @@ impl Rule for AvoidThrowingNewInstanceOfSameException {
         &THROW_SAME_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         let types = caught_types(node);
         let (Some(throw), Some(name), [caught]) = (
             only_statement(node).filter(|statement| statement.kind() == THROW_STMT),
@@ -1318,10 +1399,12 @@ impl Rule for DoNotThrowExceptionInFinally {
         &THROW_IN_FINALLY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FINALLY_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != FINALLY_CLAUSE
-            || !node.descendants().any(|inner| inner.kind() == THROW_STMT)
-        {
+        if !node.descendants().any(|inner| inner.kind() == THROW_STMT) {
             return;
         }
         let range = child_token(node, FINALLY_KW).map_or(node.text_range(), |kw| kw.text_range());
@@ -1349,8 +1432,12 @@ impl Rule for ReturnFromFinallyBlock {
         &RETURN_IN_FINALLY_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[RETURN_STMT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() == RETURN_STMT && flows_within(node, FINALLY_CLAUSE) {
+        if flows_within(node, FINALLY_CLAUSE) {
             out.push(Diagnostic::new(
                 &RETURN_IN_FINALLY_META,
                 node.text_range(),
@@ -1392,10 +1479,11 @@ impl Rule for AvoidRethrowingException {
         &RETHROW_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[CATCH_CLAUSE]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != CATCH_CLAUSE {
-            return;
-        }
         if !only_rethrows(node) {
             return;
         }
@@ -1424,6 +1512,278 @@ impl Rule for AvoidRethrowingException {
                 catch_head(node),
                 format!("this `catch` only rethrows `{name}`; leave it out"),
             ));
+        }
+    }
+}
+
+// --- Losing the cause -----------------------------------------------------------
+
+/// An exception thrown from a `catch` without a word of the one it caught
+/// hides where the failure came from: the stack trace of the first is what
+/// says where to look.
+pub(crate) struct PreserveStackTrace;
+
+static PRESERVE_META: RuleMeta = RuleMeta::new(
+    "preserve-stack-trace",
+    "an exception thrown from a `catch` should have the caught one as its cause",
+)
+.pmd("bestpractices", "PreserveStackTrace")
+.opt_in();
+
+/// Exceptions that only wrap another, and the methods that return it. The
+/// wrapper's own stack trace says nothing.
+const WRAPPERS: [&str; 2] = [
+    "java.lang.reflect.InvocationTargetException",
+    "java.security.PrivilegedActionException",
+];
+const UNWRAPPING: [&str; 3] = ["getCause", "getException", "getTargetException"];
+
+/// What a `catch` clause caught.
+struct Caught {
+    param: SyntaxNode,
+    name: String,
+    /// Whether its cause is as good as the exception itself.
+    is_wrapper: bool,
+}
+
+impl Caught {
+    fn of(root: &SyntaxNode, clause: &SyntaxNode) -> Option<Caught> {
+        let types = caught_types(clause);
+        Some(Caught {
+            param: child_node(clause, PARAM)?,
+            name: caught_name(clause)?,
+            is_wrapper: matches!(types.as_slice(), [only] if WRAPPERS
+                .iter()
+                .any(|wrapper| names_imported(root, &scope::type_text(only), wrapper))),
+        })
+    }
+
+    /// Whether an exception thrown as `expr` leads back to the caught one.
+    /// Whatever takes it as an argument is taken to keep it.
+    fn is_kept_by(&self, expr: &SyntaxNode, depth: usize) -> bool {
+        let expr = ast::unparenthesized(expr);
+        match expr.kind() {
+            CAST_EXPR => expr
+                .children()
+                .last()
+                .is_some_and(|inner| self.is_kept_by(&inner, depth)),
+            // Whichever it turns out to be.
+            CONDITIONAL_EXPR => expr
+                .children()
+                .skip(1)
+                .all(|branch| self.is_kept_by(&branch, depth)),
+            NAME_EXPR => self.is_held_by(&expr, depth),
+            NEW_EXPR => child_node(&expr, ARG_LIST)
+                .is_some_and(|list| list.children().any(|arg| self.is_kept_by(&arg, depth))),
+            METHOD_CALL => {
+                let Some((method, list)) = ast::call(&expr) else {
+                    return false;
+                };
+                if list.children().any(|arg| self.is_kept_by(&arg, depth)) {
+                    return true;
+                }
+                let Some(receiver) = ast::receiver(&expr).map(|expr| ast::unparenthesized(&expr))
+                else {
+                    return false;
+                };
+                if is_name(&receiver, &self.name) {
+                    return method.text() == "fillInStackTrace"
+                        || (self.is_wrapper && UNWRAPPING.contains(&method.text()));
+                }
+                match receiver.kind() {
+                    METHOD_CALL | NEW_EXPR => self.is_kept_by(&receiver, depth),
+                    // A builder, say, that was given it.
+                    NAME_EXPR => {
+                        scope::resolve(&receiver, &ast::name_text(&receiver)).is_some()
+                            && self.is_held_by(&receiver, depth)
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the variable `name` holds the caught exception, or another
+    /// that was given it. Of a variable that is not declared in this file,
+    /// such as an inherited field, the file does not say, and it is given
+    /// the benefit of the doubt.
+    fn is_held_by(&self, name: &SyntaxNode, depth: usize) -> bool {
+        let Some(declared) = scope::resolve(name, &ast::name_text(name)) else {
+            return true;
+        };
+        if declared.node == self.param {
+            return true;
+        }
+        if depth > 4 {
+            return false;
+        }
+        // What the variable has from its declaration: the value given to
+        // it, or what a pattern found it to be.
+        let initial = match declared.node.kind() {
+            VARIABLE_DECLARATOR => declared.node.children().next(),
+            TYPE_PATTERN => declared
+                .node
+                .parent()
+                .filter(|parent| parent.kind() == INSTANCEOF_EXPR)
+                .and_then(|test| test.children().next()),
+            _ => None,
+        };
+        if initial.is_some_and(|value| self.is_kept_by(&value, depth + 1)) {
+            return true;
+        }
+        // And from the `catch` block.
+        self.param
+            .parent()
+            .and_then(|clause| ast::body(&clause))
+            .is_some_and(|block| {
+                usages::uses(&block, &declared.node)
+                    .iter()
+                    .any(|usage| self.is_given_at(usage, depth))
+            })
+    }
+
+    /// Whether the variable used at `usage` gets hold of the caught
+    /// exception there: `r = new X(e)`, `r.initCause(e)`.
+    fn is_given_at(&self, usage: &SyntaxNode, depth: usize) -> bool {
+        if usages::access(usage) == usages::Access::Write {
+            return usage
+                .parent()
+                .and_then(|assign| assign.children().nth(1))
+                .is_some_and(|value| self.is_kept_by(&value, depth + 1));
+        }
+        // The calls in a chain that starts with the variable.
+        std::iter::successors(usage.parent(), SyntaxNode::parent)
+            .take_while(|node| matches!(node.kind(), METHOD_CALL | FIELD_ACCESS))
+            .filter_map(|call| child_node(&call, ARG_LIST))
+            .any(|list| list.children().any(|arg| self.is_kept_by(&arg, depth + 1)))
+    }
+}
+
+fn is_name(expr: &SyntaxNode, name: &str) -> bool {
+    let expr = ast::unparenthesized(expr);
+    expr.kind() == NAME_EXPR && ast::name_text(&expr) == name
+}
+
+impl Rule for PreserveStackTrace {
+    fn meta(&self) -> &'static RuleMeta {
+        &PRESERVE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[THROW_STMT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(expr) = thrown(node) else {
+            return;
+        };
+        let lost = node
+            .ancestors()
+            .take_while(|ancestor| !matches!(ancestor.kind(), LAMBDA_EXPR | CLASS_BODY))
+            .filter(|ancestor| ancestor.kind() == CATCH_CLAUSE)
+            .filter_map(|clause| Caught::of(ctx.root, &clause))
+            .filter(|caught| !super::unused::is_meant_unused(&caught.name))
+            .find(|caught| !caught.is_kept_by(&expr, 0));
+        if let Some(caught) = lost {
+            out.push(Diagnostic::new(
+                &PRESERVE_META,
+                node.text_range(),
+                format!(
+                    "the stack trace of `{}` is lost; pass it on as the cause",
+                    caught.name
+                ),
+            ));
+        }
+    }
+}
+
+// --- ExceptionAsFlowControl -------------------------------------------------
+
+/// An exception that is thrown and caught in the same method is a jump to
+/// the `catch` clause, and one that is hard to follow.
+pub(crate) struct ExceptionAsFlowControl;
+
+static FLOW_CONTROL_META: RuleMeta = RuleMeta::new(
+    "exception-as-flow-control",
+    "exceptions should not be thrown just to be caught in the same method",
+)
+.pmd("design", "ExceptionAsFlowControl")
+.opt_in();
+
+/// Whether a clause catches an exception of the type `thrown`: `None`
+/// where too little is known about it.
+fn catches(types: &Types, clause: &SyntaxNode, thrown: &Type) -> Option<bool> {
+    let mut is_certain = true;
+    for ty in caught_types(clause) {
+        let caught = types.written(&ty);
+        // What is not known to be anything else is an exception.
+        let is_exception = || {
+            matches!(
+                caught.class_name(),
+                Some("java.lang.Exception" | "java.lang.Throwable")
+            ) && thrown
+                .class_name()
+                .is_some_and(|name| !name.ends_with("Error"))
+        };
+        match types.is_subtype(thrown, &caught) {
+            Some(true) => return Some(true),
+            None if is_exception() => return Some(true),
+            None => is_certain = false,
+            Some(false) => {}
+        }
+    }
+    is_certain.then_some(false)
+}
+
+/// The clause that catches what a statement throws, within the same method.
+fn caught_by(types: &Types, statement: &SyntaxNode) -> Option<SyntaxNode> {
+    let thrown = types.of(&thrown(statement)?);
+    let mut inner = statement.clone();
+    while let Some(node) = inner.parent() {
+        if matches!(node.kind(), LAMBDA_EXPR | CLASS_BODY) {
+            return None;
+        }
+        // Not from a `catch` or `finally` of the same statement.
+        if node.kind() == TRY_STMT && inner.kind() == BLOCK {
+            for clause in catch_clauses(&node) {
+                if catches(types, &clause, &thrown)? {
+                    if only_rethrows(&clause) {
+                        break;
+                    }
+                    return Some(clause);
+                }
+            }
+        }
+        inner = node;
+    }
+    None
+}
+
+impl Rule for ExceptionAsFlowControl {
+    fn meta(&self) -> &'static RuleMeta {
+        &FLOW_CONTROL_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let throws = ctx
+            .root
+            .descendants()
+            .filter(|node| node.kind() == THROW_STMT);
+        let mut reported: HashSet<SyntaxNode> = HashSet::new();
+        for statement in throws {
+            let Some(clause) = caught_by(ctx.types(), &statement) else {
+                continue;
+            };
+            let head = catch_head(&clause);
+            let line = ctx.first_line(&statement);
+            if reported.insert(clause) {
+                out.push(Diagnostic::new(
+                    &FLOW_CONTROL_META,
+                    head,
+                    format!("this catches the exception thrown on line {line}, like a `goto`"),
+                ));
+            }
         }
     }
 }

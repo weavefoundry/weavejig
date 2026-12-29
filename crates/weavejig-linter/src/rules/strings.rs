@@ -7,435 +7,41 @@
 //! them; what a method of some other class returns is not known, and the
 //! rules say nothing about it.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, child_node};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, child_node};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
+use crate::types::{Type, Types, Variable};
+use crate::{Context, Diagnostic, Rule, RuleMeta, ast, flow, usages};
 
 // --- What type an expression has ---------------------------------------------
 
-const STRING: &str = "String";
-
-fn is_builder(ty: &str) -> bool {
-    matches!(ty, "StringBuilder" | "StringBuffer")
+fn is_string(types: &Types, expr: &SyntaxNode) -> bool {
+    types.of(expr).is_string()
 }
 
-/// A type name without the `java.lang.` it may be written with.
-fn normalised(ty: String) -> String {
-    match ty.strip_prefix("java.lang.") {
-        Some(simple) if !simple.contains('.') => simple.to_string(),
-        _ => ty,
-    }
+fn is_builder(ty: &Type) -> bool {
+    ty.is_class("java.lang.StringBuilder") || ty.is_class("java.lang.StringBuffer")
 }
 
-/// The type of an expression, as far as the file and the methods of
-/// `String` and the builders show it; `None` where they do not.
-fn expr_type(expr: &SyntaxNode) -> Option<String> {
-    typed(expr, 0)
-}
-
-fn is_string(expr: &SyntaxNode) -> bool {
-    expr_type(expr).as_deref() == Some(STRING)
-}
-
-fn typed(expr: &SyntaxNode, depth: usize) -> Option<String> {
-    if depth > 12 {
-        return None;
-    }
+/// The variable that a name, or `this.name`, refers to.
+fn variable(types: &Types, expr: &SyntaxNode) -> Option<Variable> {
     let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        NAME_EXPR | FIELD_ACCESS => match variable(&expr) {
-            Some(declared) => variable_type(&declared, depth),
-            None if expr.kind() == FIELD_ACCESS => {
-                // A field of another object of one of the file's classes.
-                let owner = typed(&ast::receiver(&expr)?, depth + 1)?;
-                let name = ast::tokens(&expr).filter(|t| t.kind() == IDENT).last()?;
-                let field = scope::field(&file_class(&expr, &owner)?, name.text())?;
-                variable_type(&field, depth)
-            }
-            None => None,
-        },
-        ARRAY_ACCESS => typed(&expr.children().next()?, depth + 1)?
-            .strip_suffix("[]")
-            .map(str::to_string),
-        BINARY_EXPR if ast::operator(&expr) == "+" => {
-            let mut operands = expr.children();
-            let (left, right) = (operands.next()?, operands.next()?);
-            let is_string =
-                |operand: &SyntaxNode| typed(operand, depth + 1).as_deref() == Some(STRING);
-            (is_string(&left) || is_string(&right)).then(|| STRING.to_string())
-        }
-        METHOD_CALL => call_type(&expr, depth),
-        CONDITIONAL_EXPR => {
-            let mut parts = expr.children().skip(1);
-            let (then, otherwise) = (parts.next()?, parts.next()?);
-            let ty = typed(&then, depth + 1)?;
-            (typed(&otherwise, depth + 1).as_ref() == Some(&ty)).then_some(ty)
-        }
-        ASSIGN_EXPR => typed(&expr.children().next()?, depth + 1),
-        _ => scope::evident_type(&expr).map(normalised),
-    }
+    let is_own = expr.kind() == NAME_EXPR
+        || ast::receiver(&expr).is_some_and(|receiver| {
+            receiver.kind() == THIS_EXPR && receiver.children().next().is_none()
+        });
+    is_own.then(|| types.referenced(&expr)).flatten()
 }
 
-/// The declaration a name, or `this.name`, refers to.
-fn variable(expr: &SyntaxNode) -> Option<scope::Declared> {
-    let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        NAME_EXPR => scope::resolve(&expr, ast::name(&expr)?.text()),
-        FIELD_ACCESS => {
-            let name = ast::tokens(&expr).filter(|t| t.kind() == IDENT).last()?;
-            usages::is_this_access(&expr, name.text())
-                .then(|| ast::enclosing_type(&expr))
-                .flatten()
-                .and_then(|owner| scope::field(&owner, name.text()))
-        }
-        _ => None,
+/// Whether an expression is of a class that is not known without the rest
+/// of the program. Which overload of a method takes such an argument cannot
+/// be told. (An expression whose type is not known at all is taken to fit.)
+fn is_of_unknown_class(types: &Types, expr: &SyntaxNode) -> bool {
+    let mut ty = types.of(expr);
+    while let Type::Array(element) = ty {
+        ty = *element;
     }
-}
-
-/// The type a variable is declared with, or for `var` the type of what it
-/// is initialized with.
-fn variable_type(declared: &scope::Declared, depth: usize) -> Option<String> {
-    if let Some(ty) = scope::declared_type_text(declared) {
-        return Some(normalised(ty));
-    }
-    if declared.node.kind() != VARIABLE_DECLARATOR || declared.ty.is_none() {
-        return None;
-    }
-    typed(&initializer(&declared.node)?, depth + 1)
-}
-
-/// What a variable declarator is initialized with.
-fn initializer(declarator: &SyntaxNode) -> Option<SyntaxNode> {
-    declarator.children().next()
-}
-
-fn call_type(call: &SyntaxNode, depth: usize) -> Option<String> {
-    let (name, args) = ast::call(call)?;
-    let name = name.text();
-    let argc = ast::arguments(&args).len();
-    let Some(receiver) = ast::receiver(call) else {
-        return own_method_type(call, name, argc);
-    };
-    match receiver.kind() {
-        THIS_EXPR if receiver.children().next().is_none() => {
-            return own_method_type(call, name, argc);
-        }
-        SUPER_EXPR => return (name == "toString" && argc == 0).then(|| STRING.to_string()),
-        _ => {}
-    }
-    // A class named for one of its static methods.
-    if is_class_name(&receiver) {
-        let class = normalised(ast::compact(&receiver));
-        return static_type(&class, name, argc).map(str::to_string);
-    }
-    // Every object has `toString()`, whatever its class.
-    if name == "toString" && argc == 0 {
-        return Some(STRING.to_string());
-    }
-    if let Some(element) = element_type(&receiver, name, argc) {
-        return Some(element);
-    }
-    let receiver_type = typed(&receiver, depth + 1)?;
-    member_type(call, &receiver_type, name, argc)
-}
-
-/// What a few methods of the collections return: the type argument the
-/// variable they are called on is declared with, as `String` for `next()`
-/// on an `Iterator<String>`.
-fn element_type(receiver: &SyntaxNode, name: &str, argc: usize) -> Option<String> {
-    let ty = variable(receiver)?
-        .ty
-        .filter(|ty| ty.kind() == NAMED_TYPE)?;
-    let written = scope::type_text(&ty);
-    let index = match (classes::simple_name(&written), name, argc) {
-        ("Iterator" | "ListIterator", "next", 0) => 0,
-        ("List" | "ArrayList" | "LinkedList", "get", 1) => 0,
-        ("Optional", "get" | "orElseThrow", 0) => 0,
-        ("Supplier", "get", 0) => 0,
-        ("Entry", "getKey", 0) => 0,
-        ("Entry", "getValue", 0) => 1,
-        ("Map" | "HashMap" | "LinkedHashMap" | "TreeMap", "get", 1) => 1,
-        _ => return None,
-    };
-    child_node(&ty, TYPE_ARGS)?
-        .children()
-        .filter(|argument| ast::is_type(argument.kind()))
-        .nth(index)
-        .filter(|argument| matches!(argument.kind(), NAMED_TYPE | ARRAY_TYPE))
-        .map(|argument| normalised(scope::type_text(&argument)))
-}
-
-/// The return type of a method the file's own classes declare, called by
-/// its simple name. Overloads have to agree on it.
-fn own_method_type(site: &SyntaxNode, name: &str, argc: usize) -> Option<String> {
-    for owner in site.ancestors().filter(|node| {
-        node.kind().is_type_decl()
-            || (matches!(node.kind(), NEW_EXPR | ENUM_CONSTANT)
-                && child_node(node, CLASS_BODY).is_some())
-    }) {
-        if let Some(ty) = method_type(&owner, name) {
-            return ty;
-        }
-    }
-    (name == "toString" && argc == 0).then(|| STRING.to_string())
-}
-
-/// What some static methods of `java.lang` return.
-fn static_type(class: &str, name: &str, argc: usize) -> Option<&'static str> {
-    match (class, name) {
-        ("String", "valueOf" | "format" | "join" | "copyValueOf") => Some(STRING),
-        (
-            "Integer" | "Long" | "Short" | "Byte" | "Double" | "Float" | "Boolean" | "Character",
-            "toString" | "toHexString" | "toBinaryString" | "toOctalString",
-        ) => Some(STRING),
-        ("Objects", "toString") => Some(STRING),
-        ("Arrays", "toString" | "deepToString") => Some(STRING),
-        ("System", "lineSeparator") => Some(STRING),
-        ("System", "getProperty") => Some(STRING),
-        ("System", "getenv") if argc == 1 => Some(STRING),
-        _ => None,
-    }
-}
-
-/// What a method of `String`, of a builder, or of every object returns.
-fn member_type(site: &SyntaxNode, receiver: &str, name: &str, argc: usize) -> Option<String> {
-    let known = match receiver {
-        STRING => match name {
-            "toString" | "trim" | "strip" | "stripLeading" | "stripTrailing" | "substring"
-            | "concat" | "replace" | "replaceAll" | "replaceFirst" | "toLowerCase"
-            | "toUpperCase" | "intern" | "repeat" | "formatted" | "translateEscapes"
-            | "stripIndent" | "indent" => Some(STRING),
-            "length"
-            | "indexOf"
-            | "lastIndexOf"
-            | "compareTo"
-            | "compareToIgnoreCase"
-            | "hashCode"
-            | "codePointAt" => Some("int"),
-            "isEmpty" | "isBlank" | "equals" | "equalsIgnoreCase" | "startsWith" | "endsWith"
-            | "contains" | "matches" => Some("boolean"),
-            "charAt" => Some("char"),
-            "toCharArray" => Some("char[]"),
-            "getBytes" => Some("byte[]"),
-            "split" => Some("String[]"),
-            _ => None,
-        },
-        "StringBuilder" | "StringBuffer" => match name {
-            "append" | "insert" | "reverse" | "replace" | "delete" | "deleteCharAt"
-            | "appendCodePoint" => Some(receiver),
-            "toString" | "substring" => Some(STRING),
-            "length" | "indexOf" | "lastIndexOf" | "capacity" | "hashCode" => Some("int"),
-            "charAt" => Some("char"),
-            _ => None,
-        },
-        "Class" => match name {
-            "getName" | "getSimpleName" | "getCanonicalName" | "getTypeName" | "toString" => {
-                Some(STRING)
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(known) = known {
-        return Some(known.to_string());
-    }
-    if let Some(class) = file_class(site, receiver)
-        && let Some(ty) = method_type(&class, name)
-    {
-        return ty;
-    }
-    match name {
-        "getClass" if argc == 0 => Some("Class".to_string()),
-        _ => None,
-    }
-}
-
-/// The class named `name` that the file declares.
-fn file_class(site: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
-    site.ancestors()
-        .last()?
-        .descendants()
-        .find(|node| node.kind().is_type_decl() && ast::name_text(node) == name)
-}
-
-/// The return type of the methods named `name` that `class` declares:
-/// `None` if it declares none, `Some(None)` if they do not agree on one.
-fn method_type(class: &SyntaxNode, name: &str) -> Option<Option<String>> {
-    let mut types = ast::members(class)
-        .into_iter()
-        .filter(|member| member.kind() == METHOD_DECL && ast::name_text(member) == name)
-        .map(|method| ast::declared_type(&method).map(|ty| normalised(scope::type_text(&ty))));
-    let first = types.next()?;
-    Some(first.filter(|first| types.all(|ty| ty.as_ref() == Some(first))))
-}
-
-/// Whether a type is a class that is not known without the rest of the
-/// program. Its type arguments do not matter: a `List<Other>` is a list.
-fn is_unknown_class(ty: &SyntaxNode) -> bool {
-    let named = match ty.kind() {
-        NAMED_TYPE => ty.clone(),
-        ARRAY_TYPE => match ty.children().find(|child| ast::is_type(child.kind())) {
-            Some(element) => return is_unknown_class(&element),
-            None => return false,
-        },
-        _ => return false,
-    };
-    let name: String = ast::tokens(&named)
-        .filter(|token| matches!(token.kind(), IDENT | DOT))
-        .map(|token| token.text().to_string())
-        .collect();
-    !name.is_empty() && name != "var" && !is_known_class(&named, &normalised(name))
-}
-
-/// Whether an expression has, as its declared type, a class that is not
-/// known without the rest of the program: a variable of a class from
-/// elsewhere, a `new` of one. Which overload of a method takes such an
-/// argument cannot be told. (What a method of such a class returns is not
-/// known at all, and is taken to fit.)
-fn is_of_unknown_class(expr: &SyntaxNode) -> bool {
-    of_unknown_class(expr, 0)
-}
-
-fn of_unknown_class(expr: &SyntaxNode, depth: usize) -> bool {
-    if depth > 12 {
-        return false;
-    }
-    let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        NAME_EXPR | FIELD_ACCESS => variable(&expr).is_some_and(|declared| match &declared.ty {
-            Some(ty) if scope::type_text(ty) == "var" => {
-                initializer(&declared.node).is_some_and(|value| of_unknown_class(&value, depth + 1))
-            }
-            Some(ty) => is_unknown_class(ty),
-            None => false,
-        }),
-        METHOD_CALL => {
-            let Some(call) = call(&expr) else {
-                return false;
-            };
-            let own = match &call.receiver {
-                None => true,
-                Some(receiver) => {
-                    receiver.kind() == THIS_EXPR && receiver.children().next().is_none()
-                }
-            };
-            own && expr
-                .ancestors()
-                .filter(|owner| child_node(owner, CLASS_BODY).is_some())
-                .find_map(|owner| {
-                    ast::members(&owner).into_iter().find(|member| {
-                        member.kind() == METHOD_DECL && ast::name_text(member) == call.name
-                    })
-                })
-                .and_then(|method| ast::declared_type(&method))
-                .is_some_and(|ty| is_unknown_class(&ty))
-        }
-        CAST_EXPR | NEW_EXPR => ast::declared_type(&expr).is_some_and(|ty| is_unknown_class(&ty)),
-        ARRAY_ACCESS => expr
-            .children()
-            .next()
-            .is_some_and(|array| of_unknown_class(&array, depth + 1)),
-        _ => false,
-    }
-}
-
-/// Whether an expression names a class rather than a variable: `Integer`,
-/// `java.util.Arrays`.
-fn is_class_name(expr: &SyntaxNode) -> bool {
-    match expr.kind() {
-        NAME_EXPR => {
-            variable(expr).is_none()
-                && ast::name(expr)
-                    .is_some_and(|name| name.text().starts_with(|c: char| c.is_ascii_uppercase()))
-        }
-        FIELD_ACCESS => {
-            variable(expr).is_none()
-                && ast::receiver(expr).is_some_and(|receiver| {
-                    matches!(receiver.kind(), NAME_EXPR | FIELD_ACCESS)
-                        && variable(&receiver).is_none()
-                        && !is_class_name(&receiver)
-                })
-                && ast::tokens(expr)
-                    .filter(|token| token.kind() == IDENT)
-                    .last()
-                    .is_some_and(|name| name.text().starts_with(|c: char| c.is_ascii_uppercase()))
-        }
-        _ => false,
-    }
-}
-
-/// Whether a type is one whose methods are known without the rest of the
-/// program: an array, a class of `java.lang` or one imported from the JDK,
-/// or a class the file declares.
-fn is_known_class(site: &SyntaxNode, ty: &str) -> bool {
-    const JAVA_LANG: [&str; 40] = [
-        "Appendable",
-        "ArithmeticException",
-        "AutoCloseable",
-        "Boolean",
-        "Byte",
-        "CharSequence",
-        "Character",
-        "Class",
-        "ClassLoader",
-        "Cloneable",
-        "Comparable",
-        "Double",
-        "Enum",
-        "Error",
-        "Exception",
-        "Float",
-        "IllegalArgumentException",
-        "IllegalStateException",
-        "IndexOutOfBoundsException",
-        "Integer",
-        "InterruptedException",
-        "Iterable",
-        "Long",
-        "Math",
-        "NullPointerException",
-        "Number",
-        "Object",
-        "Record",
-        "Runnable",
-        "RuntimeException",
-        "Short",
-        "StackTraceElement",
-        "String",
-        "StringBuffer",
-        "StringBuilder",
-        "System",
-        "Thread",
-        "Throwable",
-        "UnsupportedOperationException",
-        "Void",
-    ];
-    if matches!(
-        ty,
-        "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double" | "void"
-    ) {
-        return true;
-    }
-    if ty.ends_with("[]") {
-        return true;
-    }
-    if ty.contains('.') {
-        return ty.starts_with("java.") || ty.starts_with("javax.");
-    }
-    if JAVA_LANG.contains(&ty) {
-        return true;
-    }
-    let Some(root) = site.ancestors().last() else {
-        return false;
-    };
-    ast::imports(&root).iter().any(|(_, import)| {
-        !import.is_static
-            && import.simple_name() == Some(ty)
-            && (import.name.starts_with("java.") || import.name.starts_with("javax."))
-    }) || root.descendants().any(|node| {
-        (node.kind().is_type_decl() || node.kind() == TYPE_PARAM) && ast::name_text(&node) == ty
-    })
+    !types.is_declared(&ty)
 }
 
 // --- Shapes -------------------------------------------------------------------
@@ -463,13 +69,9 @@ fn new_arguments(new: &SyntaxNode) -> Vec<SyntaxNode> {
         .unwrap_or_default()
 }
 
-/// The class a `new` expression makes, as written, if it makes a class and
-/// not an anonymous subclass of it.
-fn new_class(new: &SyntaxNode) -> Option<String> {
-    if new.kind() != NEW_EXPR || child_node(new, CLASS_BODY).is_some() {
-        return None;
-    }
-    ast::declared_type(new).map(|ty| scope::type_text(&ty))
+/// Whether an expression makes a string builder with `new`.
+fn is_new_builder(types: &Types, expr: &SyntaxNode) -> bool {
+    expr.kind() == NEW_EXPR && is_builder(&types.of(expr))
 }
 
 /// How many `char`s the string a literal stands for has; `None` for an
@@ -546,7 +148,11 @@ impl Rule for AppendCharacterWithChar {
         &APPEND_CHAR_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
         };
@@ -558,7 +164,7 @@ impl Rule for AppendCharacterWithChar {
         }
         if call
             .receiver
-            .and_then(|receiver| expr_type(&receiver))
+            .map(|receiver| ctx.types().of(&receiver))
             .is_some_and(|ty| is_builder(&ty))
         {
             out.push(Diagnostic::new(
@@ -585,49 +191,54 @@ static REUSE_META: RuleMeta = RuleMeta::new(
 .opt_in();
 
 /// The variable a chain of nothing but `append` calls starts from.
-fn append_chain_variable(expr: &SyntaxNode) -> Option<scope::Declared> {
+fn append_chain_variable(types: &Types, expr: &SyntaxNode) -> Option<Variable> {
     let mut current = ast::unparenthesized(expr);
     let mut appended = false;
     while let Some(call) = call(&current) {
-        if call.name != "append" || call.args.iter().any(is_of_unknown_class) {
+        if call.name != "append" || call.args.iter().any(|arg| is_of_unknown_class(types, arg)) {
             return None;
         }
         appended = true;
         current = ast::unparenthesized(&call.receiver?);
     }
-    appended.then(|| variable(&current)).flatten()
+    appended.then(|| variable(types, &current)).flatten()
 }
 
 /// Whether an expression is a call of `append`, on whatever.
-fn is_append_call(expr: &SyntaxNode) -> bool {
-    call(&ast::unparenthesized(expr))
-        .is_some_and(|call| call.name == "append" && !call.args.iter().any(is_of_unknown_class))
+fn is_append_call(types: &Types, expr: &SyntaxNode) -> bool {
+    call(&ast::unparenthesized(expr)).is_some_and(|call| {
+        call.name == "append" && !call.args.iter().any(|arg| is_of_unknown_class(types, arg))
+    })
 }
 
 /// The builder a statement appends to last: an `append` chain on it, or a
 /// declaration or assignment of it whose value is the result of `append`.
-fn appended_by(statement: &SyntaxNode) -> Option<scope::Declared> {
+fn appended_by(types: &Types, statement: &SyntaxNode) -> Option<Variable> {
     match statement.kind() {
         EXPR_STMT => {
             let expr = statement.children().next()?;
             if expr.kind() == ASSIGN_EXPR && ast::operator(&expr) == "=" {
                 let mut sides = expr.children();
                 let (target, value) = (sides.next()?, sides.next()?);
-                return is_append_call(&value).then(|| variable(&target)).flatten();
+                return is_append_call(types, &value)
+                    .then(|| variable(types, &target))
+                    .flatten();
             }
-            append_chain_variable(&expr)
+            append_chain_variable(types, &expr)
         }
         LOCAL_VAR_DECL => {
             let mut declarators = statement
                 .children()
                 .filter(|child| child.kind() == VARIABLE_DECLARATOR);
             let declarator = declarators.next()?;
-            if declarators.next().is_some() || !is_append_call(&initializer(&declarator)?) {
+            if declarators.next().is_some()
+                || !is_append_call(types, &flow::initializer(&declarator)?)
+            {
                 return None;
             }
-            Some(scope::Declared {
-                ty: ast::declared_type(statement),
-                node: declarator,
+            Some(Variable {
+                ty: types.variable_type(&declarator),
+                node: Some(declarator),
                 is_field: false,
             })
         }
@@ -640,10 +251,11 @@ impl Rule for ConsecutiveAppendsShouldReuse {
         &REUSE_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), EXPR_STMT | LOCAL_VAR_DECL) {
-            return;
-        }
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[EXPR_STMT, LOCAL_VAR_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Statements of one block; the branches of an `if` without braces
         // are siblings too, but do not follow one another.
         if !node
@@ -655,16 +267,15 @@ impl Rule for ConsecutiveAppendsShouldReuse {
         let Some(next) = node.next_sibling().filter(|next| next.kind() == EXPR_STMT) else {
             return;
         };
-        let Some(first) = appended_by(node) else {
+        let types = ctx.types();
+        let Some(first) = appended_by(types, node) else {
             return;
         };
         let again = next
             .children()
             .next()
-            .and_then(|expr| append_chain_variable(&expr));
-        if again.is_some_and(|again| again.node == first.node)
-            && variable_type(&first, 0).is_some_and(|ty| is_builder(&ty))
-        {
+            .and_then(|expr| append_chain_variable(types, &expr));
+        if again.is_some_and(|again| again.node == first.node) && is_builder(&first.ty) {
             out.push(Diagnostic::new(
                 &REUSE_META,
                 node.text_range(),
@@ -692,15 +303,20 @@ impl Rule for StringInstantiation {
         &INSTANTIATION_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if new_class(node).map(normalised).as_deref() != Some(STRING) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
+        if !is_string(types, node) {
             return;
         }
         // Made from an array of bytes or chars, a string is not a copy;
         // nor is it known to be one where the argument's type is not.
         let copies = match new_arguments(node).as_slice() {
             [] => true,
-            [argument] => expr_type(argument).is_some_and(|ty| !ty.ends_with("[]")),
+            [argument] => !matches!(types.of(argument), Type::Unknown | Type::Array(_)),
             _ => false,
         };
         if copies {
@@ -730,7 +346,11 @@ static APPENDS_META: RuleMeta = RuleMeta::new(
 /// Whether `usage`, a use of the variable `declarator` declares, is the
 /// target of an assignment that adds to the variable: `s += x`, or
 /// `s = s + x`. Returns the assignment.
-fn appending_assignment(usage: &SyntaxNode, declarator: &SyntaxNode) -> Option<SyntaxNode> {
+fn appending_assignment(
+    types: &Types,
+    usage: &SyntaxNode,
+    declarator: &SyntaxNode,
+) -> Option<SyntaxNode> {
     let assignment = usage
         .parent()
         .filter(|parent| parent.kind() == ASSIGN_EXPR)?;
@@ -746,7 +366,8 @@ fn appending_assignment(usage: &SyntaxNode, declarator: &SyntaxNode) -> Option<S
             value.kind() == BINARY_EXPR
                 && concatenated(&value)
                     .iter()
-                    .any(|operand| variable(operand).is_some_and(|found| found.node == *declarator))
+                    .filter_map(|operand| variable(types, operand)?.node)
+                    .any(|found| found == *declarator)
         }
         _ => false,
     };
@@ -776,12 +397,15 @@ impl Rule for UseStringBufferForStringAppends {
         &APPENDS_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[LOCAL_VAR_DECL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         // Local variables only: a field or a parameter is what it is for
         // reasons outside the method.
         if node.kind() != LOCAL_VAR_DECL
-            || !ast::declared_type(node)
-                .is_some_and(|ty| normalised(scope::type_text(&ty)) == STRING)
+            || !ast::declared_type(node).is_some_and(|ty| ctx.types().written(&ty).is_string())
         {
             return;
         }
@@ -798,7 +422,7 @@ impl Rule for UseStringBufferForStringAppends {
             }
             let appends: Vec<SyntaxNode> = usages::uses(&scope, &declarator)
                 .iter()
-                .filter_map(|usage| appending_assignment(usage, &declarator))
+                .filter_map(|usage| appending_assignment(ctx.types(), usage, &declarator))
                 .collect();
             if appends.len() < 2 && !appends.iter().any(in_loop) {
                 continue;
@@ -835,10 +459,11 @@ impl Rule for UseEqualsToCompareStrings {
         &EQUALS_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if node.kind() != BINARY_EXPR {
-            return;
-        }
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let operator = ast::operator(node);
         if !matches!(operator.as_str(), "==" | "!=") {
             return;
@@ -847,7 +472,7 @@ impl Rule for UseEqualsToCompareStrings {
         let (Some(left), Some(right)) = (operands.next(), operands.next()) else {
             return;
         };
-        if is_string(&left) && is_string(&right) {
+        if is_string(ctx.types(), &left) && is_string(ctx.types(), &right) {
             out.push(Diagnostic::new(
                 &EQUALS_META,
                 node.text_range(),
@@ -875,7 +500,11 @@ impl Rule for UseIndexOfChar {
         &INDEX_OF_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
         };
@@ -884,7 +513,10 @@ impl Rule for UseIndexOfChar {
         {
             return;
         }
-        if call.receiver.is_some_and(|receiver| is_string(&receiver)) {
+        if call
+            .receiver
+            .is_some_and(|receiver| is_string(ctx.types(), &receiver))
+        {
             out.push(Diagnostic::new(
                 &INDEX_OF_META,
                 node.text_range(),
@@ -912,12 +544,13 @@ impl Rule for SimpleDateFormatNeedsLocale {
         &DATE_FORMAT_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        let Some(class) = new_class(node) else {
-            return;
-        };
         if new_arguments(node).len() == 1
-            && classes::refers_to(ctx.root, &class, "java.text.SimpleDateFormat")
+            && ctx.types().of(node).is_class("java.text.SimpleDateFormat")
         {
             out.push(Diagnostic::new(
                 &DATE_FORMAT_META,
@@ -942,12 +575,12 @@ static LENGTH_META: RuleMeta = RuleMeta::new(
 .opt_in();
 
 /// The type of `x` in `x.toString()`, if `expr` is that.
-fn to_string_receiver_type(expr: &SyntaxNode) -> Option<String> {
+fn to_string_receiver_type(types: &Types, expr: &SyntaxNode) -> Option<Type> {
     let call = call(&ast::unparenthesized(expr))?;
     if call.name != "toString" || !call.args.is_empty() {
         return None;
     }
-    expr_type(&call.receiver?)
+    Some(types.of(&call.receiver?))
 }
 
 impl Rule for UseStringBufferLength {
@@ -955,16 +588,25 @@ impl Rule for UseStringBufferLength {
         &LENGTH_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
         };
-        let Some(converted) = call.receiver.as_ref().and_then(to_string_receiver_type) else {
+        let Some(converted) = call
+            .receiver
+            .and_then(|receiver| to_string_receiver_type(ctx.types(), &receiver))
+        else {
             return;
         };
         let found = match (call.name.as_str(), call.args.as_slice()) {
             ("length", []) => {
-                is_builder(&converted) || matches!(converted.as_str(), STRING | "CharSequence")
+                is_builder(&converted)
+                    || converted.is_string()
+                    || converted.is_class("java.lang.CharSequence")
             }
             ("equals", [argument]) => {
                 is_builder(&converted) && string_literal_length(argument) == Some(0)
@@ -994,35 +636,16 @@ static BUFFERING_META: RuleMeta = RuleMeta::new(
 .pmd("performance", "InefficientStringBuffering")
 .opt_in();
 
-/// Whether an expression is a constant as the compiler sees it, as far as
-/// the file shows: a literal, or a `final` variable initialized with one.
-fn is_constant(expr: &SyntaxNode, depth: usize) -> bool {
-    let expr = ast::unparenthesized(expr);
-    match expr.kind() {
-        LITERAL => !ast::is_literal(&expr, NULL_KW),
-        BINARY_EXPR => expr.children().all(|operand| is_constant(&operand, depth)),
-        PREFIX_EXPR => {
-            !matches!(ast::operator(&expr).as_str(), "++" | "--")
-                && expr.children().all(|operand| is_constant(&operand, depth))
-        }
-        NAME_EXPR | FIELD_ACCESS if depth < 4 => variable(&expr).is_some_and(|declared| {
-            let holder = match declared.node.kind() {
-                VARIABLE_DECLARATOR => declared.node.parent(),
-                _ => None,
-            };
-            holder.is_some_and(|decl| ast::has_modifier(&decl, FINAL_KW))
-                && initializer(&declared.node).is_some_and(|value| is_constant(&value, depth + 1))
-        }),
-        _ => false,
-    }
-}
-
 impl Rule for InefficientStringBuffering {
     fn meta(&self) -> &'static RuleMeta {
         &BUFFERING_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let arguments = match node.kind() {
             METHOD_CALL => {
                 let Some(call) = call(node) else {
@@ -1031,7 +654,7 @@ impl Rule for InefficientStringBuffering {
                 if call.name != "append"
                     || !call
                         .receiver
-                        .and_then(|receiver| expr_type(&receiver))
+                        .map(|receiver| ctx.types().of(&receiver))
                         .is_some_and(|ty| is_builder(&ty))
                 {
                     return;
@@ -1039,7 +662,7 @@ impl Rule for InefficientStringBuffering {
                 call.args
             }
             NEW_EXPR => {
-                if !new_class(node).is_some_and(|class| is_builder(&normalised(class))) {
+                if !is_new_builder(ctx.types(), node) {
                     return;
                 }
                 new_arguments(node)
@@ -1050,7 +673,10 @@ impl Rule for InefficientStringBuffering {
             return;
         };
         let argument = ast::unparenthesized(argument);
-        if argument.kind() == BINARY_EXPR && is_string(&argument) && !is_constant(&argument, 0) {
+        if argument.kind() == BINARY_EXPR
+            && is_string(ctx.types(), &argument)
+            && !ctx.types().is_constant(&argument)
+        {
             out.push(Diagnostic::new(
                 &BUFFERING_META,
                 argument.text_range(),
@@ -1075,22 +701,24 @@ static EMPTY_CHECK_META: RuleMeta = RuleMeta::new(
 .opt_in();
 
 /// Whether an expression is `s.trim()` or `s.strip()` on a string.
-fn is_trimmed_string(expr: &SyntaxNode) -> bool {
+fn is_trimmed_string(types: &Types, expr: &SyntaxNode) -> bool {
     call(&ast::unparenthesized(expr)).is_some_and(|call| {
         matches!(call.name.as_str(), "trim" | "strip")
             && call.args.is_empty()
-            && call.receiver.is_some_and(|receiver| is_string(&receiver))
+            && call
+                .receiver
+                .is_some_and(|receiver| is_string(types, &receiver))
     })
 }
 
 /// Whether an expression is `s.trim().length()`.
-fn is_trimmed_length(expr: &SyntaxNode) -> bool {
+fn is_trimmed_length(types: &Types, expr: &SyntaxNode) -> bool {
     call(&ast::unparenthesized(expr)).is_some_and(|call| {
         call.name == "length"
             && call.args.is_empty()
             && call
                 .receiver
-                .is_some_and(|receiver| is_trimmed_string(&receiver))
+                .is_some_and(|receiver| is_trimmed_string(types, &receiver))
     })
 }
 
@@ -1113,7 +741,7 @@ fn asks_whether_empty(operator: &str, number: u32) -> bool {
 }
 
 /// A comparison's operator as it reads with its operands swapped.
-fn mirrored(operator: &str) -> &str {
+pub(super) fn mirrored(operator: &str) -> &str {
     match operator {
         "<" => ">",
         ">" => "<",
@@ -1128,14 +756,19 @@ impl Rule for InefficientEmptyStringCheck {
         &EMPTY_CHECK_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let types = ctx.types();
         let found = match node.kind() {
             METHOD_CALL => call(node).is_some_and(|call| {
                 matches!(call.name.as_str(), "isEmpty" | "isBlank")
                     && call.args.is_empty()
                     && call
                         .receiver
-                        .is_some_and(|receiver| is_trimmed_string(&receiver))
+                        .is_some_and(|receiver| is_trimmed_string(types, &receiver))
             }),
             BINARY_EXPR => {
                 let operator = ast::operator(node);
@@ -1143,9 +776,9 @@ impl Rule for InefficientEmptyStringCheck {
                 let (Some(left), Some(right)) = (operands.next(), operands.next()) else {
                     return;
                 };
-                if is_trimmed_length(&left) {
+                if is_trimmed_length(types, &left) {
                     int_literal(&right).is_some_and(|number| asks_whether_empty(&operator, number))
-                } else if is_trimmed_length(&right) {
+                } else if is_trimmed_length(types, &right) {
                     int_literal(&left)
                         .is_some_and(|number| asks_whether_empty(mirrored(&operator), number))
                 } else {
@@ -1181,13 +814,19 @@ impl Rule for StringToString {
         &TO_STRING_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
         };
         if call.name == "toString"
             && call.args.is_empty()
-            && call.receiver.is_some_and(|receiver| is_string(&receiver))
+            && call
+                .receiver
+                .is_some_and(|receiver| is_string(ctx.types(), &receiver))
         {
             out.push(Diagnostic::new(
                 &TO_STRING_META,
@@ -1216,7 +855,11 @@ impl Rule for UselessStringValueOf {
         &VALUE_OF_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some(call) = call(node) else {
             return;
         };
@@ -1224,15 +867,15 @@ impl Rule for UselessStringValueOf {
             return;
         };
         if call.name != "valueOf"
-            || !call
-                .receiver
-                .is_some_and(|receiver| normalised(ast::compact(&receiver)) == STRING)
+            || !call.receiver.is_some_and(|receiver| {
+                matches!(&*ast::compact(&receiver), "String" | "java.lang.String")
+            })
         {
             return;
         }
         // `String.valueOf(char[])` is the characters; the array itself
         // would concatenate as its address.
-        if expr_type(argument).is_some_and(|ty| ty.ends_with("[]")) {
+        if matches!(ctx.types().of(argument), Type::Array(_)) {
             return;
         }
         let Some(parent) = node
@@ -1243,7 +886,7 @@ impl Rule for UselessStringValueOf {
         };
         if parent
             .children()
-            .any(|operand| operand != *node && is_string(&operand))
+            .any(|operand| operand != *node && is_string(ctx.types(), &operand))
         {
             out.push(Diagnostic::new(
                 &VALUE_OF_META,
@@ -1302,7 +945,7 @@ fn is_literal_value(expr: &SyntaxNode) -> bool {
     }
 }
 
-fn appended(argument: &SyntaxNode) -> Appended {
+fn appended(types: &Types, argument: &SyntaxNode) -> Appended {
     let argument = ast::unparenthesized(argument);
     if is_literal_value(&argument) {
         return Appended::Literal;
@@ -1313,7 +956,7 @@ fn appended(argument: &SyntaxNode) -> Appended {
     let operands = concatenated(&argument);
     if operands.iter().all(is_literal_value) {
         Appended::Literal
-    } else if !is_string(&argument) {
+    } else if !is_string(types, &argument) {
         Appended::End
     } else if operands
         .last()
@@ -1348,6 +991,7 @@ fn branch(usage: &SyntaxNode, scope: &SyntaxNode) -> Option<SyntaxNode> {
 
 /// A run of literals appended to one builder.
 struct Run<'a> {
+    types: &'a Types,
     threshold: i64,
     count: i64,
     first: Option<SyntaxNode>,
@@ -1395,7 +1039,7 @@ impl Run<'_> {
                 break;
             };
             match (call.name.as_str(), call.args.first()) {
-                ("append", Some(argument)) => match appended(argument) {
+                ("append", Some(argument)) => match appended(self.types, argument) {
                     Appended::Literal => self.literal(argument),
                     Appended::Other => {}
                     Appended::End => self.end(),
@@ -1415,37 +1059,30 @@ impl Run<'_> {
 
 /// The builder variables a node declares: fields, local variables and
 /// parameters declared as `StringBuilder` or `StringBuffer`.
-fn declared_builders(node: &SyntaxNode) -> Vec<scope::Declared> {
-    let is_field = node.kind() == FIELD_DECL;
-    let declares = |declaration: SyntaxNode| scope::Declared {
-        ty: ast::declared_type(node),
-        node: declaration,
-        is_field,
-    };
-    let declared: Vec<scope::Declared> = match node.kind() {
+fn declared_builders(types: &Types, node: &SyntaxNode) -> Vec<SyntaxNode> {
+    let declared: Vec<SyntaxNode> = match node.kind() {
         FIELD_DECL | LOCAL_VAR_DECL => node
             .children()
             .filter(|child| child.kind() == VARIABLE_DECLARATOR)
-            .map(declares)
             .collect(),
-        PARAM => vec![declares(node.clone())],
-        _ => return Vec::new(),
+        PARAM => vec![node.clone()],
+        _ => Vec::new(),
     };
     declared
         .into_iter()
-        .filter(|declared| variable_type(declared, 0).is_some_and(|ty| is_builder(&ty)))
+        .filter(|declared| is_builder(&types.variable_type(declared)))
         .collect()
 }
 
 /// Where the uses of a variable are to be found.
-fn uses_scope(declared: &scope::Declared) -> Option<SyntaxNode> {
-    if declared.is_field {
-        declared
-            .node
-            .ancestors()
-            .find(|node| node.kind() == CLASS_BODY)
+fn uses_scope(declared: &SyntaxNode) -> Option<SyntaxNode> {
+    let is_field = declared
+        .parent()
+        .is_some_and(|parent| parent.kind() == FIELD_DECL);
+    if is_field {
+        declared.ancestors().find(|node| node.kind() == CLASS_BODY)
     } else {
-        usages::scope_of(&declared.node)
+        usages::scope_of(declared)
     }
 }
 
@@ -1454,29 +1091,31 @@ impl Rule for ConsecutiveLiteralAppends {
         &LITERAL_APPENDS_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        for builder in declared_builders(node) {
+        for builder in declared_builders(ctx.types(), node) {
             let Some(scope) = uses_scope(&builder) else {
                 continue;
             };
             let mut run = Run {
+                types: ctx.types(),
                 threshold: ctx.options.int("threshold"),
                 count: 0,
                 first: None,
                 out,
             };
-            let mut within = branch(&builder.node, &scope);
+            let mut within = branch(&builder, &scope);
             // What the builder is made with: `new StringBuilder("a")`
             // starts a run, and appends may be chained onto it.
-            if builder.node.kind() == VARIABLE_DECLARATOR
-                && let Some(made) = initializer(&builder.node)
+            if builder.kind() == VARIABLE_DECLARATOR
+                && let Some(made) = flow::initializer(&builder)
                 && let Some(new) = made
                     .descendants()
                     .chain(std::iter::once(made.clone()))
-                    .find(|inner| {
-                        new_class(inner).is_some_and(|class| is_builder(&normalised(class)))
-                            && chain_root(&made) == *inner
-                    })
+                    .find(|inner| is_new_builder(ctx.types(), inner) && chain_root(&made) == *inner)
             {
                 if let [argument] = new_arguments(&new).as_slice()
                     && ast::is_literal(&ast::unparenthesized(argument), STRING_LITERAL)
@@ -1485,7 +1124,7 @@ impl Rule for ConsecutiveLiteralAppends {
                 }
                 run.chain(&new);
             }
-            for usage in usages::uses(&scope, &builder.node) {
+            for usage in usages::uses(&scope, &builder) {
                 let here = branch(&usage, &scope);
                 if here != within {
                     run.end();
@@ -1532,7 +1171,7 @@ static INSUFFICIENT_META: RuleMeta = RuleMeta::new(
 
 /// The value of an `int` expression the compiler can work out: literals,
 /// `final` variables initialized with such, and arithmetic on them.
-fn constant_int(expr: &SyntaxNode, depth: usize) -> Option<i64> {
+fn constant_int(types: &Types, expr: &SyntaxNode, depth: usize) -> Option<i64> {
     let expr = ast::unparenthesized(expr);
     match expr.kind() {
         LITERAL => {
@@ -1543,8 +1182,8 @@ fn constant_int(expr: &SyntaxNode, depth: usize) -> Option<i64> {
         }
         BINARY_EXPR => {
             let mut operands = expr.children();
-            let left = constant_int(&operands.next()?, depth)?;
-            let right = constant_int(&operands.next()?, depth)?;
+            let left = constant_int(types, &operands.next()?, depth)?;
+            let right = constant_int(types, &operands.next()?, depth)?;
             match ast::operator(&expr).as_str() {
                 "+" => left.checked_add(right),
                 "-" => left.checked_sub(right),
@@ -1553,7 +1192,7 @@ fn constant_int(expr: &SyntaxNode, depth: usize) -> Option<i64> {
             }
         }
         NAME_EXPR | FIELD_ACCESS if depth < 4 => {
-            constant_value(&expr).and_then(|value| constant_int(&value, depth + 1))
+            constant_value(types, &expr).and_then(|value| constant_int(types, &value, depth + 1))
         }
         _ => None,
     }
@@ -1561,21 +1200,19 @@ fn constant_int(expr: &SyntaxNode, depth: usize) -> Option<i64> {
 
 /// What a name stands for, if it names a `final` variable with an
 /// initializer.
-fn constant_value(name: &SyntaxNode) -> Option<SyntaxNode> {
-    let declared = variable(name)?;
-    let holder = declared
+fn constant_value(types: &Types, name: &SyntaxNode) -> Option<SyntaxNode> {
+    let declarator = variable(types, name)?
         .node
-        .parent()
-        .filter(|_| declared.node.kind() == VARIABLE_DECLARATOR)?;
-    ast::has_modifier(&holder, FINAL_KW)
-        .then(|| initializer(&declared.node))
+        .filter(|node| node.kind() == VARIABLE_DECLARATOR)?;
+    ast::has_modifier(&declarator.parent()?, FINAL_KW)
+        .then(|| flow::initializer(&declarator))
         .flatten()
 }
 
 /// How many characters appending an expression is known to add: the
 /// length of a literal as it prints, of the literals in a concatenation,
 /// of the longer branch of a conditional; nothing for what is not known.
-fn appended_length(expr: &SyntaxNode, depth: usize) -> i64 {
+fn appended_length(types: &Types, expr: &SyntaxNode, depth: usize) -> i64 {
     let expr = ast::unparenthesized(expr);
     let length = |count: usize| i64::try_from(count).unwrap_or(0);
     match expr.kind() {
@@ -1602,26 +1239,26 @@ fn appended_length(expr: &SyntaxNode, depth: usize) -> i64 {
             .children()
             .filter(|child| !ast::is_type(child.kind()))
             .last()
-            .map_or(0, |operand| appended_length(&operand, depth)),
+            .map_or(0, |operand| appended_length(types, &operand, depth)),
         BINARY_EXPR if ast::operator(&expr) == "+" => concatenated(&expr)
             .iter()
-            .map(|operand| appended_length(operand, depth))
+            .map(|operand| appended_length(types, operand, depth))
             .sum(),
         CONDITIONAL_EXPR => expr
             .children()
             .skip(1)
-            .map(|branch| appended_length(&branch, depth))
+            .map(|branch| appended_length(types, &branch, depth))
             .max()
             .unwrap_or(0),
-        NAME_EXPR | FIELD_ACCESS if depth < 4 => {
-            constant_value(&expr).map_or(0, |value| appended_length(&value, depth + 1))
-        }
+        NAME_EXPR | FIELD_ACCESS if depth < 4 => constant_value(types, &expr)
+            .map_or(0, |value| appended_length(types, &value, depth + 1)),
         _ => 0,
     }
 }
 
 /// A builder as it was made, and what has been appended to it since.
-struct Sized {
+struct Sized<'a> {
+    types: &'a Types,
     made: SyntaxNode,
     capacity: i64,
     /// Appended wherever control goes.
@@ -1632,10 +1269,10 @@ struct Sized {
     branches: Vec<(SyntaxNode, Vec<(SyntaxNode, i64)>)>,
 }
 
-impl Sized {
+impl<'a> Sized<'a> {
     /// A builder made by `new`, if how big it is made can be told.
-    fn made_by(new: &SyntaxNode) -> Option<Sized> {
-        if !new_class(new).is_some_and(|class| is_builder(&normalised(class))) {
+    fn made_by(types: &'a Types, new: &SyntaxNode) -> Option<Sized<'a>> {
+        if !is_new_builder(types, new) {
             return None;
         }
         let (capacity, always) = match new_arguments(new).as_slice() {
@@ -1645,11 +1282,12 @@ impl Sized {
                     let count = i64::try_from(count).unwrap_or(0);
                     (16 + count, count)
                 }
-                None => (constant_int(argument, 0)?, 0),
+                None => (constant_int(types, argument, 0)?, 0),
             },
             _ => return None,
         };
         Some(Sized {
+            types,
             made: new.clone(),
             capacity,
             always,
@@ -1705,18 +1343,18 @@ impl Sized {
                 ("append", arguments) => {
                     let length = arguments
                         .iter()
-                        .map(|argument| appended_length(argument, 0))
+                        .map(|argument| appended_length(self.types, argument, 0))
                         .sum();
                     self.add(length, place.clone());
                 }
                 ("setLength", [length]) => {
-                    if let Some(length) = constant_int(length, 0) {
+                    if let Some(length) = constant_int(self.types, length, 0) {
                         self.always = length;
                         self.branches.clear();
                     }
                 }
                 ("ensureCapacity", [capacity]) => {
-                    if let Some(capacity) = constant_int(capacity, 0) {
+                    if let Some(capacity) = constant_int(self.types, capacity, 0) {
                         self.capacity = self.capacity.max(capacity);
                     }
                 }
@@ -1780,22 +1418,26 @@ impl Rule for InsufficientStringBufferDeclaration {
         &INSUFFICIENT_META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if node.kind() == PARAM {
             return;
         }
-        for builder in declared_builders(node) {
+        for builder in declared_builders(ctx.types(), node) {
             let Some(scope) = uses_scope(&builder) else {
                 continue;
             };
             let made = |value: &SyntaxNode| {
                 let new = chain_root(value);
-                let mut sized = Sized::made_by(&new)?;
+                let mut sized = Sized::made_by(ctx.types(), &new)?;
                 sized.chain(&new, &scope);
                 Some(sized)
             };
-            let mut sized = initializer(&builder.node).and_then(|value| made(&value));
-            for usage in usages::uses(&scope, &builder.node) {
+            let mut sized = flow::initializer(&builder).and_then(|value| made(&value));
+            for usage in usages::uses(&scope, &builder) {
                 let assigned = usage
                     .parent()
                     .filter(|parent| {
@@ -1816,6 +1458,90 @@ impl Rule for InsufficientStringBufferDeclaration {
             if let Some(sized) = &sized {
                 sized.check(out);
             }
+        }
+    }
+}
+
+/// `new StringBuilder('a')` is empty: the character is taken for a number,
+/// the 97 characters to make room for.
+pub(crate) struct StringBufferInstantiationWithChar;
+
+static WITH_CHAR_META: RuleMeta = RuleMeta::new(
+    "string-buffer-instantiation-with-char",
+    "a `StringBuilder` made with a `char` does not start with it",
+)
+.pmd("errorprone", "StringBufferInstantiationWithChar")
+.opt_in();
+
+impl Rule for StringBufferInstantiationWithChar {
+    fn meta(&self) -> &'static RuleMeta {
+        &WITH_CHAR_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[NEW_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let [argument] = &new_arguments(node)[..] else {
+            return;
+        };
+        let types = ctx.types();
+        let is_builder = ast::declared_type(node)
+            .map(|ty| types.written(&ty))
+            .is_some_and(|ty| {
+                ty.is_class("java.lang.StringBuilder") || ty.is_class("java.lang.StringBuffer")
+            });
+        if is_builder && types.of(argument) == Type::Primitive("char") {
+            out.push(Diagnostic::new(
+                &WITH_CHAR_META,
+                node.text_range(),
+                "the `char` is taken for a capacity; pass a string to start with",
+            ));
+        }
+    }
+}
+
+/// `equalsIgnoreCase` compares without making a copy in lower case first,
+/// and does not depend on the language of the machine.
+pub(crate) struct UnnecessaryCaseChange;
+
+static CASE_CHANGE_META: RuleMeta = RuleMeta::new(
+    "unnecessary-case-change",
+    "compare with `equalsIgnoreCase`, not by changing the case first",
+)
+.pmd("errorprone", "UnnecessaryCaseChange")
+.opt_in();
+
+impl Rule for UnnecessaryCaseChange {
+    fn meta(&self) -> &'static RuleMeta {
+        &CASE_CHANGE_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let Some(comparison) = call(node) else {
+            return;
+        };
+        let ([argument], "equals" | "equalsIgnoreCase") =
+            (&comparison.args[..], comparison.name.as_str())
+        else {
+            return;
+        };
+        let changes_case = |expr: &SyntaxNode| {
+            call(&ast::unparenthesized(expr)).is_some_and(|call| {
+                matches!(call.name.as_str(), "toLowerCase" | "toUpperCase") && call.args.is_empty()
+            })
+        };
+        if changes_case(argument) || comparison.receiver.as_ref().is_some_and(changes_case) {
+            out.push(Diagnostic::new(
+                &CASE_CHANGE_META,
+                node.text_range(),
+                "`equalsIgnoreCase` compares without changing the case first",
+            ));
         }
     }
 }

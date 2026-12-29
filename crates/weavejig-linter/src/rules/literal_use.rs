@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use weavejig_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken, child_node};
 
 use crate::options::{OptionDefault, OptionSpec};
+use crate::rules::util::excerpt;
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, classes, scope, usages};
 
 // --- Underscores in numeric literals -----------------------------------------
@@ -203,7 +204,10 @@ impl Rule for AvoidDuplicateLiterals {
                 out.push(Diagnostic::new(
                     &DUPLICATE_META,
                     first.text_range(),
-                    format!("the string \"{content}\" appears {count} times in this file"),
+                    format!(
+                        "the string \"{}\" appears {count} times in this file",
+                        excerpt(content)
+                    ),
                 ));
             }
         }
@@ -438,5 +442,45 @@ impl Rule for InsecureCryptoIv {
             "this is used as an initialization vector; generate a random one",
             out,
         );
+    }
+}
+
+// --- DoNotHardCodeSDCard ----------------------------------------------------
+
+/// Where an Android device keeps its external storage differs between
+/// devices: `Environment.getExternalStorageDirectory()` knows.
+pub(crate) struct DoNotHardCodeSdCard;
+
+static SD_CARD_META: RuleMeta = RuleMeta::new(
+    "do-not-hard-code-sd-card",
+    "the path of an Android device's external storage should not be written into the code",
+)
+.pmd("errorprone", "DoNotHardCodeSDCard")
+.opt_in();
+
+impl Rule for DoNotHardCodeSdCard {
+    fn meta(&self) -> &'static RuleMeta {
+        &SD_CARD_META
+    }
+
+    fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // Few files have one.
+        if !ctx.text.contains("/sdcard") {
+            return;
+        }
+        let paths = ctx
+            .root
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .filter(|token| {
+                token.kind() == STRING_LITERAL && token.text().starts_with("\"/sdcard")
+            });
+        out.extend(paths.map(|path| {
+            Diagnostic::new(
+                &SD_CARD_META,
+                path.text_range(),
+                "ask the environment for the path of the external storage".to_string(),
+            )
+        }));
     }
 }

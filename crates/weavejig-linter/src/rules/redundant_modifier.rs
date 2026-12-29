@@ -1,3 +1,6 @@
+use std::cell::LazyCell;
+use std::collections::HashSet;
+
 use weavejig_syntax::{
     SyntaxKind::{self, *},
     SyntaxNode, SyntaxToken, TextRange, child_node,
@@ -62,7 +65,17 @@ static META: RuleMeta = RuleMeta::new(
     },
 ]);
 
-fn report(modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
+fn report(meta: &'static RuleMeta, modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
+    let description = format!("remove `{}`", modifier.text());
+    out.push(unfixed(meta, modifier, why).with_fix(description, vec![removal(modifier)]));
+}
+
+fn unfixed(meta: &'static RuleMeta, modifier: &SyntaxToken, why: &str) -> Diagnostic {
+    let message = format!("redundant `{}`: {why}", modifier.text());
+    Diagnostic::new(meta, modifier.text_range(), message)
+}
+
+fn removal(modifier: &SyntaxToken) -> Edit {
     // The modifier goes with the space after it.
     let mut end = modifier.text_range().end();
     if let Some(space) = modifier
@@ -72,25 +85,14 @@ fn report(modifier: &SyntaxToken, why: &str, out: &mut Vec<Diagnostic>) {
     {
         end = space.text_range().end();
     }
-    let removal = TextRange::new(modifier.text_range().start(), end);
-    out.push(
-        Diagnostic::new(
-            &META,
-            modifier.text_range(),
-            format!("redundant `{}`: {why}", modifier.text()),
-        )
-        .with_fix(
-            format!("remove `{}`", modifier.text()),
-            vec![Edit::delete(removal)],
-        ),
-    );
+    Edit::delete(TextRange::new(modifier.text_range().start(), end))
 }
 
 /// Reports each of `kinds` that `node` has.
 fn check(node: &SyntaxNode, kinds: &[SyntaxKind], why: &str, out: &mut Vec<Diagnostic>) {
     for kind in kinds {
         if let Some(modifier) = ast::modifier(node, *kind) {
-            report(&modifier, why, out);
+            report(&META, &modifier, why, out);
         }
     }
 }
@@ -106,6 +108,10 @@ fn owner_of(member: &SyntaxNode) -> Option<(SyntaxNode, bool)> {
 impl Rule for RedundantModifier {
     fn meta(&self) -> &'static RuleMeta {
         &META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        SyntaxKind::NODES
     }
 
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
@@ -303,5 +309,93 @@ impl RedundantModifier {
             }
         };
         check(method, &[FINAL_KW], why, out);
+    }
+}
+
+/// A modifier that says nothing in a compact source file, which has
+/// methods and fields outside of any class: nothing else could use them,
+/// so they are not `public` or `private`, and as there is one object of
+/// the class that is not written down, they need not be `static`. Nor can
+/// a method be overridden, so it need not be `final`; `strictfp` has done
+/// nothing since Java 17.
+pub(crate) struct RedundantModifierCompactSource;
+
+static COMPACT_META: RuleMeta = RuleMeta::new(
+    "redundant-modifier-compact-source",
+    "the methods and fields of a compact source file need no visibility and no `static`",
+)
+.checkstyle("RedundantModifierCompactSource")
+.opt_in()
+.fixable();
+
+/// Whether a type in a compact source file may use one of the file's static
+/// fields or methods by its name. In a record, an enum, an interface or a
+/// static class, there is no object that it could belong to instead.
+fn is_static_needed(file: &SyntaxNode) -> bool {
+    let names: HashSet<String> = file
+        .children()
+        .filter(|member| ast::has_modifier(member, STATIC_KW))
+        .flat_map(|member| match member.kind() {
+            METHOD_DECL => vec![ast::name_text(&member)],
+            FIELD_DECL => member
+                .children()
+                .filter(|child| child.kind() == VARIABLE_DECLARATOR)
+                .map(|variable| ast::name_text(&variable))
+                .collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    !names.is_empty()
+        && file
+            .descendants()
+            .filter(|node| node.kind().is_type_decl())
+            .flat_map(|ty| ty.descendants())
+            .any(|node| match node.kind() {
+                NAME_EXPR => names.contains(&ast::name_text(&node)),
+                METHOD_CALL if ast::receiver(&node).is_none() => {
+                    ast::call(&node).is_some_and(|(name, _)| names.contains(name.text()))
+                }
+                _ => false,
+            })
+}
+
+impl Rule for RedundantModifierCompactSource {
+    fn meta(&self) -> &'static RuleMeta {
+        &COMPACT_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[COMPILATION_UNIT]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        // Static members may use one another, so all of them stay or none.
+        let is_static_needed = LazyCell::new(|| is_static_needed(node));
+        for member in node.children() {
+            let is_method = member.kind() == METHOD_DECL;
+            if !is_method && member.kind() != FIELD_DECL {
+                continue;
+            }
+            for modifier in child_node(&member, MODIFIERS).iter().flat_map(ast::tokens) {
+                let why = match modifier.kind() {
+                    PUBLIC_KW | PROTECTED_KW | PRIVATE_KW => {
+                        "nothing outside of a compact source file can use its members"
+                    }
+                    STATIC_KW => {
+                        "a compact source file has one object, which its members belong to"
+                    }
+                    FINAL_KW if is_method => {
+                        "a method of a compact source file cannot be overridden"
+                    }
+                    STRICTFP_KW if is_method => "`strictfp` has no effect since Java 17",
+                    _ => continue,
+                };
+                if modifier.kind() == STATIC_KW && *is_static_needed {
+                    out.push(unfixed(&COMPACT_META, &modifier, why));
+                } else {
+                    report(&COMPACT_META, &modifier, why, out);
+                }
+            }
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! Declarations that should have a Javadoc comment and have none.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode, first_token, last_token};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, first_token, last_token};
 
 use crate::ast::{self, Exclude, Scope};
 use crate::options::{OptionDefault, OptionSpec};
@@ -139,11 +139,12 @@ impl Rule for MissingJavadocMethod {
         &METHOD_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_DECL, CONSTRUCTOR_DECL]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), METHOD_DECL | CONSTRUCTOR_DECL)
-            || ast::javadoc(node).is_some()
-            || !ast::in_tokens(ctx.options.list("tokens"), node)
-        {
+        if ast::is_documented(node) || !ast::in_tokens(ctx.options.list("tokens"), node) {
             return;
         }
         // A method is excluded when it, or a type around it, is declared
@@ -213,9 +214,13 @@ impl Rule for MissingJavadocType {
         &TYPE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        crate::ast::TYPE_DECLS
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         if !node.kind().is_type_decl()
-            || ast::javadoc(node).is_some()
+            || ast::is_documented(node)
             || !ast::in_tokens(ctx.options.list("tokens"), node)
         {
             return;
@@ -267,9 +272,12 @@ impl Rule for JavadocVariable {
         &VARIABLE_META
     }
 
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[FIELD_DECL, ENUM_CONSTANT]
+    }
+
     fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
-        if !matches!(node.kind(), FIELD_DECL | ENUM_CONSTANT)
-            || ast::javadoc(node).is_some()
+        if ast::is_documented(node)
             || ast::is_local(node)
             // Fields are checked whatever `tokens` says, as Checkstyle
             // has it.

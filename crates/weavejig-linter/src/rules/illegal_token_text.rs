@@ -1,7 +1,8 @@
 use weavejig_syntax::{SyntaxKind::*, SyntaxToken};
 
 use crate::options::{OptionDefault, OptionSpec};
-use crate::{Context, Diagnostic, Flags, Pattern, Rule, RuleMeta};
+use crate::rules::util::format_pattern;
+use crate::{Context, Diagnostic, Rule, RuleMeta};
 
 /// Reports tokens of chosen kinds whose text matches a pattern: string
 /// literals with an octal escape, say, or numbers written a certain way.
@@ -41,7 +42,7 @@ static META: RuleMeta = RuleMeta::new(
 ]);
 
 /// What the `tokens` option calls a token, and the text it is matched by.
-fn classify(token: &SyntaxToken) -> Option<(&'static str, &str)> {
+pub(super) fn classify(token: &SyntaxToken) -> Option<(&'static str, &str)> {
     let text = token.text();
     let ends_with = |suffixes: [char; 2]| text.ends_with(suffixes);
     Some(match token.kind() {
@@ -77,26 +78,8 @@ impl Rule for IllegalTokenText {
 
     fn check_file(&self, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let kinds = ctx.options.list("tokens");
-        let Some(format) = ctx.options.regex("format").filter(|_| !kinds.is_empty()) else {
+        let Some(format) = format_pattern(ctx).filter(|_| !kinds.is_empty()) else {
             return;
-        };
-        let insensitive;
-        let format = if ctx.options.bool("ignore-case") {
-            match Pattern::with_flags(
-                format.as_str(),
-                Flags {
-                    ignore_case: true,
-                    ..Flags::default()
-                },
-            ) {
-                Ok(regex) => {
-                    insensitive = regex;
-                    &insensitive
-                }
-                Err(_) => format,
-            }
-        } else {
-            format
         };
         let message = ctx.options.str("message");
         let mut token = ctx.root.first_token();

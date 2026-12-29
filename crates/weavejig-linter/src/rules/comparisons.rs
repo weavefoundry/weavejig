@@ -1,7 +1,9 @@
 //! Rules about how values are compared.
 
-use weavejig_syntax::{SyntaxKind::*, SyntaxNode};
+use weavejig_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
+use crate::options::{OptionDefault, OptionSpec};
+use crate::types::{Type, Types};
 use crate::{Context, Diagnostic, Rule, RuleMeta, ast, scope};
 
 /// `name.equals("x")` throws when `name` is null; `"x".equals(name)` is
@@ -63,9 +65,10 @@ fn is_constant_string(expr: &SyntaxNode, depth: u8) -> bool {
                 return false;
             }
             let root = expr.ancestors().last().unwrap_or_else(|| expr.clone());
-            root.descendants()
-                .filter(|node| node.kind().is_type_decl() && ast::name_text(node) == type_name)
-                .filter_map(|ty| scope::field(&ty, field.text()))
+            ast::names(&root)
+                .types(&type_name)
+                .iter()
+                .filter_map(|ty| scope::field(ty, field.text()))
                 .any(|declared| {
                     is_static_field(&declared.node) && is_string_constant(&declared, depth)
                 })
@@ -112,14 +115,14 @@ fn is_string_constant(declared: &scope::Declared, depth: u8) -> bool {
             .is_some_and(|init| is_constant_string(&init, depth + 1))
 }
 
-/// Whether the receiver of a call is evidently a `String`.
-fn is_string(expr: &SyntaxNode) -> bool {
+/// Whether an expression is a `String`; `toString` returns one, whatever it
+/// is called on.
+fn is_string(types: &Types, expr: &SyntaxNode) -> bool {
     let expr = ast::unparenthesized(expr);
-    if let Some((name, arguments)) = ast::call(&expr) {
-        return name.text() == "toString" && ast::arguments(&arguments).is_empty();
-    }
-    scope::evident_type(&expr)
-        .is_some_and(|ty| matches!(ty.as_str(), "String" | "java.lang.String"))
+    types.of(&expr).is_string()
+        || ast::call(&expr).is_some_and(|(name, arguments)| {
+            name.text() == "toString" && ast::arguments(&arguments).is_empty()
+        })
 }
 
 impl Rule for LiteralsFirstInComparisons {
@@ -127,19 +130,14 @@ impl Rule for LiteralsFirstInComparisons {
         &META
     }
 
-    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[METHOD_CALL]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
         let Some((name, arguments)) = ast::call(node) else {
             return;
         };
-        let any_receiver = matches!(name.text(), "equals" | "equalsIgnoreCase");
-        if !any_receiver
-            && !matches!(
-                name.text(),
-                "compareTo" | "compareToIgnoreCase" | "contentEquals"
-            )
-        {
-            return;
-        }
         let Some(receiver) = ast::receiver(node) else {
             return;
         };
@@ -150,15 +148,19 @@ impl Rule for LiteralsFirstInComparisons {
         if !is_constant_string(argument, 0) || is_constant_string(&receiver, 0) {
             return;
         }
-        // The methods that only `String` has are reported where the
-        // receiver is seen to be one.
-        let known_string = match name.text() {
-            // Nothing but `String` has `contentEquals`.
-            "contentEquals" => scope::evident_type(&ast::unparenthesized(&receiver))
-                .is_none_or(|ty| matches!(ty.as_str(), "String" | "java.lang.String")),
-            _ => is_string(&receiver),
+        // Anything can be asked whether it `equals` a string. The other
+        // methods could be another class's own.
+        let is_reported = match name.text() {
+            "equals" => true,
+            // Hardly any class but `String` has these.
+            "equalsIgnoreCase" | "contentEquals" => {
+                let ty = ctx.types().of(&receiver);
+                ty.is_string() || !ty.is_known()
+            }
+            "compareTo" | "compareToIgnoreCase" => is_string(ctx.types(), &receiver),
+            _ => false,
         };
-        if !any_receiver && !known_string {
+        if !is_reported {
             return;
         }
         out.push(Diagnostic::new(
@@ -168,6 +170,140 @@ impl Rule for LiteralsFirstInComparisons {
                 "call `{}` on the constant, which cannot be null",
                 name.text()
             ),
+        ));
+    }
+}
+
+// --- ComparisonWithNaN --------------------------------------------------------
+
+/// `x == Double.NaN` is false whatever `x` is, NaN included, and `!=` is
+/// always true. `Double.isNaN(x)` is the test that was meant.
+pub(crate) struct ComparisonWithNaN;
+
+static COMPARISON_WITH_NAN_META: RuleMeta = RuleMeta::new(
+    "comparison-with-nan",
+    "use `Double.isNaN` or `Float.isNaN`: nothing compares equal to `NaN`",
+)
+.pmd("errorprone", "ComparisonWithNaN")
+.opt_in();
+
+impl Rule for ComparisonWithNaN {
+    fn meta(&self) -> &'static RuleMeta {
+        &COMPARISON_WITH_NAN_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, _ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let operator = ast::operator(node);
+        if !matches!(operator.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            return;
+        }
+        for operand in node.children() {
+            let class = match ast::compact(&ast::unparenthesized(&operand)).as_str() {
+                "Double.NaN" | "java.lang.Double.NaN" => "Double",
+                "Float.NaN" | "java.lang.Float.NaN" => "Float",
+                _ => continue,
+            };
+            let answer = if operator == "!=" { "true" } else { "false" };
+            out.push(Diagnostic::new(
+                &COMPARISON_WITH_NAN_META,
+                operand.text_range(),
+                format!("comparing with `NaN` is always {answer}; use `{class}.isNaN(...)`"),
+            ));
+        }
+    }
+}
+
+/// `a == b` asks whether the two are the same object. Whether they are
+/// equal, `equals` tells.
+pub(crate) struct CompareObjectsWithEquals;
+
+static OBJECTS_META: RuleMeta = RuleMeta::new(
+    "compare-objects-with-equals",
+    "objects should be compared with `equals`, not `==`",
+)
+.pmd("errorprone", "CompareObjectsWithEquals")
+.opt_in()
+.options(&[OptionSpec {
+    name: "types-that-compare-by-reference",
+    default: OptionDefault::List(&[]),
+    help: "classes, by their full names, whose objects may be compared with `==`, and those of their subclasses",
+}]);
+
+/// Whether an expression names a constant, going by its capitals. Those
+/// that stand for something special are meant to be compared like this.
+fn is_named_as_constant(expr: &SyntaxNode) -> bool {
+    let expr = ast::unparenthesized(expr);
+    let name = match expr.kind() {
+        NAME_EXPR | FIELD_ACCESS => ast::tokens(&expr)
+            .filter(|token| token.kind() == IDENT)
+            .last(),
+        _ => None,
+    };
+    name.is_some_and(|name| {
+        name.text().starts_with(char::is_uppercase)
+            && name
+                .text()
+                .chars()
+                .all(|c| c.is_uppercase() || c.is_ascii_digit() || c == '_')
+    })
+}
+
+/// Whether `==` is for certain not the way to compare the objects of a
+/// type: enum constants, and the classes themselves, exist only once.
+fn is_compared_by_value(types: &Types, ty: &Type) -> bool {
+    match ty {
+        Type::Class(..) => {
+            types.is_declared(ty) && !types.is_enum(ty) && !ty.is_class("java.lang.Class")
+        }
+        Type::Array(_) | Type::Var(_) => ty.is_known(),
+        _ => false,
+    }
+}
+
+/// Whether an expression is in a method called `equals`, where `==` is a
+/// fair first question.
+fn is_in_equals(expr: &SyntaxNode) -> bool {
+    expr.ancestors()
+        .find(|node| matches!(node.kind(), METHOD_DECL | CLASS_BODY))
+        .is_some_and(|node| node.kind() == METHOD_DECL && ast::name_text(&node) == "equals")
+}
+
+impl Rule for CompareObjectsWithEquals {
+    fn meta(&self) -> &'static RuleMeta {
+        &OBJECTS_META
+    }
+
+    fn kinds(&self) -> &'static [SyntaxKind] {
+        &[BINARY_EXPR]
+    }
+
+    fn check_node(&self, node: &SyntaxNode, ctx: &Context<'_>, out: &mut Vec<Diagnostic>) {
+        let operator = ast::operator(node);
+        if !matches!(&*operator, "==" | "!=") {
+            return;
+        }
+        let types = ctx.types();
+        let allowed = ctx.options.list("types-that-compare-by-reference");
+        let is_fine = |operand: &SyntaxNode| {
+            ast::is_literal(&ast::unparenthesized(operand), NULL_KW)
+                || is_named_as_constant(operand)
+                || {
+                    let ty = types.of(operand);
+                    !is_compared_by_value(types, &ty)
+                        || allowed.iter().any(|name| types.is_a(&ty, name))
+                }
+        };
+        if node.children().any(|operand| is_fine(&operand)) || is_in_equals(node) {
+            return;
+        }
+        out.push(Diagnostic::new(
+            &OBJECTS_META,
+            node.text_range(),
+            format!("`{operator}` compares references; `equals` compares objects"),
         ));
     }
 }
