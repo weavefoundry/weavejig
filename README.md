@@ -146,3 +146,9 @@ The formatter never changes anything but whitespace, import order, the wrapping 
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), and [docs/scoring.md](docs/scoring.md) for how the scores are made.
+
+## License
+
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT License](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in WeaveJig by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

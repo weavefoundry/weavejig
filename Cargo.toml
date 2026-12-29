@@ -8,6 +8,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.88"
 repository = "https://github.com/weavefoundry/weavejig"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.dependencies]

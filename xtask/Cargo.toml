@@ -4,6 +4,7 @@ description = "Development tasks for WeaveJig, including the scoring harness"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

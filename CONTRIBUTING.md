@@ -4,6 +4,8 @@
 - **Branches:** the same format, with `/` after the type (e.g. `feat/add-one-statement-per-line-rule`).
 - **PR titles:** the same format as commits, since PRs are typically squash merged using the title as the commit message.
 
+Contributions are licensed as WeaveJig is, under [MIT or Apache-2.0](README.md#license).
+
 ## Building and testing
 
 Requires Rust 1.88 or newer. Scoring also needs JDK 25 or newer.
