@@ -255,10 +255,19 @@ fn lambda(p: &mut Parser<'_>) -> CompletedMarker {
                 }
             }
         } else if !p.at(R_PAREN) {
-            let first = p.at_word("var");
+            // The type comes after annotations and `final`, in any order.
+            let type_at = |p: &Parser<'_>| {
+                let mut at = la_annotations(p, p.pos());
+                while p.kind_at(at) == FINAL_KW {
+                    at = la_annotations(p, at + 1);
+                }
+                at
+            };
+            let first = p.is_word_at(type_at(p), "var");
             loop {
                 let last = p.pos();
-                if p.at_word("var") != first && (first || p.nth(1) == IDENT) {
+                let ty = type_at(p);
+                if p.is_word_at(ty, "var") != first && (first || p.kind_at(ty + 1) == IDENT) {
                     p.error("`var` must be used for all of the parameters or none");
                 }
                 param(p, true);
