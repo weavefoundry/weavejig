@@ -9,6 +9,7 @@ mod java;
 mod lint_score;
 mod manifest;
 mod mutate;
+mod notices;
 mod robustness;
 mod score;
 mod scramble;
@@ -127,6 +128,16 @@ enum Task {
     },
     /// Bring the list of rules in `docs/rules.md` up to date
     Docs,
+    /// Write the license notices of the libraries in the binary, which are
+    /// passed on with it
+    Notices {
+        /// The target the binary is for; by default this machine
+        #[arg(long, value_name = "TARGET")]
+        target: Option<String>,
+
+        /// Directory to write them to
+        out: PathBuf,
+    },
     /// Download what scoring needs into `.weavejig/`
     Fetch {
         what: FetchTarget,
@@ -263,6 +274,7 @@ fn run(cli: Cli) -> Result<()> {
             std::fs::write(&path, introduction.to_string() + MARKER + &rules_markdown())?;
             Ok(())
         }
+        Task::Notices { target, out } => notices::write(target, &out),
         Task::Scramble { file } => {
             let text = std::fs::read_to_string(&file)
                 .with_context(|| format!("cannot read {}", file.display()))?;

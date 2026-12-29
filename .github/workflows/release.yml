@@ -48,6 +48,7 @@ jobs:
           name=weavejig-$GITHUB_REF_NAME-${{ matrix.target }}
           mkdir "$name"
           cp README.md LICENSE-APACHE LICENSE-MIT "$name"
+          cargo xtask notices --target ${{ matrix.target }} "$name"
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/${{ matrix.target }}/release/weavejig.exe "$name"
             7z a "$name.zip" "$name"

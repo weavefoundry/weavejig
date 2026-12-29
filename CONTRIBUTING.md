@@ -64,6 +64,10 @@ Formatting rules live in `crates/weavejig-formatter/src/format.rs`; a node kind 
 
 Where the documentation of google-java-format does not say what it does, find out by running it on a small probe, and keep the probe as a reference fixture. Fixtures in `crates/weavejig-formatter/tests/fixtures/` record current output so that changes show up in review; see the README there.
 
+## Dependencies
+
+A release passes on the license notices of the libraries in the binary, which `cargo xtask notices <DIR>` collects. It fails for a library whose license is not listed in `xtask/src/notices.rs`, so that somebody reads it first, and for one that comes without its notice.
+
 ## Releases
 
 Set `version` in the root `Cargo.toml`, merge that, and push a tag `v` followed by the version. The release workflow then builds the binaries for Linux, macOS and Windows and drafts a release with them, for a maintainer to look over and publish.
