@@ -974,6 +974,25 @@ class B {
 }
 
 #[test]
+fn static_members_that_nested_types_of_a_compact_source_file_use() {
+    // A record has no object of the class around it.
+    let id = "redundant-modifier-compact-source";
+    for used in ["MAX", "max()"] {
+        let text = format!(
+            "private static final int MAX = 1;
+static int max() {{ return MAX; }}
+record P(int x) {{
+  boolean ok() {{ return x < {used}; }}
+}}
+void main() {{ }}
+"
+        );
+        assert_eq!(lines(id, &text), [1, 1, 2]);
+        assert_eq!(fixed(id, &text), text.replace("private ", ""));
+    }
+}
+
+#[test]
 fn block_comment_end_position() {
     let id = "block-comment-end-position";
     let text = "/** One line. */

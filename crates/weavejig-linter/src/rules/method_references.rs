@@ -117,8 +117,14 @@ fn reference(
     method: &Method,
 ) -> Option<(String, bool)> {
     let around = class_around(types, lambda)?;
+    // A reference to a static method has to name its class.
+    let is_through_object = method.is_static
+        && *receiver != Receiver::None
+        && ast::receiver(call).is_some_and(|receiver| types.class_named(&receiver).is_none());
     let (prefix, class) = match receiver {
-        Receiver::None if method.is_static => {
+        Receiver::None | Receiver::Fixed
+            if method.is_static && (*receiver == Receiver::None || is_through_object) =>
+        {
             let class = Type::class(&method.owner);
             let name = class_name(types, lambda, &method.owner);
             let is_named = name.is_some();
@@ -169,6 +175,8 @@ fn reference(
         types.is_known_throughout(&class) && types.methods(&class, &method.name).len() == 1
     });
     let is_same = is_only_one
+        // The object that is a parameter would be one too many.
+        && !(is_through_object && *receiver == Receiver::Parameter)
         && !method.is_varargs
         && &*method.name != "getClass"
         && child_node(call, TYPE_ARGS).is_none()

@@ -300,7 +300,23 @@ fn removal(cast: &SyntaxNode, operand: &SyntaxNode) -> Vec<Edit> {
         .filter(|parent| is_primary && parent.kind() == PAREN_EXPR && is_apart(parent))
         .unwrap_or_else(|| cast.clone());
     let (outer, inner) = (whole.text_range(), operand.text_range());
-    let mut edits = vec![Edit::delete(TextRange::new(outer.start(), inner.start()))];
+    // In `return(int) a` and `-(int) -a`, the cast is all that keeps two
+    // tokens apart. Of several casts in a row, all may go.
+    let outermost = whole
+        .ancestors()
+        .take_while(|node| *node == whole || node.kind() == CAST_EXPR)
+        .last();
+    let before = outermost
+        .and_then(|outermost| first_token(&outermost)?.prev_token())
+        .and_then(|before| before.text().chars().next_back());
+    let after = first_token(operand).and_then(|after| after.text().chars().next());
+    let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    let would_join = before.zip(after).is_some_and(|(before, after)| {
+        is_word(before) && is_word(after) || matches!(before, '+' | '-') && before == after
+    });
+    let gap = if would_join { " " } else { "" };
+    let start = TextRange::new(outer.start(), inner.start());
+    let mut edits = vec![Edit::replace(start, gap)];
     if inner.end() < outer.end() {
         edits.push(Edit::delete(TextRange::new(inner.end(), outer.end())));
     }

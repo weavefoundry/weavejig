@@ -935,3 +935,48 @@ class C {
         .collect();
     assert_eq!(fixable, [false, true, true, false, false, true]);
 }
+
+#[test]
+fn casts_that_keep_two_tokens_apart() {
+    let text = "\
+class C {
+  int a(int x) { return -(int) -x; }
+  int b(int x) { return +(int) +x; }
+  int c(int x) { return -(int) +x; }
+  int d(int x) { return(int) size(); }
+  int e(int x) { return -(int) (int) -x; }
+  int f(int x) { return 1 -(int) -x; }
+  int size() { return 0; }
+}
+";
+    let fixed = fixed("unnecessary-cast", text);
+    for line in [
+        "a(int x) { return - -x; }",
+        "b(int x) { return + +x; }",
+        "c(int x) { return -+x; }",
+        "d(int x) { return size(); }",
+        "f(int x) { return 1 - -x; }",
+    ] {
+        assert!(fixed.contains(line), "{line}: {fixed}");
+    }
+    assert!(!fixed.contains("--"), "{fixed}");
+}
+
+#[test]
+fn lambdas_that_call_a_static_method_on_an_object() {
+    let text = "\
+import java.util.function.*;
+class C {
+  Function<String, Integer> a = s -> this.parse(s);
+  Function<String, Integer> b = s -> C.parse(s);
+  Consumer<Thread> c = t -> t.yield();
+  static Integer parse(String s) { return 1; }
+}
+";
+    let rule = "lambda-can-be-method-reference";
+    assert_eq!(lines(rule, text), [3, 4, 5]);
+    let fixed = fixed(rule, text);
+    assert!(fixed.contains("a = C::parse;"), "{fixed}");
+    assert!(fixed.contains("b = C::parse;"), "{fixed}");
+    assert!(fixed.contains("c = t -> t.yield();"), "{fixed}");
+}
