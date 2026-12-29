@@ -12,7 +12,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Error, Result, anyhow};
+use anyhow::{Context, Error, Result, anyhow, bail};
 use similar::TextDiff;
 
 /// Nothing to report.
@@ -25,9 +25,14 @@ pub const EXIT_ERROR: u8 = 2;
 /// What standard input is called when it is not given a name.
 const STDIN: &str = "<stdin>";
 
-/// One path, `-`, stands for standard input.
-fn is_stdin(paths: &[PathBuf]) -> bool {
-    matches!(paths, [path] if path == Path::new("-"))
+/// One path, `-`, stands for standard input. It is also what is read if there
+/// are no paths but a name for it.
+fn is_stdin(paths: &[PathBuf], stdin_filename: Option<&Path>) -> Result<bool> {
+    let is_stdin = matches!(paths, [path] if path == Path::new("-"));
+    if !is_stdin && stdin_filename.is_some() {
+        bail!("`--stdin-filename` is for standard input, and cannot be used with other paths");
+    }
+    Ok(is_stdin)
 }
 
 fn read_stdin() -> Result<String> {

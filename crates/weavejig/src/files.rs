@@ -88,11 +88,24 @@ impl Exclude {
 
     /// Whether a file is left out, by itself or with a directory it is in.
     pub fn matches(&self, file: &Path) -> bool {
-        absolute(file).is_ok_and(|file| {
-            file.ancestors()
-                .take_while(|path| *path != self.root)
-                .any(|path| self.globs.matched(path, path != file).is_ignore())
-        })
+        absolute(file).is_ok_and(|file| self.matches_within(&file, false))
+    }
+
+    /// Whether a directory is left out, by itself or with one it is in. One
+    /// that is not below the configuration is not: it may be around it.
+    fn matches_dir(&self, dir: &Path) -> bool {
+        absolute(dir)
+            .is_ok_and(|dir| dir.starts_with(&self.root) && self.matches_within(&dir, true))
+    }
+
+    fn matches_within(&self, whole: &Path, is_dir: bool) -> bool {
+        whole
+            .ancestors()
+            .take_while(|path| *path != self.root)
+            .any(|path| {
+                let is_dir = is_dir || path != whole;
+                self.globs.matched(path, is_dir).is_ignore()
+            })
     }
 
     fn matches_entry(&self, path: &Path, is_dir: bool) -> bool {
@@ -114,6 +127,9 @@ pub fn discover(paths: &[PathBuf], exclude: &Exclude) -> Result<Vec<PathBuf>> {
         }
         if !path.exists() {
             anyhow::bail!("no such file or directory: {}", path.display());
+        }
+        if exclude.matches_dir(path) {
+            continue;
         }
         let globs = exclude.clone();
         let walk = WalkBuilder::new(path)

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
+use clap::builder::ArgPredicate;
 use clap::{Args, ValueEnum};
 use rayon::prelude::*;
 use weavejig::config::{Loaded, StyleName};
@@ -16,7 +17,10 @@ use super::{EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, STDIN};
 #[derive(Args)]
 pub struct FormatArgs {
     /// Files or directories to format; `-` formats standard input to standard output
-    #[arg(default_value = ".")]
+    #[arg(
+        default_value = ".",
+        default_value_if("stdin_filename", ArgPredicate::IsPresent, "-")
+    )]
     paths: Vec<PathBuf>,
 
     /// Change nothing; exit with status 1 if any file would be reformatted
@@ -94,7 +98,7 @@ pub fn run(args: FormatArgs, loaded: &Loaded) -> Result<u8> {
         lines: &args.lines,
     };
     let exclude = Exclude::new(&loaded.root, &loaded.config.exclude)?;
-    if super::is_stdin(&args.paths) {
+    if super::is_stdin(&args.paths, args.stdin_filename.as_deref())? {
         return format_stdin(&args, &formatter, &exclude);
     }
     let one_file = matches!(&args.paths[..], [path] if path.is_file());

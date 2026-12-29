@@ -963,6 +963,53 @@ fn stdin_can_stand_for_a_file() {
 }
 
 #[test]
+fn a_name_for_stdin_is_enough_to_read_it() {
+    let dir = project("stdin_filename_alone", &[("Other.java", UNTIDY)]);
+    for name in ["--stdin-filename=A.java", "--stdin-filename=sub/A.java"] {
+        let output = weavejig_stdin(&dir, &["format", name], "class A{int x;}");
+        assert_eq!(stdout(&output), "class A {\n  int x;\n}\n");
+        let args = ["check", "--fix", "--select", "upper-ell", name];
+        let output = weavejig_stdin(&dir, &args, UNTIDY);
+        assert!(stdout(&output).starts_with("class A{long x=1L;"));
+    }
+    // It cannot be the name of files.
+    for command in ["format", "check"] {
+        for path in [".", "Other.java"] {
+            let args = [command, path, "--stdin-filename", "A.java"];
+            let output = weavejig_stdin(&dir, &args, UNTIDY);
+            assert_eq!(output.status.code(), Some(2), "{}", stdout(&output));
+            assert!(stderr(&output).contains("--stdin-filename"));
+        }
+    }
+    assert_eq!(fs::read_to_string(dir.join("Other.java")).unwrap(), UNTIDY);
+}
+
+#[test]
+fn excluded_directories_stay_out_even_when_named() {
+    let config = "exclude = [\"build\", \"gen/**\"]\n";
+    let dir = project(
+        "build/exclude_named_directory",
+        &[
+            ("weavejig.toml", config),
+            ("build/sub/A.java", UNTIDY),
+            ("gen/sub/B.java", UNTIDY),
+            ("src/C.java", "class C {}\n"),
+        ],
+    );
+    for path in ["build", "build/", "build/sub", "./build", "gen", "gen/sub"] {
+        let output = weavejig(&dir, &["check", path]);
+        assert_eq!(stdout(&output), "No problems in 0 files.\n", "{path}");
+    }
+    // The configuration has no say over where it is itself.
+    for path in [".", "src", "../exclude_named_directory"] {
+        let output = weavejig(&dir, &["check", path]);
+        assert_eq!(stdout(&output), "No problems in 1 file.\n", "{path}");
+    }
+    let output = weavejig(&dir.join("src"), &["check", "../.."]);
+    assert_eq!(stdout(&output), "No problems in 1 file.\n");
+}
+
+#[test]
 fn excluded_files_stay_out_even_when_named() {
     let config = "exclude = [\"gen/**\"]\n";
     let dir = project(

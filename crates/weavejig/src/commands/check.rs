@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use clap::builder::ArgPredicate;
 use clap::{Args, ValueEnum};
 use rayon::prelude::*;
 use weavejig::config::{Loaded, PerFileIgnores, SelectionOverrides};
@@ -15,7 +16,10 @@ use super::{EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, STDIN};
 #[derive(Args)]
 pub struct CheckArgs {
     /// Files or directories to lint; `-` reads standard input
-    #[arg(default_value = ".")]
+    #[arg(
+        default_value = ".",
+        default_value_if("stdin_filename", ArgPredicate::IsPresent, "-")
+    )]
     paths: Vec<PathBuf>,
 
     /// Apply fixes, and report only what could not be fixed
@@ -131,7 +135,7 @@ pub fn run(args: CheckArgs, loaded: &Loaded) -> Result<u8> {
         loaded,
     };
     let exclude = Exclude::new(&loaded.root, &loaded.config.exclude)?;
-    if super::is_stdin(&args.paths) {
+    if super::is_stdin(&args.paths, args.stdin_filename.as_deref())? {
         return check_stdin(&args, &checker, &exclude);
     }
 
