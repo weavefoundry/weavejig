@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "weavejig"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -689,14 +689,14 @@ dependencies = [
 
 [[package]]
 name = "weavejig-formatter"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "weavejig-syntax",
 ]
 
 [[package]]
 name = "weavejig-linter"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "fancy-regex",
  "regex",
@@ -706,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "weavejig-syntax"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "rowan",
 ]
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
