@@ -3,4 +3,7 @@
 # Downloaded by `cargo xtask fetch` (reference tools and corpus checkouts).
 /.weavejig
 
+# Left behind when `javac` crashes.
+javac.*.args
+
 .DS_Store
